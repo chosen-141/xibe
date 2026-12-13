@@ -708,16 +708,18 @@ struct StreamState {
     // 95% of a 1M window was the EXPENSIVE choice, and long contexts also
     // degrade recall well before the window is full. So the default caps the
     // live context at kAutoCompactCap; below that, the old rule (95% of the
-    // window, leaving kMinOutputHeadroom free) still decides. 400k rather
-    // than the cost optimum (~200k) keeps compactions a few messages apart,
-    // so a long task keeps its working detail.
+    // window, leaving kMinOutputHeadroom free) still decides. 200k is the
+    // cost optimum: a compaction leaves ~32k (measured on real threads), so
+    // it still runs many turns apart, and it fires only when a turn ends, so
+    // a long task is never cut off mid-run to summarise. Cache misses make a
+    // big context dearer still: each one re-bills it whole.
     static constexpr int kSoftFillPct = 95;
-    static constexpr int kAutoCompactCap = 400000;
+    static constexpr int kAutoCompactCap = 200000;
     // Settings → Compact at: 0 = auto (the cap above), -1 = near the window
     // (no cap: the old behaviour), N > 0 = at N tokens.
     static constexpr int kCompactNearWindow = -1;
     // The values Settings → Compact at cycles through, and how each reads.
-    static constexpr int kCompactAtCycle[] = {0, 200000, 300000, 600000, kCompactNearWindow};
+    static constexpr int kCompactAtCycle[] = {0, 300000, 400000, 600000, kCompactNearWindow};
     [[nodiscard]] static int next_compact_at(int v) noexcept {
         constexpr int n = static_cast<int>(std::size(kCompactAtCycle));
         for (int i = 0; i < n; ++i)
@@ -883,6 +885,10 @@ struct StreamState {
     int recent_compacts = 0;
     int turns_since_last_compact = 1000000;   // effectively ∞ at startup
     bool autocompact_disabled = false;
+    // context_max before a cross-provider switch, until the new catalog
+    // lands (ModelsLoaded) and says what the window really is; then, if it
+    // shrank under the live thread, compaction runs at once. 0 = none pending.
+    int window_before_switch = 0;
     // True between `init()` kicking off the background OAuth refresh
     // and `TokenRefreshed` landing. While set, `submit_message` queues
     // the user's text into `composer.queued` instead of dispatching a

@@ -17,12 +17,26 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
   prompt cost of those requests fell 20%, 37% and 46%. See
   `docs/design/prompt-cache.md`; `scripts/usage_audit.py` shows where your
   own usage goes.
-- **Long threads stay under 400k tokens.** Every request re-reads the whole
+- **Long threads stay under 200k tokens.** Every request re-reads the whole
   live context, so riding a 1M window to 950k before compacting was the
-  expensive choice (about twice the per-request cost of compacting at 400k).
-  Auto-compaction now caps the live context at 400k; Settings → Compact at
-  offers 200k, 300k, 600k, or near the window as before. The row shows where
-  it fires for the model in use (a 200k model compacts at 180k, under the cap).
+  expensive choice (about three times the per-request cost of compacting at
+  200k), and a cache miss re-bills the whole thing. Auto-compaction now caps
+  the live context at 200k; a compaction leaves about 32k, and it only runs
+  when a turn ends, so a long task is never cut off. Settings → Compact at
+  offers 300k, 400k, 600k, or near the window as before, and the row shows
+  where it fires for the model in use (a 128k model compacts at 108k).
+- **Switching to a smaller model compacts right away.** Moving a 300k thread
+  from a 1M model to a 200k one used to send the next request with its
+  oldest turns dropped to fit, and only compact once that turn ended. Now the
+  thread is summarised as soon as the switch (or, across providers, the new
+  model list) says the window shrank under it.
+- **`remember` no longer re-bills the conversation.** Learned memory and the
+  instruction files sit in the system prompt, which providers cache before
+  the messages, so one `remember` (or recall reordering the memory block)
+  rewrote the whole thread at the cache-write rate: 4 of the last 7 full
+  re-caches, 530k–870k tokens each. The prompt's files and memory are now
+  read once per thread and refreshed at each compaction; `/compact` applies
+  an AGENTS.md edit right away.
 - **Edits stop being sent to the model twice.** When an edit matches
   exactly, its diff's changed lines are the text the model just wrote, so
   the copy sent back folds them into one line, keeping the context, line

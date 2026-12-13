@@ -441,6 +441,18 @@ std::string retry_reason(provider::ErrorClass klass, std::string_view msg);
 [[nodiscard]] int resolved_context_max(const Model& m,
                                        std::string_view provider_id);
 
+// Whether background auto-compaction should run now: idle, allowed, and the
+// live thread is past compaction_threshold for the current window. The one
+// predicate the turn-end check and the window-shrink check share.
+[[nodiscard]] bool due_for_compaction(const Model& m);
+
+// After anything that may have changed m.s.context_max (a model or provider
+// switch, a context-window override): when the window SHRANK and the thread
+// is now past its trigger, summarise now, while the user is still in the
+// picker. Otherwise the next request drops the oldest turns to fit and only
+// the turn's end compacts. `old_window` is context_max before the change.
+[[nodiscard]] Cmd compact_if_window_shrank(Model& m, int old_window);
+
 // Rebuild the open Ctrl+O snapshot from current live tool state. Called by
 // both argument-stream and execution reducers; no-op while the viewer is closed.
 void resync_live_tool_viewer(Model& m);

@@ -22,18 +22,22 @@ namespace agentty::prefill {
 // `local` profile. External ACP agents own their own prompt. `reach` is what
 // the request's plan lets the model reach (tool_loading::reach_of). Required:
 // a prompt that names tools the request lacks is the bug this guards.
+// `pin_key` as in the TUI overload below (the ACP server passes its session).
 [[nodiscard]] std::string system_prompt_for(Io, const provider::Selection& selection,
-                                            const prefill::Reach& reach);
+                                            const prefill::Reach& reach,
+                                            std::string_view pin_key = {});
 
 // The interactive TUI turn: the user's prefill config decides the text on
 // every model. ACP still gets "" and the ChatGPT overlay still applies.
 // `custom_identity` is the verified IDENTITY.md body (empty when unused).
 // `reach` is what the turn's plan lets the model reach, so the text names
-// only tools the request can carry.
+// only tools the request can carry. `pin_key` (gather_pinned) keeps the
+// files and memory the text shows fixed for a thread; empty reads them now.
 [[nodiscard]] std::string system_prompt_for(Io, const provider::Selection& selection,
                                             const prefill::Config& config,
                                             std::string_view custom_identity,
-                                            const prefill::Reach& reach);
+                                            const prefill::Reach& reach,
+                                            std::string_view pin_key = {});
 
 // AGENTTY_PREFILL_PROFILE, read once per process. `pinned` is the profile it
 // names; `invalid` holds the raw value when it names none (so the caller can

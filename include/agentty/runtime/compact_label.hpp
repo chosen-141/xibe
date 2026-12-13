@@ -3,7 +3,7 @@
 //
 // compaction_threshold() mixes a fixed cap (cost and recall grow with absolute
 // size) with the window (95%, or the window minus the output floor), so the
-// same setting fires at 400k on a 1M model and 180k on a 200k one. The label
+// same setting fires at 200k on a 1M model and 180k on a 200k one. The label
 // names the point it actually fires at on the current window, and why, instead
 // of a static rule the reader has to work out. Window unknown → the static
 // StreamState::compact_at_label.
@@ -42,8 +42,9 @@ namespace agentty {
     const std::string head = compact_at == 0 ? "auto" + std::string{dot} : std::string{};
     if (thr >= cap)
         return head + "at " + at + " (this model's window is " + win + ")";
-    return head + "at " + at + ", near this model's " + win + " window (set to "
-         + token_count_short(cap) + ")";
+    // Auto has no number of its own to name; a set value says what was asked.
+    return head + "at " + at + ", near this model's " + win + " window"
+         + (compact_at == 0 ? std::string{} : " (set to " + token_count_short(cap) + ")");
 }
 
 }  // namespace agentty
