@@ -37,6 +37,20 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
   re-caches, 530k–870k tokens each. The prompt's files and memory are now
   read once per thread and refreshed at each compaction; `/compact` applies
   an AGENTS.md edit right away.
+- **Local HTTP MCP servers built on the Python SDK connect (#151).** An
+  `mcp-proxy` endpoint such as `http://localhost:9001/servers/qemu/mcp`
+  never loaded its tools: the server answers errors with `"id":"server-error"`,
+  which agentty dropped because it matched no request, so the handshake
+  waited out its deadline. It also kept the session id the server attached
+  to that error, so the fallback handshake got a 404. Failed requests are now
+  answered under their own id, a session id is only taken from a success,
+  and the Plugins pane shows the server's actual error instead of "failed to
+  start".
+- **Settings → Sandbox paths reach the file tools (#152).** Folders under
+  *Also readable* were readable with `cat` but refused by `read`; *Also
+  writable* was the same for `edit`. `read`, `grep`, `glob`, `list_dir`,
+  `edit` and `write` now reach them, and *Masked* paths plus the built-in
+  credential masks (`~/.ssh`, `~/.aws`, …) stay hidden from them too.
 - **Edits stop being sent to the model twice.** When an edit matches
   exactly, its diff's changed lines are the text the model just wrote, so
   the copy sent back folds them into one line, keeping the context, line
