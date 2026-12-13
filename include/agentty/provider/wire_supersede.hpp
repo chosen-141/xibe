@@ -420,6 +420,71 @@ struct ResultPlan {
     return plan_results(t.messages);
 }
 
+// ── An exact edit's diff repeats the call's own arguments ──────────────────────
+//
+// The edit tool answers with a unified diff (the TUI card draws it). When every
+// edit matched EXACTLY, its '-' and '+' lines are byte-for-byte the old_text
+// and new_text the model just sent, which already sit in the tool_use on the
+// wire: the result carried them a second time, for every edit, on every later
+// request (16% of tool-output bytes in one user's two weeks). The WIRE copy
+// keeps everything the model can't derive -- the header (counts, lines), the
+// context lines around each hunk, the match report -- and folds each run of
+// changed lines into one marker. A fuzzy match keeps the full diff: there the
+// applied text differs from what the model wrote, and the diff is the proof.
+// A pure function of the result's own bytes, so it never moves the cache.
+inline constexpr std::string_view kEditEchoMarker =
+    "[changed lines: exactly this call's old_text \xe2\x86\x92 new_text]";
+
+[[nodiscard]] inline std::string compact_edit_echo(std::string_view out) {
+    const auto open = out.find("```diff\n");
+    const auto match = out.find("\n\nMatch:");
+    if (open == std::string_view::npos || match == std::string_view::npos || match < open)
+        return std::string{out};
+    // Every applied edit must be an exact match, and nothing may be flagged.
+    if (out.find("\xe2\x9a\xa0") != std::string_view::npos) return std::string{out};
+    for (std::size_t p = out.find("edits[", match); p != std::string_view::npos;
+         p = out.find("edits[", p + 1)) {
+        const auto colon = out.find(": ", p);
+        if (colon == std::string_view::npos || out.substr(colon + 2, 6) != "exact ")
+            return std::string{out};
+    }
+    const auto body = open + 8;
+    const auto close = out.find("\n```", body);
+    if (close == std::string_view::npos || close > match) return std::string{out};
+
+    std::string res{out.substr(0, body)};
+    bool in_run = false;
+    std::size_t i = body;
+    while (i < close) {
+        std::size_t eol = out.find('\n', i);
+        if (eol == std::string_view::npos || eol > close) eol = close;
+        const std::string_view line = out.substr(i, eol - i);
+        const bool header = line.starts_with("--- ") || line.starts_with("+++ ");
+        const bool changed = !header && !line.empty() && (line[0] == '-' || line[0] == '+');
+        if (header) {
+            // the path is in the first line already
+        } else if (changed) {
+            if (!in_run) { res += kEditEchoMarker; res += '\n'; }
+            in_run = true;
+        } else {
+            res += line; res += '\n';
+            in_run = false;
+        }
+        i = eol + 1;
+    }
+    if (!res.empty() && res.back() == '\n') res.pop_back();
+    res += out.substr(close);
+    return res;
+}
+
+// The text a tool result carries on the wire before capping: its output,
+// minus the edit echo above. Every transport starts from this.
+[[nodiscard]] inline std::string wire_output(const ToolUse& tc) {
+    if (tc.name.value == "edit" && std::holds_alternative<ToolUse::Done>(tc.status))
+        return compact_edit_echo(tc.output());
+    return tc.output();
+}
+
 // The ids whose body is REPLACED by the pointer (the collapsed set only).
 [[nodiscard]] inline std::unordered_set<std::string>
 superseded_read_ids(const std::vector<Message>& msgs) {

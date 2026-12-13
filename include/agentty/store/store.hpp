@@ -334,6 +334,11 @@ struct Settings {
     // turn, or when idle before the prompt cache expires). Off leaves it to
     // /compact; requests are still trimmed to fit, so nothing overflows.
     bool                 auto_compact = true;
+    // Where auto-compaction fires (Settings → Compact at): 0 = auto (caps the
+    // live context at StreamState::kAutoCompactCap), -1 = near the window,
+    // N = at N tokens. Every request re-reads the live context, so a smaller
+    // one is cheaper on every request; see docs/design/prompt-cache.md.
+    int                  compact_at = 0;
     // Add a "Co-authored-by: agentty (<model>)" trailer to commits the
     // agent makes, so `git log` tells them apart from yours (#59).
     bool                 commit_attribution = false;

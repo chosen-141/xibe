@@ -696,25 +696,40 @@ struct StreamState {
     // band so a corrupt reading can't disable the safety trigger.
     double est_calibration = 1.0;
 
-    // Fraction of the window we fill before auto-compaction fires. We ride
-    // DEEP — 95 % — to keep as much raw context live as possible and only
-    // summarise when genuinely near the ceiling: a 200 k window fires at
-    // 190 k, a 1 M window at 950 k.
+    // Where background auto-compaction fires.
     //
-    // Why deep is ALSO cheap (the counter-intuitive part): the repeated
-    // prefix is served from the prompt cache, not re-priced at full input
-    // rate. On Anthropic the stable 1-hour anchor breakpoint
-    // (wire_body.cpp, advances once per ~20 messages) and on OpenAI the
-    // pinned prompt_cache_key hold the conversation prefix as a CACHE HIT
-    // across turns — cache-read is ~10 % of fresh input. So a big live
-    // prefix costs little per turn. The genuinely expensive event is a
-    // COMPACTION (it moves the anchor → the next turn is a full cache miss
-    // AND it runs a summary request), so firing LESS OFTEN is what keeps
-    // total token burn low. Riding to 95 % instead of, say, 25 % of a 1 M
-    // window means ~4× fewer of those expensive cache-reset+summarise
-    // events. Deep trigger + bounded summary slice
-    // (wire_messages_for_compaction) = maximum context AND minimum burn.
+    // Every request READS the whole live context from the prompt cache at
+    // 0.1x input, so a big live context costs on every single request; a
+    // compaction costs once (a summary, then re-caching the small result).
+    // Per request, compacting at T costs about 0.05*(S+T) + g*C/(T-S)
+    // (S = size after compaction, g = growth per request, C = one compaction):
+    // with g ~ 4k, S ~ 60k, C ~ 160k token-equivalents (measured on real
+    // threads) that is ~52k at 950k, ~25k at 400k, ~18k at 200k. Riding to
+    // 95% of a 1M window was the EXPENSIVE choice, and long contexts also
+    // degrade recall well before the window is full. So the default caps the
+    // live context at kAutoCompactCap; below that, the old rule (95% of the
+    // window, leaving kMinOutputHeadroom free) still decides. 400k rather
+    // than the cost optimum (~200k) keeps compactions a few messages apart,
+    // so a long task keeps its working detail.
     static constexpr int kSoftFillPct = 95;
+    static constexpr int kAutoCompactCap = 400000;
+    // Settings → Compact at: 0 = auto (the cap above), -1 = near the window
+    // (no cap: the old behaviour), N > 0 = at N tokens.
+    static constexpr int kCompactNearWindow = -1;
+    // The values Settings → Compact at cycles through, and how each reads.
+    static constexpr int kCompactAtCycle[] = {0, 200000, 300000, 600000, kCompactNearWindow};
+    [[nodiscard]] static int next_compact_at(int v) noexcept {
+        constexpr int n = static_cast<int>(std::size(kCompactAtCycle));
+        for (int i = 0; i < n; ++i)
+            if (kCompactAtCycle[i] == v) return kCompactAtCycle[(i + 1) % n];
+        return 0;   // a hand-set value: back to auto
+    }
+    [[nodiscard]] static std::string compact_at_label(int v) {
+        if (v == 0) return "auto \xc2\xb7 at " + std::to_string(kAutoCompactCap / 1000)
+                         + "k, or near the window if it is smaller";
+        if (v < 0)  return "near the window \xc2\xb7 most context, every request re-reads it all";
+        return "at " + std::to_string(v / 1000) + "k tokens";
+    }
     // Absolute floor of output headroom, in tokens, that MUST stay free
     // regardless of the percentage so the next turn's reply always has room.
     // On a small window 95 % could leave too little for a full answer; on a
@@ -724,15 +739,19 @@ struct StreamState {
 
     // The token count at which background auto-compaction should fire:
     // min(kSoftFillPct% of context_max, context_max - kMinOutputHeadroom),
-    // so we ride deep but always leave room for the reply. 0 = window
-    // unknown → never fire.
-    [[nodiscard]] int compaction_threshold() const noexcept {
+    // then capped by `compact_at` (see kAutoCompactCap). 0 = window unknown
+    // → never fire.
+    [[nodiscard]] int compaction_threshold(int compact_at = 0) const noexcept {
         if (context_max <= 0) return 0;
         const long soft =
             static_cast<long>(context_max) * kSoftFillPct / 100;
         const long reserve_cap =
             static_cast<long>(context_max) - kMinOutputHeadroom;
         long thr = soft < reserve_cap ? soft : reserve_cap;
+        const long cap = compact_at == 0 ? kAutoCompactCap
+                       : compact_at > 0  ? compact_at
+                                         : thr;   // near the window
+        if (cap < thr) thr = cap;
         if (thr < 0) thr = 0;
         return static_cast<int>(thr);
     }

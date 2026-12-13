@@ -17,6 +17,16 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
   prompt cost of those requests fell 20%, 37% and 46%. See
   `docs/design/prompt-cache.md`; `scripts/usage_audit.py` shows where your
   own usage goes.
+- **Long threads stay under 400k tokens.** Every request re-reads the whole
+  live context, so riding a 1M window to 950k before compacting was the
+  expensive choice (about twice the per-request cost of compacting at 400k).
+  Auto-compaction now caps the live context at 400k; Settings → Compact at
+  offers 200k, 300k, 600k, or near the window as before.
+- **Edits stop being sent to the model twice.** When an edit matches
+  exactly, its diff's changed lines are the text the model just wrote, so
+  the copy sent back folds them into one line, keeping the context, line
+  numbers and match report (7% of tool-output bytes on a real history).
+  Fuzzy matches keep the full diff, and the edit card still shows it all.
 
 ## [0.9.75] - 2026-12-12
 
