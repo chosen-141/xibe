@@ -21,7 +21,8 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
   live context, so riding a 1M window to 950k before compacting was the
   expensive choice (about twice the per-request cost of compacting at 400k).
   Auto-compaction now caps the live context at 400k; Settings → Compact at
-  offers 200k, 300k, 600k, or near the window as before.
+  offers 200k, 300k, 600k, or near the window as before. The row shows where
+  it fires for the model in use (a 200k model compacts at 180k, under the cap).
 - **Edits stop being sent to the model twice.** When an edit matches
   exactly, its diff's changed lines are the text the model just wrote, so
   the copy sent back folds them into one line, keeping the context, line
