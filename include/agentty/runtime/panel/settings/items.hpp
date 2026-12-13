@@ -62,6 +62,7 @@ enum class Action : std::uint8_t {
     ToggleTool,    // Plugins: enable/disable one tool (arg=server, arg2=bare)
     ApprovePlugin, // Plugins: trust this project config so its servers connect
     ApproveHooks,  // Hooks: approve the active hooks file
+    PickSubagentModel, // Subagents: pick the model for agent type `arg` ("*" = all)
 
     // ── Appearance ──────────────────────────────────────────────────
     //

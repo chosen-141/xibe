@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstddef>
 #include <functional>
+#include <map>
 #include <memory>
 #include <stop_token>
 #include <optional>
@@ -80,6 +81,13 @@ struct Config {
     // smart.subagent_routing() is on. Off/unconfigured ⇒ the existing
     // read-only tier auto-router stands. Refreshed via set_smart().
     smart::RoleConfig smart;
+    // The parent turn's reasoning effort. A subagent with no configured
+    // effort thinks as hard as the turn that spawned it (Zed and Claude Code
+    // inherit too). It used to be hard-wired off, which sent reviewers and
+    // coders into hard work with no reasoning at all.
+    Effort parent_effort = Effort::None;
+    // Settings → Subagents: the model per agent type, "*" for the rest.
+    std::map<std::string, smart::SlotOverride> agent_models;
     // The provider the parent turn is currently dispatched on. A pinned slot
     // model is only meaningful to the endpoint that serves it, so the role
     // resolver replays a pin ONLY when its recorded provider matches this
@@ -114,6 +122,11 @@ void set_candidates(Io, std::vector<ModelInfo> candidates);
 // changes. No-op if the config was never installed.
 void set_smart(Io, smart::RoleConfig smart);
 
+// Update the parent's effort and the per-type subagent models (Settings →
+// Subagents). Published with the rest of the view (PublishSubagent).
+void set_choices(Io, Effort parent_effort,
+                 std::map<std::string, smart::SlotOverride> agent_models);
+
 // Update the provider the parent turn runs on, so pinned slots stay scoped to
 // the endpoint that can actually serve them. Pushed alongside set_smart /
 // set_candidates whenever the active provider changes.
@@ -141,10 +154,12 @@ inline constexpr int kMaxTurns = 80;
 // One global cap could not fit every role, because the roles do
 // structurally different work:
 //
-//   READ-ONLY roles (explorer, reviewer) are a bounded sweep: read, grep,
-//   map, summarise. They converge in a handful of turns and a big budget
-//   buys nothing but token spend — an explorer still on turn 40 is lost,
-//   not thorough.
+//   READ-ONLY roles (explorer, reviewer) are a sweep: read, grep, map,
+//   summarise. 32 turns looked generous and was not: a review of a real
+//   change routinely ran into it (four reviewers in one session all stopped
+//   at 29-31 turns and handed in partial reports). 64 covers a large
+//   review; a run still short of the work comes back `partial` with a
+//   session_id, and the parent continues it instead of starting over.
 //
 //   WRITE roles (coder, tester, general) are ITERATIVE: read the code,
 //   make an edit, build, read the errors, fix, re-build, run the tests,
@@ -159,7 +174,7 @@ inline constexpr int kMaxTurns = 80;
 // 5. Nothing is spent by raising a ceiling that isn't reached, so the cost
 // of being generous is only paid by runs that would otherwise have FAILED
 // at the cap — which is exactly the trade we want.
-inline constexpr int kMaxTurnsReadOnly = 32;
+inline constexpr int kMaxTurnsReadOnly = 64;
 inline constexpr int kMaxTurnsWrite    = 80;
 
 // The budget for a role, given whether it may modify the workspace.

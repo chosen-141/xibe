@@ -96,6 +96,8 @@ struct PublishSubagent {
     std::string             provider;
     smart::RoleConfig       smart;
     std::vector<ModelInfo>  candidates;
+    Effort                  effort = Effort::None;
+    std::map<std::string, smart::SlotOverride> agent_models;
 };
 using publish_subagent = maya::pure_fx<PublishSubagent, "publish_subagent">;
 

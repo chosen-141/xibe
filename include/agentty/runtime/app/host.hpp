@@ -112,6 +112,7 @@ struct Host : maya::terminal_host<P> {
         sa::set_provider(io_, std::move(e.provider));
         sa::set_smart(io_, std::move(e.smart));
         sa::set_candidates(io_, std::move(e.candidates));
+        sa::set_choices(io_, e.effort, std::move(e.agent_models));
     }
 
     // Publish the Model's active provider (see store_fx.hpp PublishSelection).

@@ -227,7 +227,8 @@ static_assert(visual::parts_cover_all<WithFrom>);
 inline auto visual_parts(const Models& p) {
     return std::make_tuple(visual::ref(static_cast<const pick::OpenAt&>(p)),
                            visual::ref(static_cast<const WithFrom&>(p)),
-                           visual::ref(p.assign_slot));
+                           visual::ref(p.assign_slot),
+                           visual::ref(p.assign_agent));
 }
 static_assert(visual::parts_cover_all<Models>);
 

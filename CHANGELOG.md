@@ -28,6 +28,30 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
   numbers and match report (7% of tool-output bytes on a real history).
   Fuzzy matches keep the full diff, and the edit card still shows it all.
 
+### Added
+- **A model for every kind of subagent.** Settings → Subagents lists each
+  agent type with the model it runs on; Enter picks one, `d` goes back to
+  automatic, and "every subagent" sets a default. Agent files take
+  `model:` (or `inherit`) and `effort:`, as in Claude Code, and the `task`
+  tool takes a `model` when you ask for one. An unavailable model is an
+  error, never a silent swap.
+- **Subagents can be continued.** Every report starts with `outcome:
+  complete` or `partial (why)`, a `session_id` and its model; `task` with
+  that `session_id` continues the same subagent with everything it already
+  did, so a partial run is finished instead of started over (as Zed's
+  spawn_agent does).
+
+### Fixed
+- **Subagents see whole tool results.** They got an 8 KiB head and tail of
+  every read, grep or command, so a reviewer rarely saw the middle of a
+  file. They now get the same budget as the main conversation; the prompt
+  cache keeps that cheap.
+- **Subagents think like the turn that started them.** Reasoning was
+  hard-wired off for every subagent; without a configured effort they now
+  use the parent turn's.
+- **Room to finish.** Read-only subagents get 64 turns (was 32; real
+  reviews kept stopping at 29-31) and every subagent 30 minutes (was 15).
+
 ## [0.9.75] - 2026-12-12
 
 ### Changed

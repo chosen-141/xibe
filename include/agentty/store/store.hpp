@@ -314,6 +314,13 @@ struct Settings {
     // domain/rag_mode.hpp for the rule); domain never looks back this way.
     smart::RoleConfig    smart;
 
+    // The model each subagent type runs on (Settings → Subagents), keyed by
+    // agent type ("explorer", "coder", a .agentty/agents name) or "*" for
+    // every type without its own. Same shape as a Smart Mode slot: model,
+    // effort, and the provider it was picked under. Unset types fall back to
+    // "*", then to the automatic routing. See tools::subagent::resolve_model.
+    std::map<std::string, smart::SlotOverride> subagent_models;
+
     // Show the persistent "N changes" review strip after the agent edits
     // files (the banner above the composer). OFF by default — edits apply
     // quietly; turn it on (Ctrl+K → "Changes strip") for the always-on review

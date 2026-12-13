@@ -134,6 +134,10 @@ struct Models     : pick::OpenAt, WithFrom {
     // rides in `from` like every other parent (the snapshot carries the
     // form, advanced flag and nested chain — nothing else to park).
     std::optional<smart::ModelRole> assign_slot;
+    // Settings → Subagents assign mode: Enter writes the model for this agent
+    // type ("*" = every subagent) instead of switching. Same shape and same
+    // reasons as assign_slot; the Subagents list rides in `from`.
+    std::optional<std::string> assign_agent;
 };
 // The provider picker. `show_all` reveals the providers you have NOT
 // configured, which browse collapses into a single "N more" signpost. A

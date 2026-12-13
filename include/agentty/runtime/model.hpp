@@ -963,6 +963,8 @@ struct Model {
         std::string             provider;
         smart::RoleConfig       smart;
         std::vector<ModelInfo>  candidates;
+        Effort                  effort = Effort::None;   // the parent turn's
+        std::map<std::string, smart::SlotOverride> agent_models;
         [[nodiscard]] bool operator==(const SubagentView&) const = default;
     };
     SubagentView published_subagent;
