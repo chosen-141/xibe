@@ -262,11 +262,11 @@ inline constexpr std::size_t kToolResultFullBudget  = 64u * 1024u;
 inline constexpr std::size_t kToolResultFadedBudget = 2u  * 1024u;
 inline constexpr int         kFullResultWindow      = 8;
 
-// Cache note: a faded result's wire form depends only on its raw bytes, so it
-// stays identical once faded. But a provider caches a prefix, and the result
-// that crosses the cliff sits near the end of the history: everything after it
-// is re-sent uncached. The cliff moves with each new result, so in agentty's
-// own thread store this broke the cache on about 38% of requests (2026-11 on).
+// Cache note: a result is rewritten (faded) only when it is SETTLED, in
+// batches (wire::plan_results in wire_supersede.hpp). A provider caches a
+// prefix, so a rewrite re-sends everything after it uncached. Fading by a
+// moving cliff did that on about 38% of requests (2026-11 on); now a sent
+// result's bytes change only at a settle point.
 
 // ── UTF-8 validation & scrubbing ────────────────────────────────────────────
 //

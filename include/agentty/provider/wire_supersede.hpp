@@ -264,7 +264,8 @@ struct SupersededReads {
 };
 
 [[nodiscard]] inline SupersededReads
-supersede_reads(const std::vector<Message>& msgs) {
+supersede_reads(const std::vector<Message>& msgs, std::size_t end) {
+    end = std::min(end, msgs.size());
     struct Live { std::string id; ReadSpan span; std::size_t msg; };
     std::unordered_map<std::string, std::vector<Live>> live;   // path -> live reads
     SupersededReads out;
@@ -272,7 +273,7 @@ supersede_reads(const std::vector<Message>& msgs) {
     // The last assistant message: a batch BEFORE it has been seen in full.
     std::size_t last_asst = 0;
     bool any_asst = false;
-    for (std::size_t i = 0; i < msgs.size(); ++i)
+    for (std::size_t i = 0; i < end; ++i)
         if (msgs[i].role == Role::Assistant) { last_asst = i; any_asst = true; }
     if (!any_asst) return out;
 
@@ -281,7 +282,7 @@ supersede_reads(const std::vector<Message>& msgs) {
         return of < by || (of == by && by < last_asst);
     };
 
-    for (std::size_t mi = 0; mi < msgs.size(); ++mi) {
+    for (std::size_t mi = 0; mi < end; ++mi) {
         const auto& m = msgs[mi];
         if (m.role != Role::Assistant) continue;
         for (const auto& tc : m.tool_calls) {
@@ -326,8 +327,97 @@ supersede_reads(const std::vector<Message>& msgs) {
     return out;
 }
 
+[[nodiscard]] inline SupersededReads supersede_reads(const std::vector<Message>& msgs) {
+    return supersede_reads(msgs, msgs.size());
+}
+
 [[nodiscard]] inline SupersededReads supersede_reads(const Thread& t) {
     return supersede_reads(t.messages);
+}
+
+// ── When old results may be rewritten (the prompt-cache contract) ─────────────
+//
+// Collapsing, stale-marking and fading all REWRITE a result that has already
+// been sent. A provider caches a request's PREFIX, so a rewrite re-bills
+// everything after it as a cache write (2x input on the 1h TTL, vs 0.1x for a
+// read). Applied continuously -- the fade cliff moves with every new result,
+// and a later read collapses an earlier one -- that was a rewrite on about a
+// quarter of all requests, each re-writing a 300k-600k token history. Measured
+// on one user's two weeks: cache writes were 64% of all usage, 88% of them
+// less than 5 minutes after the previous request.
+//
+// So history is append-only, and rewriting happens in BATCHES that pay for
+// themselves (Anthropic's context editing makes the same trade with a trigger
+// and clear_at_least). A rewrite costs ~2H (H = the history after it, written
+// again) and saves ~0.1R per later request (R = tokens reclaimed, which would
+// otherwise be cheap cache reads), so it pays back after ~20H/R requests. The
+// settle line therefore advances only when the reclaimable bytes reach
+// max(kSettleMinReclaim, a quarter of the history): payback within ~80
+// requests, and a small history still settles before it crowds the window.
+//
+// The newest kSettleKeep results, and everything not yet settled, ship
+// verbatim (capped only at the full budget, which depends on their bytes
+// alone). Settled results fade and collapse, decided over the settled prefix
+// alone, so nothing changes between settles. The plan is a pure function of
+// the messages, walked in order: appending never moves an earlier decision,
+// every transport, subagents and ACP agree, and a restart changes nothing.
+inline constexpr int         kSettleKeep        = kFullResultWindow;
+inline constexpr std::size_t kSettleMinReclaim  = 256u * 1024u;
+
+struct ResultPlan {
+    std::size_t settled_msgs = 0;   // msgs[0, settled_msgs) may be rewritten
+    SupersededReads superseded;     // decided over that prefix only
+    std::unordered_set<std::string> settled;   // ids of the settled results
+
+    // The age rank the cap is given: a settled result is old (it fades), any
+    // other is new (full budget, its bytes alone decide its wire form).
+    [[nodiscard]] int rank_of(const ToolUse& tc) const {
+        return settled.contains(tc.id.value) ? kFullResultWindow : 0;
+    }
+};
+
+[[nodiscard]] inline ResultPlan plan_results(const std::vector<Message>& msgs) {
+    ResultPlan p;
+    const std::size_t keep = static_cast<std::size_t>(kSettleKeep);
+    // Per result: the message it sits in, and the bytes settling reclaims.
+    std::vector<std::size_t> res_msg;
+    std::vector<std::size_t> reclaim_prefix{0};   // prefix sums of reclaim
+    std::size_t history = 0;      // wire bytes so far, settled results faded
+    std::size_t settled_res = 0;  // results [0, settled_res) are settled
+    for (std::size_t i = 0; i < msgs.size(); ++i) {
+        const auto& m = msgs[i];
+        history += m.text.size();
+        if (m.role != Role::Assistant) continue;
+        for (const auto& tc : m.tool_calls) {
+            const std::size_t bytes = tc.output().size();
+            history += bytes + tc.args_dump().size();
+            res_msg.push_back(i);
+            reclaim_prefix.push_back(reclaim_prefix.back()
+                + (bytes > kToolResultFadedBudget ? bytes - kToolResultFadedBudget : 0));
+        }
+        // After each message: is there enough to settle to pay for a rewrite?
+        const std::size_t n = res_msg.size();
+        if (n <= keep + settled_res) continue;
+        std::size_t upto = n - keep;
+        // Settle whole messages only: never split a parallel batch.
+        while (upto > settled_res && upto < n && res_msg[upto] == res_msg[upto - 1]) --upto;
+        if (upto <= settled_res) continue;
+        const std::size_t gain = reclaim_prefix[upto] - reclaim_prefix[settled_res];
+        if (gain < std::max(kSettleMinReclaim, history / 4)) continue;
+        settled_res = upto;
+        history -= gain;
+        p.settled_msgs = res_msg[upto - 1] + 1;
+    }
+    if (p.settled_msgs == 0) return p;
+    p.superseded = supersede_reads(msgs, p.settled_msgs);
+    for (std::size_t i = 0; i < p.settled_msgs; ++i)
+        if (msgs[i].role == Role::Assistant)
+            for (const auto& tc : msgs[i].tool_calls) p.settled.insert(tc.id.value);
+    return p;
+}
+
+[[nodiscard]] inline ResultPlan plan_results(const Thread& t) {
+    return plan_results(t.messages);
 }
 
 // The ids whose body is REPLACED by the pointer (the collapsed set only).

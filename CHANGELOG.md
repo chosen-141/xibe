@@ -4,6 +4,18 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- **Long sessions stop re-billing their whole history.** agentty rewrote old
+  tool results on most requests (fading a result once it aged, collapsing a
+  read a later read covered, marking a read stale after an edit). A provider
+  caches a prompt's prefix, so each rewrite re-wrote everything after it as a
+  cache write, which costs about 20 times a cache read. On a real two-week
+  history that was 64% of all usage. Sent history is now append-only: old
+  results fade and collapse only in batches, once the bytes reclaimed pay
+  for the one rewrite. Replaying the last 60 requests of three real threads,
+  every request reuses the whole previous prompt (was 34-46 of 60), and the
+  prompt cost of those requests fell 20%, 37% and 46%.
+
 ## [0.9.75] - 2026-12-12
 
 ### Changed
