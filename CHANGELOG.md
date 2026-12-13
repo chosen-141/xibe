@@ -4,6 +4,8 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.9.76] - 2026-12-13
+
 ### Fixed
 - **Long sessions stop re-billing their whole history.** agentty rewrote old
   tool results on most requests (fading a result once it aged, collapsing a
