@@ -4,8 +4,6 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
 
 ## [Unreleased]
 
-## [0.9.78] - 2026-12-14
-
 ### Changed
 - **agentty is now xibe.** The binary, the project and the website
   (xibe.ai) are renamed; nothing you have set up needs to change.
@@ -27,10 +25,20 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
   - **Saved settings and keys carry over.** `"agentty"` as a prompt profile
     or identity is read as `"xibe"`; macOS Keychain and Windows Credential
     Manager entries saved under the old name are still found.
-  - Windows install and Homebrew/Scoop/winget/AUR package names change to
-    `xibe`; the old packages are replaced, not removed.
+  - **Packages follow along.** Homebrew renames `agentty` to `xibe` (an
+    upgrade migrates it); Scoop's `agentty` manifest and the AUR's
+    `agentty-bin`/`agentty-git` keep tracking xibe; all of them install an
+    `agentty` command too. On Windows, `irm https://xibe.ai/install.ps1 | iex`
+    upgrades an earlier `%LOCALAPPDATA%\agentty` install in place.
+  - **The project moved to [github.com/xibe-ai](https://github.com/xibe-ai)**
+    (`xibe-ai/xibe`, and its libraries beside it); agentty.org moved to
+    xibe.ai. Old links redirect.
+  - `xibe airgap --remote-agentty PATH` still works (now `--remote-xibe`).
+  - 0.9.78 was tagged but never shipped; this is the first xibe release.
 
 ### Fixed
+- **The welcome screen spells XIBE.** The wordmark had no letters for X, I
+  and B, so it drew only the chevron and the E.
 - **A thread's last messages can't be lost after a failed save.** A save
   that came after a failed one was thrown away and left for the next save
   to heal, so when it was the last one (just before quitting) its messages
@@ -1358,7 +1366,7 @@ compile with clang 22); this release ships the same changes.
 
 ### Fixed
 - **Changing model no longer renames every turn already in the thread**
-  ([#120](https://github.com/agentty-org/agentty/issues/120)). A turn's
+  ([#120](https://github.com/xibe-ai/xibe/issues/120)). A turn's
   header named whichever model was currently selected rather than the one
   that actually produced it, so switching model rewrote the whole
   transcript — a Granite turn claiming to be Spark. Each turn now records
@@ -1385,7 +1393,7 @@ compile with clang 22); this release ships the same changes.
   its own title says it is limited to one.
 - `agentty update` no longer offers a release whose binary for your
   platform is still building, then fails with a bare `HTTP 404`
-  ([#119](https://github.com/agentty-org/agentty/issues/119)). Releases
+  ([#119](https://github.com/xibe-ai/xibe/issues/119)). Releases
   publish each platform's binary over about an hour; until yours lands,
   agentty offers the newest version that *is* ready (or says "up to date
   — v0.9.46 is out, its binary is still building") and checks again
@@ -1788,7 +1796,7 @@ compile with clang 22); this release ships the same changes.
   then carries a socket back to a small clipboard agent there, so Ctrl+V on
   the server reads your laptop's clipboard: screenshots, copied files, text.
   It works through tmux and several hops, and needs nothing on the server but
-  agentty. The reader is [richpaste](https://github.com/agentty-org/richpaste),
+  agentty. The reader is [richpaste](https://github.com/xibe-ai/richpaste),
   now a submodule. It talks to Wayland, X11, macOS and Windows directly, so
   `wl-paste`, `xclip` and `pngpaste` are no longer needed.
 - **Copied files paste.** A small text file goes in as its text; any other
@@ -2131,7 +2139,7 @@ compile with clang 22); this release ships the same changes.
 ### Added
 - **Favorites lead the model picker.** Starred models sit in their own
   section at the top, across every provider, ahead of recents and in search
-  too. ([#99](https://github.com/1ay1/agentty/issues/99))
+  too. ([#99](https://github.com/xibe-ai/xibe/issues/99))
 - **Search every setting from the Settings hub.** Type to find a setting in
   RAG, Smart Mode, Appearance, Sandbox or Web Search; Enter opens that pane on
   that row.
@@ -2145,16 +2153,16 @@ compile with clang 22); this release ships the same changes.
   counted twice, so a warm 33k prompt on Strata, llama.cpp, vLLM or
   ChatGPT/Codex read as 65k. The gauge also shows the right number after
   switching or forking a thread and after a compaction.
-  ([#96](https://github.com/1ay1/agentty/issues/96))
+  ([#96](https://github.com/xibe-ai/xibe/issues/96))
 - **llama.cpp picked as Ollama shows its real context window.** A server
   started with 131k read as Ollama's 32k cap.
-  ([#73](https://github.com/1ay1/agentty/issues/73))
+  ([#73](https://github.com/xibe-ai/xibe/issues/73))
 - **Number fields take any number.** Clearing a 1–65535 port and typing 8080
   gave 18080, because the value was clamped on every key. It is now clamped
-  once, when the edit ends. ([#97](https://github.com/1ay1/agentty/issues/97))
+  once, when the edit ends. ([#97](https://github.com/xibe-ai/xibe/issues/97))
 - **The caret shows in Konsole.** The cursor vanished while typing until the
   window was clicked. Form fields' caret now blinks too.
-  ([#82](https://github.com/1ay1/agentty/issues/82))
+  ([#82](https://github.com/xibe-ai/xibe/issues/82))
 - **Starring a model sticks.** A new favorite was dropped the next time
   settings saved.
 - **Settings save and paste works.** RAG toggles, sliders and choices never
@@ -2183,7 +2191,7 @@ compile with clang 22); this release ships the same changes.
 - **MCP: older HTTP servers connect again.** A server that rejects the
   2026-07-28 protocol with a plain-text 400 made the connection hang until
   the handshake timed out. agentty now fails over at once and connects with
-  2025-11-25. ([#95](https://github.com/1ay1/agentty/pull/95))
+  2025-11-25. ([#95](https://github.com/xibe-ai/xibe/pull/95))
 - **Background processes:** concurrent `process_poll` calls get disjoint
   output, stopping or dropping a session never blocks, and a child that
   survives SIGKILL is given up on after 5 s instead of waiting up to a day.
@@ -2226,7 +2234,7 @@ compile with clang 22); this release ships the same changes.
   hides or streams its reasoning. All of it comes back in every
   session/new, load, resume and set_config_option result, so editors that
   only read results (JetBrains) get it too.
-  ([#80](https://github.com/1ay1/agentty/issues/80))
+  ([#80](https://github.com/xibe-ai/xibe/issues/80))
 - **ACP 1.11:** `notice` updates (context nearly full, provider errors),
   `compaction_update` / `compaction_summary_chunk` for `/compact`, and
   boolean config options, each only for editors that advertise them.
@@ -2363,11 +2371,11 @@ compile with clang 22); this release ships the same changes.
   codes say what happened: 0 ok, 1 failed or out of turns, 2 bad usage, 3
   provider/auth, 4 no such thread, 5 context window full, 124 timeout,
   130/143 Ctrl-C/SIGTERM. New flags: `--json`, `-o FILE`, `--max-turns`,
-  `--timeout`, `-v`. ([#85](https://github.com/1ay1/agentty/issues/85))
+  `--timeout`, `-v`. ([#85](https://github.com/xibe-ai/xibe/issues/85))
 - **`agentty run --events jsonl` shows what the model thought.** Besides tool
   calls it now streams `turn`, `reasoning` and `text` lines, and `--effort`
   turns thinking on for the run.
-  ([#81](https://github.com/1ay1/agentty/issues/81))
+  ([#81](https://github.com/xibe-ai/xibe/issues/81))
 - **`agentty run --save` / `--resume ID|last`** keep a run as a thread and
   continue it later; **`--read-only`** and **`--no-network`** lock a run down
   for untrusted code (`--no-network` needs claybin and refuses to start
@@ -2396,27 +2404,27 @@ compile with clang 22); this release ships the same changes.
   `prompt_cache_key`. The field is now sent only to hosts known to take it
   (OpenAI, OpenRouter), and if any OpenAI-compatible host rejects an optional
   field, agentty drops it, remembers that for the host, and retries the same
-  turn. ([#93](https://github.com/1ay1/agentty/issues/93))
+  turn. ([#93](https://github.com/xibe-ai/xibe/issues/93))
 - **The agent re-read the same file over and over.** A repeat `read` of an
   unchanged file returned only a pointer to the earlier result; once that
   result had left the context the model had nothing, so it read again. It now
   returns the content, tagged `[cached]`.
-  ([#92](https://github.com/1ay1/agentty/issues/92))
+  ([#92](https://github.com/xibe-ai/xibe/issues/92))
 - **A repeated failing tool call froze the run.** Three identical failures
   ended the turn and left the agent idle until you typed. The first time, the
   model is now warned in the tool result and keeps going; the run only stops
   if it repeats the same call after the warning.
-  ([#90](https://github.com/1ay1/agentty/issues/90))
+  ([#90](https://github.com/xibe-ai/xibe/issues/90))
 - **Local models pasted code or refused big tasks** ("too large for a single
   response"). Local prompts now say to act with tools, that many steps are
   normal, and that a missing directory is not a reason to stop; llama.cpp or
   vLLM on another machine you run gets the local prompt too. Removing a path
   that is already gone now succeeds instead of showing a failure.
-  ([#91](https://github.com/1ay1/agentty/issues/91))
+  ([#91](https://github.com/xibe-ai/xibe/issues/91))
 - **The TUI didn't start on Windows**: agentty exited silently after
   creating `.agentty`. It starts again, and if the terminal UI ever can't
   start, agentty now prints why and where the log is instead of exiting
-  without a word. ([#86](https://github.com/1ay1/agentty/issues/86))
+  without a word. ([#86](https://github.com/xibe-ai/xibe/issues/86))
 - **`agentty run`: Ctrl-C or SIGTERM left the running tool alive.** agentty
   died and the sandboxed command kept going. The first signal now cancels the
   run and kills the tool; a second Ctrl-C exits at once. `--timeout` also
@@ -2424,7 +2432,7 @@ compile with clang 22); this release ships the same changes.
 - **A small local model filling its context window gave no reason.**
   `agentty run` now says `context window full (25000 tokens, last prompt
   24500)` for both llama.cpp's 400 and a reply cut off by the window.
-  ([#85](https://github.com/1ay1/agentty/issues/85))
+  ([#85](https://github.com/xibe-ai/xibe/issues/85))
 - **A read-only subagent could still run a tool it wasn't offered** if the
   model named it anyway. Tools are now checked when called, not only hidden
   from the list.
@@ -2432,10 +2440,10 @@ compile with clang 22); this release ships the same changes.
   was only granted when the fork was made; it now comes back whenever the
   thread is opened (new session, thread list, ACP, `run --resume`), and only
   for that one file instead of the whole threads directory.
-  ([#83](https://github.com/1ay1/agentty/issues/83))
+  ([#83](https://github.com/xibe-ai/xibe/issues/83))
 - **ACP: reopening a chat saved by the CLI failed** with "no such session",
   because `session/load` only read the old `.json` format.
-  ([#77](https://github.com/1ay1/agentty/issues/77))
+  ([#77](https://github.com/xibe-ai/xibe/issues/77))
 - **Settings → Web Search: the API key row.** A paste now lands on a focused,
   empty key row without typing a character first. Unfocused, the row reads
   `not set`, `✓ key saved`, or `● key from VAR` for an environment key (it
@@ -2563,8 +2571,8 @@ compile with clang 22); this release ships the same changes.
 ### Added
 - **`$AGENTTY_PROJECT_DIR`** — relocate `<project>/.agentty` wholesale, the
   way `$AGENTTY_HOME` relocates the user root
-  ([#61](https://github.com/1ay1/agentty/issues/61),
-  [#63](https://github.com/1ay1/agentty/issues/63)). Two roots, one anchor
+  ([#61](https://github.com/xibe-ai/xibe/issues/61),
+  [#63](https://github.com/xibe-ai/xibe/issues/63)). Two roots, one anchor
   each; every category is a leaf underneath one of them, so the anchor moves
   it. Retrieval indexes now live in `cache/` (derived, swept) and feedback in
   `state/` (accumulated, never swept) — they used to share the flat project
@@ -2586,11 +2594,11 @@ compile with clang 22); this release ships the same changes.
   rather than lazy: the index metadata records which corpus root it was built
   for and refuses to load when it differs, so a file at the old location
   would have been rejected and rebuilt anyway. Old files are left for the
-  stale-index sweep ([#62](https://github.com/1ay1/agentty/issues/62)) and
+  stale-index sweep ([#62](https://github.com/xibe-ai/xibe/issues/62)) and
   can be deleted by hand at any time.
 
 - **Superseded retrieval indexes are now reclaimed**
-  ([#62](https://github.com/1ay1/agentty/issues/62)). The index filename
+  ([#62](https://github.com/xibe-ai/xibe/issues/62)). The index filename
   carries an identity tag for the embedding backend that built it, which is
   correct — it stops agentty serving vectors from an incompatible space — but
   it made the filename set unbounded, and nothing ever collected the losers.
@@ -2646,7 +2654,7 @@ compile with clang 22); this release ships the same changes.
 ### Added
 - **`$AGENTTY_THREADS_DIR`, `$AGENTTY_CACHE_DIR`, `$AGENTTY_LOGS_DIR`** — move
   the bulk of agentty's storage to another disk without moving your config
-  ([#58](https://github.com/1ay1/agentty/issues/58)). `$AGENTTY_HOME` already
+  ([#58](https://github.com/xibe-ai/xibe/issues/58)). `$AGENTTY_HOME` already
   moved the whole root, which is the wrong tool for "config on the system
   disk, data on a second drive": on a working install the split is ~4 KB of
   settings and 8 KB of credentials against 4 MB of threads, 5 MB of cache and
@@ -2886,7 +2894,7 @@ The runtime underneath agentty was replaced. If nothing about this release is
 visible to you, it went the way it was meant to.
 
 ### Changed
-- **agentty now runs on [jaal](https://github.com/1ay1/jaal), a typed Elm runtime, instead of its own hand-rolled one.** The shape of the program is unchanged — `(Model, Msg) -> (Model, Cmd)`, one pure reducer, maya drawing every pixel — but almost everything holding that shape up is gone, replaced by something that does the same job as a checked property rather than a convention:
+- **agentty now runs on [jaal](https://github.com/xibe-ai/jaal), a typed Elm runtime, instead of its own hand-rolled one.** The shape of the program is unchanged — `(Model, Msg) -> (Model, Cmd)`, one pure reducer, maya drawing every pixel — but almost everything holding that shape up is gone, replaced by something that does the same job as a checked property rather than a convention:
   - **Effects are values, not calls through a global.** `Deps` was a mutable global of 11 `std::function`s installed at startup and reached from 84 places inside reducers. A reducer now returns a *description* of what should happen and the host performs it, so a turn can be tested with no filesystem, no network and no threads.
   - **A cancelled stream can no longer land a message in a model that stopped expecting it.** That was a real class of bug, previously held off by `m.s.active()` guards written by hand at each site. The streaming turn is a subscription now: it runs while subscribed and is cancelled when it isn't.
   - **Auth needs no lock.** Workers used to read credentials the UI thread could swap underneath them, guarded by a snapshot plus a mutex. The shared value is now immutable, so there is no writer and nothing to race.
@@ -2894,7 +2902,7 @@ visible to you, it went the way it was meant to.
   - Incremental builds got faster as a side effect: **1.19 s** for a domain translation unit, **1.77 s** for the loop, against 19 s before.
 
 ### Fixed
-- **Korean text no longer drifts out of alignment as you type it** ([#55](https://github.com/1ay1/agentty/issues/55)). Typing through an IME does not always deliver a precomposed syllable — 한 can arrive as three codepoints that compose into one block on screen. agentty measured that as 4 columns instead of 2, so every character pushed the rest of the line two cells out of place and text overwrote itself. The table of zero-width codepoints behind this was written by hand and only covered Latin, Cyrillic, Hebrew and Arabic; it is now generated from the Unicode character database, which fixes the same misalignment in Thai, Devanagari, Bengali and Tamil. Checked against the system `wcwidth` for every codepoint in the BMP: 772 disagreements before, 40 after, all of them deliberate.
+- **Korean text no longer drifts out of alignment as you type it** ([#55](https://github.com/xibe-ai/xibe/issues/55)). Typing through an IME does not always deliver a precomposed syllable — 한 can arrive as three codepoints that compose into one block on screen. agentty measured that as 4 columns instead of 2, so every character pushed the rest of the line two cells out of place and text overwrote itself. The table of zero-width codepoints behind this was written by hand and only covered Latin, Cyrillic, Hebrew and Arabic; it is now generated from the Unicode character database, which fixes the same misalignment in Thai, Devanagari, Bengali and Tamil. Checked against the system `wcwidth` for every codepoint in the BMP: 772 disagreements before, 40 after, all of them deliberate.
 - **Windows: agentty no longer hangs when stdin is a pipe that closes immediately.** `type NUL | agentty.exe` — and any launch whose input ends before it begins — waited forever instead of exiting. Two causes, both now fixed: a pipe read at end-of-file reported "no bytes yet" rather than EOF, and the event loop could not tell an idle pipe from a finished one, so it waited on bytes that could never arrive.
 - **Windows: the code-block runner is back.** Running a fenced code block from a thread failed to compile into the Windows binary at all, so the feature was missing there.
 - **MSVC builds work again.** Every program built with MSVC was rejected at compile time with a claim that its own message types were unsafe to send between threads — a check that cannot run on a compiler without C++26 structured binding packs, and that now correctly falls back instead of failing. Consumers of maya's headers also get the flags needed to parse them, so a UTF-8 glyph in a header no longer breaks the build.
@@ -3012,11 +3020,11 @@ All about reaching **any** OpenAI-compatible endpoint, and telling the truth abo
 
 ### Documentation
 - **JetBrains IDEs** get their own setup section on the ACP page
-  ([#51](https://github.com/1ay1/agentty/issues/51)) — including the absolute
+  ([#51](https://github.com/xibe-ai/xibe/issues/51)) — including the absolute
   path requirement that is their most common startup failure, MCP passthrough,
   and the WSL limitation.
 - **Package install commands are fixed**
-  ([#52](https://github.com/1ay1/agentty/issues/52)). Asset filenames carry the
+  ([#52](https://github.com/xibe-ai/xibe/issues/52)). Asset filenames carry the
   version, so `latest/download/agentty-x86_64.rpm` always 404'd. Nine URLs were
   wrong across the docs and README. Thanks to
   [@TechPro424](https://github.com/TechPro424) for both.
@@ -3044,7 +3052,7 @@ All about reaching **any** OpenAI-compatible endpoint, and telling the truth abo
 
 ### Fixed
 - **Local servers now report the context window they actually serve**
-  ([#49](https://github.com/1ay1/agentty/issues/49)). Three separate bugs all
+  ([#49](https://github.com/xibe-ai/xibe/issues/49)). Three separate bugs all
   ended in the same 200k default. llama-server puts the window in a nested
   `meta.n_ctx` and our ladder only looked at the top level of a row, so every
   llama.cpp model advertised nothing. LM Studio's `/v1` shim reports
@@ -3318,7 +3326,7 @@ All about reaching **any** OpenAI-compatible endpoint, and telling the truth abo
 - **[[Ctrl+/]] inside the model picker scopes the list to one provider.** Highlight any row and press [[Ctrl+/]] to collapse the list to just that provider's models (title reads `Models · GitHub Copilot only`); press it again to go back to every provider. Your recents from that provider are kept, and the browse band retitles to `<PROVIDER> MODELS`.
 
 ### Fixed
-- **Custom OpenAI hosts show their models again ([#30](https://github.com/1ay1/agentty/issues/30)).** A custom provider such as z.ai's GLM Coding Plan (`https://api.z.ai/api/coding/paas/v4`) came up with an **empty** model picker after 0.6.0, with no error. agentty's HTTP client had **no content-encoding decoder**, and that gateway gzips its `/models` JSON *even when no `Accept-Encoding` is sent* — so the model list arrived as compressed bytes, the JSON parse failed, and the picker was silently blank. (Chat still worked, which is why it looked provider-specific: the streaming transport already forced `accept-encoding: identity`; the model-list request did not.) Fixed in two layers so the whole class of bug is closed: every OpenAI-family request now sends `accept-encoding: identity` from the one place headers are built, **and** the client now decodes `gzip`/`deflate` responses anyway — a self-contained RFC 1952/1950/1951 inflater with no new dependency, a 64 MiB decompression-bomb cap, and a safe fall-through (unknown or corrupt encoding keeps the raw body and logs, never drops the response).
+- **Custom OpenAI hosts show their models again ([#30](https://github.com/xibe-ai/xibe/issues/30)).** A custom provider such as z.ai's GLM Coding Plan (`https://api.z.ai/api/coding/paas/v4`) came up with an **empty** model picker after 0.6.0, with no error. agentty's HTTP client had **no content-encoding decoder**, and that gateway gzips its `/models` JSON *even when no `Accept-Encoding` is sent* — so the model list arrived as compressed bytes, the JSON parse failed, and the picker was silently blank. (Chat still worked, which is why it looked provider-specific: the streaming transport already forced `accept-encoding: identity`; the model-list request did not.) Fixed in two layers so the whole class of bug is closed: every OpenAI-family request now sends `accept-encoding: identity` from the one place headers are built, **and** the client now decodes `gzip`/`deflate` responses anyway — a self-contained RFC 1952/1950/1951 inflater with no new dependency, a 64 MiB decompression-bomb cap, and a safe fall-through (unknown or corrupt encoding keeps the raw body and logs, never drops the response).
 - **agentty no longer crashes on exit when stdin is a closed pipe (Windows).** Launching under MSYS2/mintty with stdin already at EOF (`type NUL | agentty.exe`) faulted with an access violation. `init()` kicked the `@` file-list walk and the `#` symbol scan on **detached** threads, which were still running when the process teardown freed the state they had captured. Both prewarms now own a joinable thread that `main()` joins before teardown — the same discipline the TLS-prewarm dial already followed.
 - **[[Ctrl+C]] quits from anywhere.** Every modal picker's key handler returns unconditionally, so a [[Ctrl+C]] pressed while the model picker, thread list, command palette or any other overlay was open got **swallowed** — you had to [[Esc]] out first. The quit check now runs before overlay routing, matching the documented contract that [[Ctrl+C]] is the one app-exit key.
 
@@ -3622,7 +3630,7 @@ Pre-1.0. Core loop, tools, streaming, permission profiles, in-app auth, persiste
 
 ### Major surfaces
 
-- **Native C++26 TUI** rendering through the `maya` widget engine (sister project, FetchContent-pulled from `1ay1/maya`). Single ~9 MB static binary, no Node / Python / Electron runtime.
+- **Native C++26 TUI** rendering through the `maya` widget engine (sister project, FetchContent-pulled from `xibe-ai/maya`). Single ~9 MB static binary, no Node / Python / Electron runtime.
 - **Anthropic provider** speaking HTTP/2 + SSE directly via in-house `nghttp2` + OpenSSL stack. OAuth (PKCE) + API key both wired through the same `auth::cmd_login` path.
 - **Tools**: `read`, `write`, `edit`, `bash`, `grep`, `glob`, `list_dir`, `find_definition`, `web_fetch`, `web_search`, `todo`, `diagnostics`, `git_*`. Compile-time effect set + permission policy enforced via `static_assert` on a `constexpr` matrix.
 - **Permission profiles**: `Write` (autonomous), `Ask` (read-only auto, write/exec/net prompt), `Minimal` (only pure tools auto). Profile cycle on `S-Tab`.
