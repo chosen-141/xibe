@@ -1,8 +1,32 @@
 # Changelog
 
-All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
+All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
+
+### Changed
+- **agentty is now xibe.** The binary, the project and the website
+  (xibe.ai) are renamed; nothing you have set up needs to change.
+  - **Your data moves itself.** The first run that finds `~/.agentty` and
+    no `~/.xibe` renames it to `~/.xibe` (one rename: threads, memory,
+    credentials and settings are untouched) and leaves `~/.agentty` as a
+    link, so an older build on the same machine keeps working. If the
+    rename isn't possible, `~/.agentty` is simply used where it is.
+  - **Old environment variables still work.** `$AGENTTY_X` is read as
+    `$XIBE_X` when `$XIBE_X` isn't set; docs and `xibe config` now show the
+    `XIBE_` names.
+  - **Project folders still work.** A repo's `.agentty/` (skills, agents,
+    commands, hooks, `mcp.json`, memory, knowledge) is read, behind
+    `.xibe/` when both exist. New files are written to `.xibe/`.
+  - **The `agentty` command still works.** The installer, the Arch, deb and
+    rpm packages leave `agentty` as an alias for `xibe`. Releases keep
+    publishing `agentty-<os>-<arch>` next to `xibe-<os>-<arch>`, so a build
+    from before the rename can still update itself.
+  - **Saved settings and keys carry over.** `"agentty"` as a prompt profile
+    or identity is read as `"xibe"`; macOS Keychain and Windows Credential
+    Manager entries saved under the old name are still found.
+  - Windows install and Homebrew/Scoop/winget/AUR package names change to
+    `xibe`; the old packages are replaced, not removed.
 
 ### Fixed
 - **A thread's last messages can't be lost after a failed save.** A save
