@@ -4,6 +4,8 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
 
 ## [Unreleased]
 
+## [0.9.79] - 2026-12-14
+
 ### Changed
 - **agentty is now xibe.** The binary, the project and the website
   (xibe.ai) are renamed; nothing you have set up needs to change.
