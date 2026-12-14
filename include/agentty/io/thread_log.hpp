@@ -96,6 +96,14 @@ public:
     [[nodiscard]] static std::expected<ThreadLog, persistence::DeserializeError>
     open_for_write(const ThreadId& id);
 
+    // A reader's open: like open(), but a stale index is rebuilt in memory
+    // only, never written back. A load runs outside the thread's section,
+    // so writing the index there raced the save worker, which appends to
+    // that same file; repairs on disk are left to the writer, which holds
+    // the section.
+    [[nodiscard]] static std::expected<ThreadLog, persistence::DeserializeError>
+    open_to_read(const ThreadId& id);
+
     [[nodiscard]] std::size_t size() const noexcept { return offsets_.size(); }
     [[nodiscard]] bool empty()      const noexcept { return offsets_.empty(); }
 
@@ -238,7 +246,7 @@ private:
     Thread                     meta_thread_;   // messages always empty
 
     [[nodiscard]] static std::expected<ThreadLog, persistence::DeserializeError>
-    open_impl(std::filesystem::path log_path, bool read_meta);
+    open_impl(std::filesystem::path log_path, bool read_meta, bool persist_repair = true);
 };
 
 } // namespace agentty

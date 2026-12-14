@@ -4,6 +4,14 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- **A thread's last messages can't be lost after a failed save.** A save
+  that came after a failed one was thrown away and left for the next save
+  to heal, so when it was the last one (just before quitting) its messages
+  never reached disk. Its messages are now appended. Opening a thread to
+  read it also no longer rewrites the thread's index file, which raced the
+  background save.
+
 ## [0.9.77] - 2026-12-14
 
 ### Added
