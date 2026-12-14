@@ -30,6 +30,7 @@
 #include <nlohmann/json.hpp>
 
 #include "agentty/tool/spec.hpp"
+#include "agentty/util/parse_num.hpp"
 
 namespace agentty::app::detail {
 
@@ -186,7 +187,7 @@ inline bool repair_param_tag_leak(std::string_view tool_name,
         // A single leaked `line` hint applies to the (sole) recovered edit.
         if (edits.size() == 1) {
             if (auto v = first_tag(tags, "line")) {
-                try { edits[0]["line"] = std::stoi(*v); } catch (...) {}
+                if (const auto n = ::agentty::util::parse_num<int>(*v)) edits[0]["line"] = *n;
             } else if (auto it = args.find("line");
                        it != args.end() && it->is_number_integer()) {
                 edits[0]["line"] = *it;

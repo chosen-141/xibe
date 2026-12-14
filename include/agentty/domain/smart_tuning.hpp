@@ -43,6 +43,8 @@
 #include <optional>
 #include <string>
 
+#include "agentty/util/parse_num.hpp"
+
 namespace agentty::smart::tuning {
 
 namespace detail {
@@ -51,9 +53,8 @@ namespace detail {
 // surprising response to a typo in a shell profile is for the configured
 // value to stand.
 inline std::optional<int> parse_int(const char* v, int lo, int hi) noexcept {
-    if (v && v[0]) {
-        try { return std::clamp(std::stoi(v), lo, hi); } catch (...) {}
-    }
+    if (v == nullptr) return std::nullopt;
+    if (const auto n = util::parse_num<int>(v)) return std::clamp(*n, lo, hi);
     return std::nullopt;
 }
 

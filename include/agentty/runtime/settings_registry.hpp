@@ -44,6 +44,9 @@
 #include <variant>
 #include <vector>
 
+#include <nlohmann/json_fwd.hpp>
+
+#include "agentty/util/parse_num.hpp"
 #include "agentty/domain/web_search_config.hpp"  // web_search.* rows: bounds + struct
 #include "agentty/domain/paste_config.hpp"       // paste.* rows: bounds + struct
 #include "agentty/domain/smart_tuning.hpp"   // shipped defaults + ranges
@@ -651,6 +654,15 @@ void apply_env(Io, paste_cfg::Config& c);
 [[nodiscard]] bool        set(paste_cfg::Config& c, const SettingDef& d,
                               std::string_view value);
 
+// A row's value as JSON, straight from the typed field (bool / int / number /
+// string). What settings.json stores. Not `get` + reparse: `get` is DISPLAY
+// text (a real row shows 4 significant digits), so persisting through it lost
+// precision. Null for a row that does not belong to the given struct.
+[[nodiscard]] nlohmann::json to_json(const store::RagConfig& c, const SettingDef& d);
+[[nodiscard]] nlohmann::json to_json(const smart::RoleConfig& c, const SettingDef& d);
+[[nodiscard]] nlohmann::json to_json(const web_search_cfg::Config& c, const SettingDef& d);
+[[nodiscard]] nlohmann::json to_json(const paste_cfg::Config& c, const SettingDef& d);
+
 // True when the row still holds its shipped default — used to keep
 // settings.json clean (only non-default rows are written).
 [[nodiscard]] bool is_default(const store::RagConfig& c, const SettingDef& d);
@@ -684,14 +696,12 @@ inline void add_row(form::Builder& b, const C& cfg, const EnvSnapshot& env, cons
                 b.toggle(id, label, get(cfg, d) == "true", help);
                 break;
             case Type::Real: {
-                double v = d.min;
-                try { v = std::stod(get(cfg, d)); } catch (...) {}
+                const double v = util::parse_num<double>(get(cfg, d)).value_or(d.min);
                 b.slider(id, label, v, d.min, d.max, d.step, help);
                 break;
             }
             case Type::Int: {
-                long long v = 0;
-                try { v = std::stoll(get(cfg, d)); } catch (...) {}
+                const long long v = util::parse_num<long long>(get(cfg, d)).value_or(0);
                 b.number(id, label, v, static_cast<std::int64_t>(d.min),
                          static_cast<std::int64_t>(d.max), help);
                 break;

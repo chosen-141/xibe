@@ -203,13 +203,25 @@ struct ComposerHistoryNext {};
 struct ComposerImagePasteFromClipboard {};
 
 // ── Streaming from provider ──────────────────────────────────────────────
-struct StreamStarted {};
+//
+// Turn identity. Every leaf a stream WORKER sends carries `stream_seq`, the
+// phase::Active::stream_seq of the launch it serves. The provider never sets
+// it: the worker's sink (cmd_factory launch_stream) stamps it on the way out,
+// and stream_update drops a stamped event that doesn't match the live
+// request. 0 means "unstamped" (a synthetic event built by a reducer, or a
+// test driving the reducer directly) and is accepted as before. The field is
+// LAST in each struct so positional aggregate init is unchanged.
+// CancelStream / RetryStream / ProactiveContextReady are reducer-originated
+// and identified otherwise, so they carry none.
+using StreamSeq = std::uint64_t;
+
+struct StreamStarted { StreamSeq stream_seq = 0; };
 // The request's tool plan, sent by the stream worker before the request goes
 // out so it is reduced before any tool call from that stream. Kept on the
 // turn (phase::Active) and handed to each tool call (CallContext): it is
 // what tool_search may return. Absent when the request sends no tools.
-struct StreamToolScope { SearchScope scope; };
-struct StreamTextDelta { std::string text; };
+struct StreamToolScope { SearchScope scope; StreamSeq stream_seq = 0; };
+struct StreamTextDelta { std::string text; StreamSeq stream_seq = 0; };
 // Emitted when the wire closes a TEXT content block (Anthropic
 // content_block_stop for a non-tool block). Always precedes the
 // tool_use content_block_start, so it is the earliest authoritative
@@ -217,17 +229,17 @@ struct StreamTextDelta { std::string text; };
 // in-flight message's text_block_closed so the view drains the reveal
 // cursor to the edge before any tool card is pushed (kills the reveal
 // burst at the text→tool seam). No-op if no text block was open.
-struct StreamTextBlockClosed {};
-struct StreamToolUseStart { ToolCallId id; ToolName name; };
+struct StreamTextBlockClosed { StreamSeq stream_seq = 0; };
+struct StreamToolUseStart { ToolCallId id; ToolName name; StreamSeq stream_seq = 0; };
 // Append-only wire fragment, always addressed by the stable tool-call id.
 // Anthropic, Codex Responses, and OpenAI Chat all expose an id when the call
 // opens; carrying it on every update makes overlapping/parallel streams safe
 // and removes the reducer's provider-ordering fallback.
-struct StreamToolUseDelta { ToolCallId id; std::string partial_json; };
+struct StreamToolUseDelta { ToolCallId id; std::string partial_json; StreamSeq stream_seq = 0; };
 // Full current argument snapshot. ACP tool_call_update.rawInput has replace
 // semantics (it is not a textual delta), so keeping this distinct prevents
 // repeated snapshots from producing concatenated, invalid JSON.
-struct StreamToolUseSnapshot { ToolCallId id; std::string json; };
+struct StreamToolUseSnapshot { ToolCallId id; std::string json; StreamSeq stream_seq = 0; };
 // Completion is also explicitly addressed. An empty/default id is not a valid
 // wire event: adapters must retain the id they received at call start.
 struct StreamToolUseEnd {
@@ -235,6 +247,7 @@ struct StreamToolUseEnd {
     // OpenAI-compatible `extra_content` seen for this call (Gemini's thought
     // signature lives here). Stored on the ToolUse and sent back next turn.
     nlohmann::json extra_content = nullptr;
+    StreamSeq stream_seq = 0;
 };
 // Terminal result for a tool executed by a delegated agent (external ACP).
 // It follows StreamToolUseEnd so the shared argument assembler still parses
@@ -244,6 +257,7 @@ struct StreamObservedToolResult {
     ToolCallId id;
     bool failed = false;
     std::string output;
+    StreamSeq stream_seq = 0;
 };
 // A delegated agent (external ACP) asks to run one of its own tool calls.
 // The agent waits until AcpPermissionAnswer goes back with one of `options`
@@ -262,6 +276,7 @@ struct AcpPermissionAsk {
         std::string kind;
     };
     std::vector<Option> options;
+    StreamSeq stream_seq = 0;
 };
 // A chunk of the assistant's thinking block (adaptive thinking). `text` is
 // the visible reasoning delta (empty under display:omitted); `signature` is
@@ -290,6 +305,7 @@ struct StreamThinkingDelta {
     // "reasoning"). Recorded on the message so the next turn sends the
     // reasoning back under the same name, as GitHub's client does.
     std::string wire_field;
+    StreamSeq stream_seq = 0;
 };
 // Codex/Responses reasoning-item capture. Unlike StreamThinkingDelta (which
 // carries visible summary text for the thinking block), this carries the
@@ -305,7 +321,7 @@ struct StreamThinkingDelta {
 // (openclaw#72602). Carrying the origin with the payload is what lets the
 // replay be decided rather than assumed — the two travel together or the
 // invariant is only a comment.
-struct StreamReasoning { std::string encrypted; std::string site; };
+struct StreamReasoning { std::string encrypted; std::string site; StreamSeq stream_seq = 0; };
 // Mirrors Anthropic's message.usage shape. cache_* fields are non-zero only
 // when the request hit a cache_control breakpoint. Fields default to 0 so
 // callers that only care about input/output keep working.
@@ -326,6 +342,7 @@ struct StreamUsage {
     // provider says nothing about caching" (n/a) — which zero counts alone
     // cannot. Display only; never affects token math.
     bool cache_reported            = false;
+    StreamSeq stream_seq           = 0;
 };
 // Why the stream ended. Maps Anthropic's wire string
 // (`message_delta.delta.stop_reason`: "end_turn" | "tool_use" |
@@ -388,7 +405,10 @@ enum class StopReason : std::uint8_t {
     return StopReason::Unspecified;
 }
 
-struct StreamFinished { StopReason stop_reason = StopReason::Unspecified; };
+struct StreamFinished {
+    StopReason stop_reason = StopReason::Unspecified;
+    StreamSeq  stream_seq  = 0;
+};
 
 // Stream-level failure. `message` is human-readable (used for both the
 // status banner and `provider::classify(string)` fallback). `retry_after`
@@ -426,6 +446,7 @@ struct StreamError {
     // specific stall that produced it, immune to phase churn from other
     // turns/retries that ran in between.
     bool from_stall = false;
+    StreamSeq stream_seq = 0;
 };
 // Wire-alive heartbeat. Model/SSE heartbeats reset transient retry history;
 // transport-only activity (for example HTTP/2 PING ACK bytes) merely prevents
@@ -433,14 +454,17 @@ struct StreamError {
 // gateway as dead.
 struct StreamHeartbeat {
     bool transport_only = false;
+    StreamSeq stream_seq = 0;
 };
 // A live intermediary is withholding response DATA. Unlike a generic
 // heartbeat this is user-visible: the reducer keeps the bounded request alive
 // and explains why output may arrive in one burst instead of incrementally.
-struct StreamBufferedWait {};
+struct StreamBufferedWait { StreamSeq stream_seq = 0; };
 // User-driven cancel of the in-flight stream (Esc while streaming). The
-// reducer trips the StreamState cancel token; the http layer notices within
-// ~200 ms and the worker thread eventually emits a StreamError("cancelled").
+// reducer trips the turn's cancel token and settles the turn synchronously;
+// the http layer notices within ~200 ms and the worker unwinds. Anything the
+// worker still sends is dropped twice over: by its sink once the token is
+// tripped, and by stream_update's stream_seq check if it slipped past that.
 struct CancelStream {};
 // Scheduled re-launch of the in-flight stream after a transient-error
 // backoff (Overloaded / 429 / 5xx / network blip). The reducer issues

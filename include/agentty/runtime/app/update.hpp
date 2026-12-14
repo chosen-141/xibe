@@ -59,6 +59,25 @@ Cmd update(Model& m, msg::AppearanceMsg   am);
 Cmd update(Model& m, msg::SandboxMsg      sm);
 Cmd update(Model& m, msg::MetaMsg         mm);
 
+// True when `sm` was stamped by a stream worker (stream_seq != 0) for a
+// request that is no longer the live one: the turn is over (no active ctx),
+// or a newer launch replaced it (retry, post-tool continuation, a new turn
+// after a cancel). stream_update drops such an event before any handler can
+// write it into the turn that replaced its request. Unstamped events (0) are
+// reducer-built or test-injected and always pass.
+[[nodiscard]] inline bool stale_stream_event(const StreamState& s,
+                                             const msg::StreamMsg& sm) noexcept {
+    return std::visit([&s](const auto& leaf) noexcept -> bool {
+        if constexpr (requires { leaf.stream_seq; }) {
+            if (leaf.stream_seq == 0) return false;
+            const auto* a = active_ctx(s.phase);
+            return a == nullptr || a->stream_seq != leaf.stream_seq;
+        } else {
+            return false;
+        }
+    }, sm);
+}
+
 // The old entry point, still here while the domain reducers keep their
 // `Step`-returning bodies. The overloads above are thin wrappers over it;
 // once every reducer takes a Model& this goes away.

@@ -39,6 +39,7 @@
 
 #include "agentty/io/http.hpp"
 #include "agentty/util/logx.hpp"
+#include "agentty/util/parse_num.hpp"
 #include "agentty/provider/provider.hpp"
 #include "agentty/runtime/msg.hpp"
 
@@ -355,15 +356,10 @@ parse_retry_after(const http::Headers& headers) noexcept {
     };
     for (const auto& h : headers) {
         if (!eq_ci(h.name, "retry-after")) continue;
-        try {
-            std::size_t consumed = 0;
-            const unsigned long v = std::stoul(h.value, &consumed);
-            if (consumed == h.value.size() && v > 0)
-                return std::chrono::seconds(v);
-        } catch (...) {
-            // Non-integer (or HTTP-date) — leave unset; the runtime falls back
-            // to its own backoff schedule.
-        }
+        // Delay-seconds only. Non-integer (or HTTP-date) — leave unset; the
+        // runtime falls back to its own backoff schedule.
+        if (const auto v = util::parse_num<std::uint32_t>(h.value); v && *v > 0)
+            return std::chrono::seconds(*v);
         return std::nullopt;   // matched the header; don't scan further
     }
     return std::nullopt;

@@ -206,6 +206,17 @@ struct Active {
     // ProactiveContextReady with this id may launch it.
     std::uint64_t awaiting_retrieval = 0;
 
+    // Identity of the request in flight: minted from StreamState::stream_seq
+    // by every launch_stream (submit, retry, post-tool continuation,
+    // compaction) and stamped by that launch's worker on every event it
+    // sends. The stream reducer drops a stamped event whose seq is not this
+    // one, so a late event from a cancelled or superseded request can never
+    // write into the turn that replaced it. The worker's own cancel check is
+    // only an early-out: it runs on another thread, so it cannot order
+    // itself against the reducer's cancel. This check runs in the reducer,
+    // where the decision and the state it protects are the same step.
+    std::uint64_t stream_seq = 0;
+
     // What tool_search may return for the request in flight (StreamToolScope).
     // launch_stream empties it, so a request that plans no tools (compaction,
     // tools off) leaves nothing searchable rather than the last request's set.
@@ -516,6 +527,7 @@ static_assert( is_legal_transition(PhaseKind::ExecutingTool,      PhaseKind::Idl
 struct StreamState {
     Phase phase = phase::Idle{};
     std::uint64_t retrieval_seq = 0;   // source of Active::awaiting_retrieval ids
+    std::uint64_t stream_seq    = 0;   // source of Active::stream_seq ids
     std::chrono::steady_clock::time_point last_tick{};
     // Wall-clock (steady) of the most recent request we sent to the model —
     // stamped when a stream starts. Drives the idle cache-lapse compaction
