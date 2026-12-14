@@ -4,6 +4,8 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.9.77] - 2026-12-14
+
 ### Added
 - **The skill catalog cap is a setting.** `Settings → Skills` sets how many
   skills the model is shown (default 64, clamped to 8–4096); `0` means
