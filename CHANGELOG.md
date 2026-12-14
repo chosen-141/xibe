@@ -33,6 +33,18 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
   for the reply on every window, so on 20k or less it never fired, and a 32k
   window compacted at 12k. The room kept free is now a tenth of the window,
   up to 20k: a 32k window compacts at about 29k.
+- **A cancelled turn can't leak into the next one.** Every stream is
+  stamped when it starts and late events from an older one are dropped, so
+  text or tool calls still arriving after Esc no longer land in the turn
+  you send next.
+- **URLs and numbers parse the same way everywhere.** One URL parser
+  (IPv6 brackets, zone ids, ports 1–65535, userinfo refused) replaces six
+  hand-rolled ones in auth, MCP, Copilot and the updater, and settings,
+  providers and environment values parse numbers without locale surprises
+  or exceptions; a bad value falls back to the default.
+- **Settings are saved as exact typed values**, and out-of-range numbers
+  a model supplies are clamped before use.
+- **MCP list-refresh failures are logged** instead of silently dropped.
 
 ## [0.9.76] - 2026-12-13
 
