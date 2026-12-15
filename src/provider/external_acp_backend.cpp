@@ -23,8 +23,10 @@
 #include "xibe/domain/conversation.hpp"  // xibe::Message, Role
 #include "xibe/util/base64.hpp"
 #include "xibe/tool/util/fs_helpers.hpp"  // read_file/write_file + path gates
+#include "xibe/tool/util/handoff_gate.hpp" // masks + trust-handoff write gate
 #include "xibe/tool/util/sandbox.hpp"     // sandbox::run_argv/run_shell_command
 #include "xibe/tool/util/subprocess.hpp"  // SubprocessResult
+#include "xibe/util/home_dir.hpp"
 
 namespace xibe::provider {
 
@@ -127,20 +129,59 @@ StopReason map_acp_stop_reason(acp::StopReason r) noexcept {
 }
 
 // ── Default sandbox-wired delegate ───────────────────────────────────
+namespace {
+
+// Also readable / Also writable, and (reads, sandbox on) what Readable scope
+// opens to commands: the same reach xibe's own file tools get. `p` absolute.
+[[nodiscard]] bool granted_outside_workspace(const std::filesystem::path& p, bool writing) {
+    namespace fs = std::filesystem;
+    namespace sb = xibe::tools::util::sandbox;
+    if (!p.is_absolute()) return false;
+    const auto cfg = sb::config_snapshot();
+    const std::string ws = xibe::tools::util::workspace_root().string();
+    const std::string home = xibe::util::home_dir_or_empty().string();
+    std::vector<std::string> roots;
+    for (const auto& r : cfg->write_paths)
+        roots.push_back(sandbox_cfg::resolve_user_path(r, ws, home));
+    if (!writing) {
+        for (const auto& r : cfg->read_paths)
+            roots.push_back(sandbox_cfg::resolve_user_path(r, ws, home));
+        if (sb::requested_mode() != sb::Mode::Off)
+            for (auto& r : sb::scope_read_roots(*cfg)) roots.push_back(std::move(r));
+    }
+    std::error_code ec;
+    const fs::path target = fs::weakly_canonical(p, ec);
+    if (ec) return false;
+    for (const auto& raw : roots) {
+        if (raw.empty()) continue;
+        const fs::path root = fs::weakly_canonical(fs::path{raw}, ec);
+        if (ec || root.empty() || root == root.root_path()) { ec.clear(); continue; }
+        const std::string rel = target.lexically_relative(root).generic_string();
+        if (!rel.empty() && rel != ".." && !rel.starts_with("../")) return true;
+    }
+    return false;
+}
+
+}  // namespace
+
 AcpClientDelegate default_sandbox_delegate() {
     namespace util = xibe::tools::util;
     AcpClientDelegate d;
 
-    // fs/read_text_file → read gate (workspace + skill read-allowlist; symlink
-    // escape blocked). An out-of-bounds path or a missing file returns nullopt,
-    // which the handler maps to an empty read — the agent never escapes the
-    // boundary and never gets a raw filesystem error.
+    // fs/read_text_file → the read gate xibe's `read` tool uses: workspace,
+    // skill dirs, Also readable and the Readable scope, minus every mask. The
+    // agent's own commands see a masked .env as empty, so this RPC must not
+    // read it for them. A refused or missing file returns nullopt, which the
+    // handler maps to an empty read: never a raw filesystem error.
     d.read_text_file = [](const std::string& path,
                           std::optional<int> line,
                           std::optional<int> limit) -> std::optional<std::string> {
-        auto wp = util::make_readable_path_checked(path, "acp");
-        if (!wp) return std::nullopt;
-        std::string body = util::read_file(*wp);
+        std::filesystem::path target;
+        if (auto wp = util::make_readable_path_checked(path, "acp")) target = wp->path();
+        else if (granted_outside_workspace(std::filesystem::path{path}, false)) target = path;
+        else return std::nullopt;
+        if (!util::handoff::check_masked(target, "acp", false).allowed) return std::nullopt;
+        std::string body = util::read_file(target);
 
         // ACP line/limit is a 1-based line window (like xibe's read tool).
         // Absent ⇒ whole file.
@@ -166,12 +207,18 @@ AcpClientDelegate default_sandbox_delegate() {
         return out;
     };
 
-    // fs/write_text_file → write gate (workspace ONLY — never the read
-    // allowlist). Refuses (false) on an out-of-workspace path or write error.
+    // fs/write_text_file → the write gate xibe's `write` tool uses: workspace
+    // and Also writable (never a read-only grant), no existing masked file,
+    // and the trust-handoff switches (git hooks/config read-only, xibe's own
+    // config). Refuses (false) otherwise or on a write error.
     d.write_text_file = [](const std::string& path, const std::string& content) -> bool {
-        auto wp = util::make_workspace_path_checked(path, "acp");
-        if (!wp) return false;
-        return util::write_file(*wp, content).empty();   // "" == success
+        std::filesystem::path target;
+        if (auto wp = util::make_workspace_path_checked(path, "acp")) target = wp->path();
+        else if (granted_outside_workspace(std::filesystem::path{path}, true)) target = path;
+        else return false;
+        if (!util::handoff::check_masked(target, "acp", true).allowed) return false;
+        if (!util::handoff::check(target.string(), "acp").allowed) return false;
+        return util::write_file(target, content).empty();   // "" == success
     };
 
     // terminal/create → OS-native sandbox (bwrap / sandbox-exec; no-op on
@@ -347,7 +394,12 @@ ExternalAcpBackend::Router ExternalAcpBackend::make_router() const {
     if (opts_.delegate.write_text_file) {
         r.on<m::FsWriteTextFile>([](B& c, const acp::WriteTextFileParams& p) {
             auto& b = c.self;
-            b.opts_.delegate.write_text_file(p.path, p.content);
+            // A refused write is an error, not a silent success: the agent
+            // would otherwise go on as if the file had changed.
+            if (!b.opts_.delegate.write_text_file(p.path, p.content))
+                throw acp::RpcError(acp::errc::InvalidParams,
+                    "write refused: " + p.path + " is outside the workspace and "
+                    "Also writable, masked, or guarded (Settings \xe2\x80\xba Sandbox)");
             return acp::Unit{};
         });
     }

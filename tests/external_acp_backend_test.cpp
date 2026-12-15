@@ -25,12 +25,14 @@
 
 #include "xibe/rpc/peer.hpp"
 #include "xibe/tool/util/fs_helpers.hpp"   // set_workspace_root
+#include "xibe/tool/util/sandbox.hpp"      // Also readable / Masked for fs/*
 #include "agtest_cap.hpp"
 
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <mutex>
@@ -629,6 +631,43 @@ void test_default_sandbox_delegate_roundtrip() {
 
     // Out-of-workspace write is refused by the write gate.
     CHECK(del.write_text_file("/etc/acp_should_not_write", "nope") == false);
+
+    // The agent's own commands read a masked file as empty; fs/read_text_file
+    // must not read it for them, nor overwrite it.
+    {
+        std::ofstream(root / ".env") << "ACP_SECRET=1\n";
+        const std::string env = (root / ".env").string();
+        CHECK(!del.read_text_file(env, std::nullopt, std::nullopt).has_value());
+        CHECK(del.write_text_file(env, "ACP_SECRET=2\n") == false);
+    }
+    // Also readable / Also writable reach the agent's fs calls too, and a
+    // Masked path inside a granted folder stays hidden.
+    {
+        namespace sb = xibe::tools::util::sandbox;
+        const auto extra = fs::path{root.string() + "_extra"};
+        fs::create_directories(extra / "ro" / "keys");
+        fs::create_directories(extra / "rw");
+        std::ofstream(extra / "ro" / "notes.txt") << "granted\n";
+        std::ofstream(extra / "ro" / "keys" / "k.txt") << "hidden\n";
+        const std::string notes = (extra / "ro" / "notes.txt").string();
+        sb::reset_config_for_test();
+        CHECK(!del.read_text_file(notes, std::nullopt, std::nullopt).has_value());
+        xibe::sandbox_cfg::Config cfg;
+        cfg.configured  = true;
+        cfg.read_paths  = {(extra / "ro").string()};
+        cfg.write_paths = {(extra / "rw").string()};
+        cfg.deny_paths  = {(extra / "ro" / "keys").string()};
+        sb::set_config(cfg);
+        auto got = del.read_text_file(notes, std::nullopt, std::nullopt);
+        CHECK(got.has_value());
+        if (got) CHECK(*got == "granted\n");
+        CHECK(!del.read_text_file((extra / "ro" / "keys" / "k.txt").string(),
+                                  std::nullopt, std::nullopt).has_value());
+        CHECK(del.write_text_file((extra / "ro" / "new.txt").string(), "x") == false);
+        CHECK(del.write_text_file((extra / "rw" / "out.txt").string(), "y") == true);
+        sb::reset_config_for_test();
+        fs::remove_all(extra);
+    }
 
 #if !MAYA_OS_WINDOWS
     // An agent's terminal/create with no args sends a whole shell line

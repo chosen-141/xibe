@@ -99,7 +99,11 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
   or nested `.env`, reads back empty to a command but `read`, `grep`,
   `edit` and `write` still reached it. They now refuse or skip it, and
   `search_code` and docs retrieval no longer index it (so its text is
-  never sent to an embedder either).
+  never sent to an embedder either). An external ACP agent's
+  `fs/read_text_file` and `fs/write_text_file` go through the same gate:
+  they could read and overwrite a masked `.env` for an agent whose own
+  commands saw it empty, ignored Also readable/writable and the git
+  hook switches, and a refused write answered success.
 - **`agentty update` works again on builds from before the rename.**
   They ask GitHub's API about the repo under its old name, and the API
   answers a renamed repo with a redirect those builds don't follow, so
