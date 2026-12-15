@@ -36,6 +36,11 @@ util::AtomicSnapshot<plan::Profile>& profile_slot() {
     return s;
 }
 
+util::AtomicSnapshot<std::vector<std::string>>& eager_slot() {
+    static util::AtomicSnapshot<std::vector<std::string>> s;
+    return s;
+}
+
 // ── The lean schemas ───────────────────────────────────────────────────────
 //
 // What a lean request advertises for each core tool, in place of the full
@@ -161,9 +166,14 @@ ExecResult run_search(const std::vector<ToolDef>& catalog,
         searchable = pick(scope->on_demand);
     } else {
         // No plan behind this call (mcp-serve, or a call run with no turn in
-        // flight): the whole catalog, minus the core tools every plan loads.
+        // flight): the whole catalog, minus the natives the active profile
+        // always sends (the lean core, kCore, or every native under full,
+        // with the user's eager pins and removals applied).
+        std::string model;
+        if (const auto cfg = subagent::current(); cfg.installed) model = cfg.model;
+        const plan::Limits lim = limits_for(provider::active(), 0, model);
         for (const auto& t : catalog)
-            if (usable(t) && !(t.origin == ToolOrigin::Native && plan::is_lean_core(t.name.value)))
+            if (usable(t) && !(t.origin == ToolOrigin::Native && plan::always_on(t.name.value, lim)))
                 searchable.push_back(t);
     }
     const std::size_t n_searchable = searchable.size();
@@ -230,16 +240,19 @@ void seed(Io io) {
     if (slot().load()) return;
     plan::Loading l = plan::Loading::Auto;
     plan::Profile pr = plan::Profile::Auto;
+    std::vector<std::string> eager;
     try {
         const auto s = persistence::load_settings(io);
         l  = plan::loading_from(s.tool_loading);
         pr = plan::profile_from(s.tool_profile);
+        eager = s.tool_eager;
     } catch (const std::exception& e) {
         util::dbglog("tool_loading.seed", e.what());
     } catch (...) {
         util::dbglog("tool_loading.seed", "non-std exception");
     }
     (void)profile_slot().store_if_empty(std::move(pr));
+    (void)eager_slot().store_if_empty(std::move(eager));
     (void)slot().store_if_empty(std::move(l));
 }
 
@@ -258,6 +271,29 @@ plan::Profile current_profile() {
 }
 
 void install_profile(plan::Profile p) { profile_slot().store(std::move(p)); }
+
+std::vector<std::string> parse_eager(std::string_view csv) {
+    std::vector<std::string> out;
+    while (!csv.empty()) {
+        const auto comma = csv.find(',');
+        std::string_view n = csv.substr(0, comma);
+        while (!n.empty() && std::isspace(static_cast<unsigned char>(n.front()))) n.remove_prefix(1);
+        while (!n.empty() && std::isspace(static_cast<unsigned char>(n.back()))) n.remove_suffix(1);
+        if (!n.empty() && n != "-") out.emplace_back(n);
+        if (comma == std::string_view::npos) break;
+        csv.remove_prefix(comma + 1);
+    }
+    return out;
+}
+
+std::vector<std::string> current_eager() {
+    if (const char* e = std::getenv("XIBE_TOOL_EAGER"); e && e[0])
+        return parse_eager(e);
+    const auto s = eager_slot().load();
+    return s ? *s : std::vector<std::string>{};
+}
+
+void install_eager(std::vector<std::string> names) { eager_slot().store(std::move(names)); }
 
 bool auto_lean(const provider::Selection& sel, std::size_t context_window,
                std::string_view model) {
@@ -326,9 +362,14 @@ plan::Limits limits_for(const provider::Selection& sel, std::size_t context_wind
     l.search_capable = model.empty() || !is_weak_model(model);
     switch (current_profile()) {
         case plan::Profile::Full: l.lean = false; break;
+        case plan::Profile::Core: l.core = true;  break;
         case plan::Profile::Lean: l.lean = true;  break;
-        case plan::Profile::Auto: l.lean = auto_lean(sel, context_window, model); break;
+        case plan::Profile::Auto:
+            l.lean = auto_lean(sel, context_window, model);
+            l.core = !l.lean;
+            break;
     }
+    l.eager = current_eager();
     if (sel.kind == provider::Kind::Anthropic) {
         // Anthropic takes deferred tools (up to 10,000) and expands
         // tool_reference blocks itself. Measured on the subscription
@@ -406,14 +447,15 @@ plan::Plan plan_into(const Request& r, std::vector<provider::ToolSpec>& out) {
         }
         if (!list.empty())
             search.description += "\n\nServers with tools to find:" + list;
-        // Lean: name the built-in tools outside the core, so a small model
-        // knows `test`, `git_diff` or `web_fetch` exist and can load one with
-        // select:<name> instead of concluding the capability is missing.
-        if (r.limits.lean) {
+        // Lean and core: name the built-in tools outside the profile's core,
+        // so the model knows `test`, `git_diff` or `web_fetch` exist and can
+        // load one with select:<name> instead of concluding the capability
+        // is missing. What the profile offers, not what is loaded now.
+        if (r.limits.lean || (r.limits.core && mode != plan::Loading::All)) {
             std::string natives;
             for (const auto& t : flat)
                 if (t.origin == ToolOrigin::Native && t.advertise
-                    && !plan::is_lean_core(t.name.value)
+                    && !plan::always_on(t.name.value, r.limits)
                     && t.name.value != plan::kSearchToolName) {
                     if (!natives.empty()) natives += ", ";
                     natives += t.name.value;

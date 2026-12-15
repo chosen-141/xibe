@@ -39,12 +39,15 @@
 #include <chrono>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
 #include <mcp/tools/host.hpp>
+
+namespace xibe::tools::util::handoff { struct TrustedSnapshot; }
 
 namespace xibe::tools::util {
 
@@ -144,6 +147,26 @@ struct ChildRun {
     /// pipes (err_fd == out_fd unless split_stderr) and the read end of the
     /// stdin pipe (-1 = /dev/null), returns what it started.
     std::function<AdoptedChild(int out_fd, int err_fd, int in_fd)> spawn_adopted;
+
+    /// One extra descriptor for the child, landing on fd 3 (-1 = none, the
+    /// default). Used only by the `script` tool for its bridge socket, and
+    /// only through a sandbox spawner (claybin's FdMap, see confine_child): an
+    /// unconfined child is spawned by jaal, which carries no extra fds, so a
+    /// run that sets this without `spawn_adopted` fails to start. The caller
+    /// keeps ownership.
+    int pass_fd = -1;
+    /// A line-oriented side channel serviced in the SAME reactor wait as the
+    /// output (no thread). Each '\n'-terminated line read from the bridge is
+    /// handed to `on_bridge_line`, and its return value is written back with a
+    /// '\n' appended. A serviced line counts as activity for the idle clock.
+    /// The caller owns `bridge_fd`; run_child never closes it.
+    int bridge_fd = -1;
+    /// `bridge_fd` is a LISTENING unix socket (the unconfined path): accept
+    /// exactly one connection whose peer is this user (on Linux, also a
+    /// process in the child's tree), talk on it, stop listening. run_child
+    /// closes the accepted fd; the caller still owns and unlinks the listener.
+    bool bridge_listens = false;
+    std::function<std::string(std::string_view line)> on_bridge_line;
 };
 
 struct ChildResult {
@@ -163,6 +186,15 @@ struct ChildResult {
 };
 
 [[nodiscard]] ChildResult run_child(const ChildRun& run);
+
+/// Put the active sandbox on `run` the way the tool Exec does for `shell`:
+/// same posture, same workspace, same network policy and masks, plus
+/// `extra_roots` (writable) and `trusted` (a snapshot already taken, or null).
+/// `run.argv`, `run.cwd`, `run.env` and `run.pass_fd` must be final. No-op
+/// when no sandbox is active. Returns why it couldn't: fail closed.
+[[nodiscard]] std::optional<std::string>
+confine_child(ChildRun& run, const std::vector<std::string>& extra_roots,
+              const handoff::TrustedSnapshot* trusted = nullptr);
 
 /// How many shares are worth making: the hardware threads.
 [[nodiscard]] std::size_t fan_out_width() noexcept;

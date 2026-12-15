@@ -278,10 +278,16 @@ struct Settings {
     // tools::plan. Empty = auto, and save writes it only when it moved.
     std::string tool_loading;
 
-    // Tool profile: "auto" | "full" | "lean". Lean puts only the core
-    // tools on the wire (tools::plan::kLeanCore) and the rest behind
-    // tool_search; auto picks lean for small and local models. Empty = auto.
+    // Tool profile: "auto" | "core" | "full" | "lean". Lean puts only the
+    // lean core on the wire (tools::plan::kLeanCore), core the everyday set
+    // (tools::plan::kCore), and the rest behind tool_search; auto picks lean
+    // for small and local models and core otherwise. Empty = auto.
     std::string tool_profile;
+
+    // Tools pinned on the wire in every profile (native or plugin names), and
+    // "-name" natives taken out of the profile's core. XIBE_TOOL_EAGER
+    // overrides it for one run. Empty = none, and save writes it only then.
+    std::vector<std::string> tool_eager;
 
     // Skill catalog cap (Settings → Skills). nullopt = never set, so the
     // default (skills::kMaxSkills, 64) applies; 0 = unlimited. XIBE_MAX_SKILLS
@@ -359,6 +365,11 @@ struct Settings {
     // tool). On by default; off removes the tool from every request, so the
     // model asks in plain text if it asks at all.
     bool                 questions = true;
+    // When a background job (process_start) ends while the agent is idle:
+    // "turn" adds the notice and starts a turn so the agent reacts,
+    // "message" only adds the notice (the user decides), "off" drops it.
+    // During a turn the notice always rides the next tool result.
+    std::string          background_notify = "turn";
 };
 
 template <class S>

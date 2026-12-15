@@ -17,6 +17,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <optional>
 #include <stop_token>
@@ -68,7 +69,8 @@ nlohmann::json to_json(const tools::OneShotResult& r, int code) {
     return j;
 }
 
-tools::OneShotOptions to_one_shot(const Options& o, std::stop_token cancel) {
+tools::OneShotOptions to_one_shot(const Options& o, std::stop_token cancel,
+                                  const tools::OneShotObserver* observer) {
     tools::OneShotOptions t;
     t.prompt     = o.prompt;
     t.agent_type = o.agent;
@@ -81,6 +83,7 @@ tools::OneShotOptions to_one_shot(const Options& o, std::stop_token cancel) {
     t.events     = o.events;
     t.resume     = o.resume;
     t.save       = o.save;
+    t.observer   = observer;
     return t;
 }
 
@@ -156,7 +159,8 @@ void watch_signals(std::stop_token, maya::co_owned<Watch> w,
 // the helper cancels a long tool or a stuck stream when time is up. A second
 // Ctrl-C while the run unwinds exits at once.
 tools::OneShotResult run_with_signals(const maya::unlocked& cap, const Options& o,
-                                      std::optional<maya::sig>& got) {
+                                      std::optional<maya::sig>& got,
+                                      const tools::OneShotObserver* observer) {
     using clock = std::chrono::steady_clock;
     const auto deadline = o.timeout.count() > 0
         ? std::optional<clock::time_point>(clock::now() + o.timeout) : std::nullopt;
@@ -164,12 +168,12 @@ tools::OneShotResult run_with_signals(const maya::unlocked& cap, const Options& 
     tools::OneShotResult result = maya::scope(cap, [&](maya::nursery& n) {
         auto watcher = n.spawn(watch_signals, w, deadline);
         maya::atomic_wait(cap, w->ready, false);   // signals are installed before the run
-        if (w->failed) return tools::run_one_shot(cap, to_one_shot(o, {}));
+        if (w->failed) return tools::run_one_shot(cap, to_one_shot(o, {}, observer));
         struct Stop {   // the watcher stops however the run ends
             const Watch& w;
             ~Stop() { std::stop_source(w.done).request_stop(); }
         } stop{*w};
-        return tools::run_one_shot(cap, to_one_shot(o, w->cancel.get_token()));
+        return tools::run_one_shot(cap, to_one_shot(o, w->cancel.get_token(), observer));
     });
     if (const int g = w->got.load(); g >= 0) got = static_cast<maya::sig>(g);
     // Our own deadline cancel is a timeout, unless a signal came first.
@@ -222,8 +226,55 @@ int run(const maya::unlocked& cap, const Options& o) {
     std::optional<maya::sig> got;
     const auto rejected_before = rejected_fields_snapshot();
     const auto headers_before = session_headers_snapshot();
-    const tools::OneShotResult r = run_with_signals(cap, o, got);
+    const OutputFormat fmt = o.json ? OutputFormat::XibeJson : o.format;
+
+    // stream-json: each event is one line, on stdout as it happens (flushed,
+    // so a reader sees it at once), or kept for -o and written at the end.
+    std::string streamed;   // -o: every line so far
+    auto emit_line = [&](const nlohmann::json& j) {
+        std::string line = to_line(j);
+        line += '\n';
+        if (!o.output.empty()) { streamed += line; return; }
+        std::fputs(line.c_str(), stdout);
+        std::fflush(stdout);
+    };
+    std::string session_id;   // from init; every later event names it
+    tools::OneShotObserver observer;
+    if (fmt == OutputFormat::StreamJson) {
+        observer.init = [&](const tools::OneShotInit& ini) {
+            session_id = ini.session_id;
+            InitContext ctx;
+            std::error_code ec;
+            ctx.cwd = std::filesystem::current_path(ec).string();
+            // No permission prompts in a headless run: every allowed tool runs.
+            ctx.permission_mode = o.read_only ? "default" : "bypassPermissions";
+            // MCP servers whose tools this run offers: mcp__<server>__<tool>.
+            for (const auto& name : ini.tools) {
+                if (!name.starts_with("mcp__")) continue;
+                const auto end = name.find("__", 5);
+                if (end == std::string::npos) continue;
+                std::string server = name.substr(5, end - 5);
+                if (std::none_of(ctx.mcp_servers.begin(), ctx.mcp_servers.end(),
+                                 [&](const InitContext::Mcp& m) { return m.name == server; }))
+                    ctx.mcp_servers.push_back({std::move(server), "connected"});
+            }
+            emit_line(init_event(ini, ctx));
+        };
+        observer.assistant = [&](const tools::OneShotAssistant& a) {
+            emit_line(assistant_event(session_id, a));
+        };
+        observer.tool_result = [&](const tools::OneShotToolResult& t) {
+            emit_line(tool_result_event(session_id, t));
+        };
+    }
+
+    tools::OneShotResult r = run_with_signals(
+        cap, o, got, fmt == OutputFormat::StreamJson ? &observer : nullptr);
     const int code = exit_code_for(r.status, got);
+    if (r.session_id.empty()) r.session_id = session_id;
+    // A run that failed before its first request still opens the stream.
+    if (fmt == OutputFormat::StreamJson && session_id.empty() && observer.init)
+        observer.init({.session_id = r.session_id, .model = r.model, .tools = {}});
 
     // Fields a host refused during this run (the transport learned and
     // resent): keep them so the next run doesn't hit the same 400. Same for
@@ -243,18 +294,22 @@ int run(const maya::unlocked& cap, const Options& o) {
     }
 
     std::string body;
-    if (o.json) {
-        body = to_json(r, code).dump(2);
-    } else {
-        body = r.text;
+    switch (fmt) {
+        case OutputFormat::XibeJson:   body = to_json(r, code).dump(2); break;
+        case OutputFormat::Json:       body = to_line(result_event(r)); break;
+        case OutputFormat::StreamJson: body = streamed + to_line(result_event(r)); break;
+        case OutputFormat::Text:       body = r.text; break;
     }
+    // Structured formats always print: the result object IS the report,
+    // failures included (Claude Code prints its error result on stdout too).
+    const bool structured = fmt != OutputFormat::Text;
 
     if (!o.output.empty()) {
         if (!write_file(o.output, body)) {
             std::fprintf(stderr, "xibe run: can't write %s\n", o.output.c_str());
             return code == 0 ? 1 : code;
         }
-    } else if (o.json || r.ok() || !r.text.empty()) {
+    } else if (structured || r.ok() || !r.text.empty()) {
         // Partial text still goes to stdout on failure; the exit code says
         // it isn't a finished answer.
         std::fputs(body.c_str(), stdout);

@@ -239,7 +239,8 @@ Cmd meta_update(Model& m, msg::MetaMsg mm) {
             namespace tp = tools::plan;
             const auto next = [](tp::Profile p) {
                 switch (p) {
-                    case tp::Profile::Auto: return tp::Profile::Lean;
+                    case tp::Profile::Auto: return tp::Profile::Core;
+                    case tp::Profile::Core: return tp::Profile::Lean;
                     case tp::Profile::Lean: return tp::Profile::Full;
                     case tp::Profile::Full: return tp::Profile::Auto;
                 }
@@ -248,9 +249,13 @@ Cmd meta_update(Model& m, msg::MetaMsg mm) {
             m.d.persisted.tool_profile = std::string{tp::to_string(next)};
             auto save = save_record(m);
             auto toast = set_status_toast(m,
-                next == tp::Profile::Lean ? "Tools: lean \xc2\xb7 8 core tools, the rest on demand"
-              : next == tp::Profile::Full ? "Tools: full \xc2\xb7 every tool on the wire"
-                                          : "Tools: auto \xc2\xb7 lean for small and local models");
+                next == tp::Profile::Lean ? "Tools: lean \xc2\xb7 " + std::to_string(std::size(tp::kLeanCore))
+                                            + " core tools, the rest on demand"
+              : next == tp::Profile::Core ? "Tools: core \xc2\xb7 " + std::to_string(std::size(tp::kCore))
+                                            + " everyday tools, the rest on demand"
+              : next == tp::Profile::Full ? std::string{"Tools: full \xc2\xb7 every tool on the wire"}
+                                          : std::string{"Tools: auto \xc2\xb7 core for capable models, "
+                                                        "lean for small and local"});
             return Cmd::batch(std::move(save), std::move(toast));
         },
 

@@ -40,6 +40,7 @@ set(_XIBE_CONSOLIDATED
     speculative_dispatch_args_test
     pre_tool_hooks_reducer_test
     question_tool_test
+    script_tool_test
     prefill_config_test
     prefill_wire_matrix_test
     toolchain_quality_test
@@ -63,6 +64,7 @@ set(_XIBE_CONSOLIDATED
     retrieved_context_test
     scheduler_path_test tool_result_budget_test tool_wedge_liveness_test
     transcript_bound_test turn_settle_test stream_clock_test stream_turn_identity_test url_parse_test midrun_seam_test midrun_wire_test
+    background_jobs_test
     codex_responses_test doom_loop_test visual_hash_coverage_test
     wire_fragmentation_test wire_supersede_test provider_identity_test provider_conformance_test
     provider_matrix_test tool_call_identity_test attribution_discipline_test
@@ -72,7 +74,8 @@ set(_XIBE_CONSOLIDATED
     smart_settings_roundtrip_test sandbox_parity_test context_ladder_test
     sandbox_win_posture_test netproxy_allowlist_test sandbox_preset_roundtrip_test update_release_window_test
     capability_conformance_test
-    ollama_transport_test openai_transport_test session_affinity_test local_stream_cap_test tool_plan_test tool_search_eval_test tool_loading_wire_test schema_safety_test code_block_extract_test
+    run_stream_json_test
+    ollama_transport_test openai_transport_test session_affinity_test local_stream_cap_test tool_plan_test tool_search_eval_test tool_loading_wire_test request_size_budget_test schema_safety_test code_block_extract_test
     openai_dialect_test host_probe_taxonomy_test openai_conformance_policy_test
     openai_request_body_test context_window_robustness_test
     command_palette_test compaction_threshold_test fsm_test model_caps_test
@@ -1120,7 +1123,7 @@ set(_TOOLCHAIN_SUITES
     prefill_config_test
     tool_plan_test tool_loading_wire_test tool_search_eval_test tool_advertisement_test
     tool_definition_pin_test wire_tool_order_test schema_safety_test tool_card_truth_test
-    tool_call_identity_test empty_tool_args_test)
+    tool_call_identity_test empty_tool_args_test request_size_budget_test)
 foreach(_s ${_TOOLCHAIN_SUITES})
     xibe_add_ctest(toolchain.${_s} TIMEOUT 120 LABELS "toolchain;rerun"
         COMMAND xibe_tests --source-file=*${_s}.cpp)

@@ -514,6 +514,7 @@ TEST_CASE("settings safety: the writer's keys are all on the known-key list") {
     s.provider_models["x"] = "y";
     s.favorite_models.push_back(xibe::ModelId{"m"});
     s.max_skills = 500;
+    s.tool_eager = {"git_diff", "-web_search"};
     CHECK(persistence::debug_unknown_written_settings_keys(s).empty());
 }
 
@@ -618,6 +619,25 @@ TEST_CASE("settings round-trip: the skill catalog cap survives a reload") {
     CHECK(save_and_reload(capped).max_skills == 500);
 }
 
+TEST_CASE("settings round-trip: the eager tool list survives a reload") {
+    TmpHome home{"tool-eager"};
+    xibe::store::Settings none;
+    CHECK(save_and_reload(none).tool_eager.empty());
+
+    xibe::store::Settings some;
+    some.tool_eager = {"git_diff", "mcp__gh__list_prs", "-web_search"};
+    CHECK(save_and_reload(some).tool_eager == some.tool_eager);
+}
+
+TEST_CASE("settings: tool_eager skips entries that are not names") {
+    TmpHome home{"tool-eager-bad"};
+    const auto io = ::xibe::IoAccess::grant();
+    { std::ofstream f(home.dir / "settings.json"); f << R"({"tool_eager":["git_diff",3,"",null,"-todo"]})"; }
+    CHECK((persistence::load_settings(io).tool_eager == std::vector<std::string>{"git_diff", "-todo"}));
+    { std::ofstream f(home.dir / "settings.json"); f << R"({"tool_eager":"git_diff"})"; }
+    CHECK(persistence::load_settings(io).tool_eager.empty());
+}
+
 TEST_CASE("settings: a malformed max_skills is ignored, not read as zero") {
     TmpHome home{"skills-cap-bad"};
     const auto io = ::xibe::IoAccess::grant();
@@ -628,4 +648,23 @@ TEST_CASE("settings: a malformed max_skills is ignored, not read as zero") {
         { std::ofstream f(home.dir / "settings.json"); f << body; }
         CHECK(persistence::load_settings(io).max_skills == std::nullopt);
     }
+}
+
+TEST_CASE("settings round-trip: background_notify survives a reload; junk reads as default") {
+    TmpHome home{"bg-notify"};
+    xibe::store::Settings s;
+    REQUIRE(s.background_notify == "turn");   // the default
+    CHECK(save_and_reload(s).background_notify == "turn");
+    for (const char* v : {"message", "off", "turn"}) {
+        s.background_notify = v;
+        CHECK(save_and_reload(s).background_notify == v);
+    }
+    const auto io = ::xibe::IoAccess::grant();
+    { std::ofstream f(home.dir / "settings.json"); f << R"({"background_notify":"loud"})"; }
+    CHECK(persistence::load_settings(io).background_notify == "turn");
+    { std::ofstream f(home.dir / "settings.json"); f << R"({"background_notify":3})"; }
+    CHECK(persistence::load_settings(io).background_notify == "turn");
+    xibe::store::Settings quiet;
+    quiet.background_notify = "off";
+    CHECK(persistence::debug_unknown_written_settings_keys(quiet).empty());
 }

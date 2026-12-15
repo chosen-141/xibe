@@ -177,10 +177,15 @@ std::vector<Item> general(const Model& m) {
         i.primary = "Tool profile";
         switch (prof) {
             case xibe::tools::plan::Profile::Auto:
-                i.secondary = "auto \xc2\xb7 lean for small and local models, full otherwise";
+                i.secondary = "auto \xc2\xb7 core for capable models, lean for small and local";
+                break;
+            case xibe::tools::plan::Profile::Core:
+                i.secondary = "core \xc2\xb7 " + std::to_string(std::size(xibe::tools::plan::kCore))
+                            + " everyday tools, the rest found with tool_search";
                 break;
             case xibe::tools::plan::Profile::Lean:
-                i.secondary = "lean \xc2\xb7 8 core tools, the rest found with tool_search";
+                i.secondary = "lean \xc2\xb7 " + std::to_string(std::size(xibe::tools::plan::kLeanCore))
+                            + " core tools, the rest found with tool_search";
                 break;
             case xibe::tools::plan::Profile::Full:
                 i.secondary = "full \xc2\xb7 every built-in tool on every request";

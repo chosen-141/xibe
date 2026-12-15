@@ -3466,10 +3466,19 @@ store::Settings load_settings_from_disk() {
         s.commit_attribution = j.value("commit_attribution", false);
         s.keep_retrying      = j.value("keep_retrying", false);
         s.questions          = j.value("questions", true);
+        if (const auto it = j.find("background_notify"); it != j.end() && it->is_string()) {
+            const auto v = it->get<std::string>();
+            if (v == "turn" || v == "message" || v == "off") s.background_notify = v;
+        }
         if (j.contains("tool_loading") && j["tool_loading"].is_string())
             s.tool_loading = j["tool_loading"].get<std::string>();
         if (j.contains("tool_profile") && j["tool_profile"].is_string())
             s.tool_profile = j["tool_profile"].get<std::string>();
+        // Eager tools: an array of names; anything not a string is skipped.
+        if (j.contains("tool_eager") && j["tool_eager"].is_array())
+            for (const auto& e : j["tool_eager"])
+                if (e.is_string() && !e.get_ref<const std::string&>().empty())
+                    s.tool_eager.push_back(e.get<std::string>());
         // Skill catalog cap: only an unsigned integer counts. A string, a
         // negative or a float leaves it UNSET, so the shipped default applies
         // instead of a silent 0 (= unlimited).
@@ -3856,15 +3865,16 @@ namespace {
 //
 // tests/settings_roundtrip_test.cpp checks that the writer emits nothing
 // outside this list, so a new setting can't silently become "unknown".
-constexpr std::array<std::string_view, 36> kSettingsKeys{
-    "always_allow_tools", "auto_compact", "auto_title", "commit_attribution",
+constexpr std::array<std::string_view, 38> kSettingsKeys{
+    "always_allow_tools", "auto_compact", "auto_title", "background_notify", "commit_attribution",
     "compact_at", "context_overrides", "effort", "entitlements", "favorite_models",
     "keep_retrying", "learned_effort_sets", "max_skills", "model_id", "paste", "prefill",
     "probe_hosts",
     "profile", "provider", "provider_keys", "provider_models", "questions", "rag",
     "reasoning_echo", "reasoning_effort_overrides", "recent_models",
     "rejected_fields", "sandbox", "session_headers", "show_changes_strip",
-    "show_reasoning", "smart", "subagents", "tool_loading", "tool_profile", "ui", "web_search"};
+    "show_reasoning", "smart", "subagents", "tool_eager", "tool_loading", "tool_profile", "ui",
+    "web_search"};
 [[nodiscard]] bool known_settings_key(std::string_view k) noexcept {
     return std::ranges::find(kSettingsKeys, k) != kSettingsKeys.end();
 }
@@ -4008,11 +4018,14 @@ json settings_document(const store::Settings& s) {
     if (s.commit_attribution) j["commit_attribution"] = true;
     if (s.keep_retrying)      j["keep_retrying"] = true;
     if (!s.questions)         j["questions"] = false;
+    // Absent means "turn" (the default).
+    if (s.background_notify != "turn") j["background_notify"] = s.background_notify;
     // MCP tool loading: absent means auto.
     if (!s.tool_loading.empty() && s.tool_loading != "auto")
         j["tool_loading"] = s.tool_loading;
     if (!s.tool_profile.empty() && s.tool_profile != "auto")
         j["tool_profile"] = s.tool_profile;
+    if (!s.tool_eager.empty()) j["tool_eager"] = s.tool_eager;
     // Skill catalog cap: absent until the user sets one (0 = unlimited, which
     // IS set, so it is written).
     if (s.max_skills) j["max_skills"] = *s.max_skills;

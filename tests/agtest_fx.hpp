@@ -133,8 +133,11 @@ inline void run(const xibe::Cmd& c, Store& s) {
             xibe::tools::web_search_policy::install(e.policy);
         else if constexpr (std::same_as<U, xibe::PublishPasteConfig>)
             xibe::clipboard_configure(e.config);
-        else if constexpr (std::same_as<U, xibe::PublishToolLoading>)
+        else if constexpr (std::same_as<U, xibe::PublishToolLoading>) {
             xibe::tools::tool_loading::install(xibe::tools::plan::loading_from(e.mode));
+            xibe::tools::tool_loading::install_profile(xibe::tools::plan::profile_from(e.profile));
+            xibe::tools::tool_loading::install_eager(e.eager);
+        }
         else if constexpr (std::same_as<U, xibe::PublishQuestions>)
             xibe::tools::question_tool::install(e.on);
         else if constexpr (std::same_as<U, xibe::PublishSkillsCap>)

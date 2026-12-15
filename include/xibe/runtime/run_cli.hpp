@@ -8,6 +8,8 @@
 
 #include <maya/runtime.hpp>
 
+#include "xibe/runtime/run_stream_json.hpp"
+
 namespace xibe::run_cli {
 
 struct Options {
@@ -16,7 +18,10 @@ struct Options {
     std::string output;                 // -o FILE; empty: stdout
     int  max_turns = 0;                 // 0: the role's default
     std::chrono::seconds timeout{0};    // 0: the default wall clock
-    bool json = false;
+    bool json = false;                  // --json: xibe's own JSON object
+    // --output-format: text (default), json or stream-json, Claude Code's
+    // shapes. --json wins over Text and means XibeJson.
+    OutputFormat format = OutputFormat::Text;
     bool verbose = false;               // one stats line on stderr
     bool read_only = false;             // --read-only
     bool no_network = false;            // --no-network

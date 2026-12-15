@@ -15,6 +15,7 @@
 
 #include "xibe/util/user_root.hpp"
 #include "xibe/tool/mcp_tools_backends.hpp"
+#include "xibe/tool/bg_jobs.hpp"   // background-job notices in the run loop
 #include "xibe/runtime/app/wire_audit.hpp"
 #include "xibe/util/home_dir.hpp"
 
@@ -1162,6 +1163,10 @@ struct RunStats {
     bool no_network = false;    // drop net tools, refuse them if called
     std::optional<Effort> effort;   // --effort; unset keeps subagents' default (off)
     bool events = false;        // stream reasoning/text as --events jsonl lines
+    // Structured events for `xibe run --output-format stream-json`; top-level
+    // run only. init_sent: the init event went out (first request).
+    const OneShotObserver* observer = nullptr;
+    bool init_sent = false;
     // Earlier conversation to continue (--resume). The new prompt is appended.
     std::vector<Message> history;
     // The model this run is pinned to (task `model`, the agent file, Settings
@@ -1181,6 +1186,9 @@ struct RunStats {
     long long input_tokens = 0;
     long long output_tokens = 0;
     long long last_input_tokens = 0;   // prompt size of the last request
+    long long cache_read_tokens = 0;      // part of input_tokens read from cache
+    long long cache_creation_tokens = 0;  // part of input_tokens written to cache
+    long long api_ms = 0;              // time spent in model requests
     long long context_window = 0;      // what the request was sized for
     bool context_full = false;         // the window ran out
     bool cancelled = false;
@@ -1709,13 +1717,31 @@ provider::StreamResult run_one_completion(Thread& thread,
     // report now" nudge turned into one more `read` and no report.)
     if (no_tools) req.tools.clear();
 
+    // stream-json: the init event, once, before the run's first request,
+    // naming what that request offers.
+    const OneShotObserver* observer =
+        stats && ctx.depth == 0 ? stats->observer : nullptr;
+    if (observer && !stats->init_sent) {
+        stats->init_sent = true;
+        if (observer->init) {
+            try {
+                OneShotInit ini;
+                ini.session_id = ctx.conversation;
+                ini.model      = req.model;
+                ini.tools.reserve(req.tools.size());
+                for (const auto& t : req.tools) ini.tools.push_back(t.name);
+                observer->init(ini);
+            } catch (...) {}
+        }
+    }
     Message asst;
     asst.role = Role::Assistant;
     asst.served_model = ModelId{req.model};   // who wrote this turn
     StopReason stop = StopReason::Unspecified;
     // Usage can arrive more than once per request (start + delta), each one
     // cumulative, so keep the biggest and add it once at the end.
-    long long req_in = 0, req_out = 0, req_cached = 0;
+    long long req_in = 0, req_out = 0, req_cached = 0, req_raw_in = 0, req_created = 0;
+    std::string thinking_text;   // for stream-json's thinking block
     const std::string req_model = req.model;
     const auto req_started = std::chrono::steady_clock::now();
     if (stats) stats->model = req.model;
@@ -1778,6 +1804,7 @@ provider::StreamResult run_one_completion(Thread& thread,
                     pump();
                 } else if constexpr (std::same_as<T, StreamThinkingDelta>) {
                     text_events.reasoning(e.text);
+                    if (observer) thinking_text += e.text;
                 } else if constexpr (std::same_as<T, StreamToolUseStart>) {
                     ToolUse tc;
                     tc.id     = e.id;
@@ -1883,6 +1910,9 @@ provider::StreamResult run_one_completion(Thread& thread,
                     req_in  = std::max(req_in, in);
                     req_out = std::max(req_out, static_cast<long long>(e.output_tokens));
                     req_cached = std::max(req_cached, static_cast<long long>(e.cache_read_input_tokens));
+                    req_raw_in = std::max(req_raw_in, static_cast<long long>(e.input_tokens));
+                    req_created = std::max(req_created,
+                                           static_cast<long long>(e.cache_creation_input_tokens));
                 } else if constexpr (std::same_as<T, StreamError>) {
                     // StreamResult is authoritative for TRANSPORT failures
                     // (non-2xx, dropped connection) — but it cannot see an
@@ -1960,6 +1990,10 @@ provider::StreamResult run_one_completion(Thread& thread,
     if (stats) {
         stats->input_tokens  += req_in;
         stats->output_tokens += req_out;
+        stats->cache_read_tokens     += req_cached;
+        stats->cache_creation_tokens += req_created;
+        stats->api_ms += std::chrono::duration_cast<std::chrono::milliseconds>(
+                             std::chrono::steady_clock::now() - req_started).count();
         if (req_in > 0) stats->last_input_tokens = req_in;
         stats->context_window = req.context_window;
     }
@@ -1998,6 +2032,38 @@ provider::StreamResult run_one_completion(Thread& thread,
                       + "-token output limit");
         result.stop = StopReason::MaxTokens;
         if (cutoff_window_full) *cutoff_window_full = window_full;
+    }
+
+    // stream-json: one assistant event per reply the run keeps. A failed or
+    // cut-off reply is dropped and retried, so it is not reported.
+    if (observer && observer->assistant && result.ok()) {
+        try {
+            OneShotAssistant a;
+            a.id    = "msg_" + persistence::random_hex_id();
+            a.model = req_model;
+            const StopReason sr = stop != StopReason::Unspecified ? stop : result.stop;
+            a.stop_reason = std::string(to_string(sr));
+            if (a.stop_reason.empty())
+                a.stop_reason = asst.tool_calls.empty() ? "end_turn" : "tool_use";
+            if (!thinking_text.empty())
+                a.content.push_back({.kind = OneShotBlock::Kind::Thinking,
+                                     .text = std::move(thinking_text)});
+            if (!asst.text.empty())
+                a.content.push_back({.kind = OneShotBlock::Kind::Text, .text = asst.text});
+            for (const auto& tc : asst.tool_calls) {
+                OneShotBlock b;
+                b.kind  = OneShotBlock::Kind::ToolUse;
+                b.id    = tc.id.value;
+                b.name  = tc.name.value;
+                b.input = tc.args.is_object() ? tc.args : nlohmann::json::object();
+                a.content.push_back(std::move(b));
+            }
+            a.input_tokens  = req_raw_in;
+            a.output_tokens = req_out;
+            a.cache_creation_input_tokens = req_created;
+            a.cache_read_input_tokens     = req_cached;
+            observer->assistant(a);
+        } catch (...) {}
     }
 
     thread.messages.push_back(std::move(asst));
@@ -2426,6 +2492,23 @@ public:
                 wrapup_nudged = true;
             }
 
+            // Background jobs this run started (process_start) that ended
+            // since the last turn: tell the model, as the TUI does, so it
+            // need not poll. Only while the run goes on; it is not extended.
+            if (!thread.messages.empty() && thread.messages.back().role != Role::User) {
+                std::string text;
+                for (auto& d : bg_jobs::take(ctx.capability(), run_reader)) {
+                    if (!text.empty()) text += "\n\n";
+                    text += bg_jobs::format_notice(d);
+                }
+                if (!text.empty()) {
+                    Message note;
+                    note.role = Role::User;
+                    note.text = std::move(text);
+                    thread.messages.push_back(std::move(note));
+                }
+            }
+
             SearchScope round_scope;
             provider::StreamResult stream_result =
                 run_one_completion(thread, cfg, type, log, live, &run_reg, stats, &cutoff_window_full,
@@ -2849,6 +2932,21 @@ public:
                 }
             }
 
+            // stream-json: one tool result per settled call, in call order.
+            if (stats && stats->observer && stats->observer->tool_result && ctx.depth == 0) {
+                for (const auto& tc : asst.tool_calls) {
+                    if (!tc.is_terminal()) continue;
+                    try {
+                        stats->observer->tool_result({
+                            .tool_use_id = tc.id.value,
+                            .name        = tc.name.value,
+                            .content     = tc.output(),
+                            .is_error    = !tc.is_done(),
+                        });
+                    } catch (...) {}
+                }
+            }
+
             if (!ran_a_tool) break;   // final text answer (or nothing left to do)
         }
 
@@ -3179,6 +3277,7 @@ OneShotResult run_one_shot(const maya::unlocked& cap, const OneShotOptions& opts
     st.read_only  = opts.read_only;
     st.no_network = opts.no_network;
     st.events     = opts.events;
+    st.observer   = opts.observer;
     if (!opts.effort.empty()) st.effort = effort_from_wire(opts.effort);
 
     // --resume: continue a saved thread. "last" is the newest one.
@@ -3216,6 +3315,7 @@ OneShotResult run_one_shot(const maya::unlocked& cap, const OneShotOptions& opts
     const bool fresh = prior.id.value.empty();
     if (fresh) prior.id = persistence::new_id();
     ctx.conversation = prior.id.value;
+    out.session_id   = prior.id.value;
     // #59: the same setting as the TUI. The run loop names each turn's own
     // model, so this only switches it on.
     try {
@@ -3252,6 +3352,9 @@ OneShotResult run_one_shot(const maya::unlocked& cap, const OneShotOptions& opts
     out.output_tokens = st.output_tokens;
     out.last_input_tokens = st.last_input_tokens;
     out.context_window    = st.context_window;
+    out.cache_read_tokens     = st.cache_read_tokens;
+    out.cache_creation_tokens = st.cache_creation_tokens;
+    out.api_ms                = st.api_ms;
     out.text          = st.answer;
     out.duration_ms   = std::chrono::duration_cast<std::chrono::milliseconds>(
                             std::chrono::steady_clock::now() - t0).count();

@@ -196,11 +196,14 @@ Cmd publish_derived(Model& m, Cmd c) {
     // MCP tool loading (#98), the same way: the turn worker reads the slot.
     Cmd loading_effect = Cmd::none();
     if (!m.published_tool_loading || *m.published_tool_loading != m.d.persisted.tool_loading
-        || !m.published_tool_profile || *m.published_tool_profile != m.d.persisted.tool_profile) {
+        || !m.published_tool_profile || *m.published_tool_profile != m.d.persisted.tool_profile
+        || !m.published_tool_eager || *m.published_tool_eager != m.d.persisted.tool_eager) {
         m.published_tool_loading = m.d.persisted.tool_loading;
         m.published_tool_profile = m.d.persisted.tool_profile;
+        m.published_tool_eager = m.d.persisted.tool_eager;
         loading_effect = Cmd(PublishToolLoading{m.d.persisted.tool_loading,
-                                                m.d.persisted.tool_profile});
+                                                m.d.persisted.tool_profile,
+                                                m.d.persisted.tool_eager});
     }
 
     // The question tool's switch, the same way.

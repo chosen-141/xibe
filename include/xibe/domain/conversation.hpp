@@ -538,6 +538,9 @@ struct ToolUse {
 };
 
 struct Message {
+    // Appended to an assistant reply the user stopped (Esc) mid-stream, so
+    // the transcript and the next request both say it was cut off.
+    static constexpr std::string_view kInterruptedMarker = "\n\n[interrupted by user]";
     // Stable per-message identity. Generated on construction; round-
     // tripped through persistence so it survives reloads. The view's
     // render cache keys by (thread_id, message.id) rather than

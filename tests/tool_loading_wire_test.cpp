@@ -9,6 +9,7 @@
 
 #include "agtest.hpp"
 
+#include <cstdlib>
 #include <initializer_list>
 #include <optional>
 #include <string>
@@ -174,6 +175,85 @@ TEST_CASE("tool loading wire: auto goes lean for local servers and small models"
     CHECK(tl::auto_lean(api, 200'000, "qwen3-coder:30b"));      // <= 32B by its id
     CHECK(!tl::auto_lean(api, 200'000, "qwen3-coder:480b"));
     CHECK(!tl::auto_lean(api, 400'000, "gpt-5"));
+}
+
+TEST_CASE("tool loading wire: auto is core for a capable model, lean for a local one") {
+    ::unsetenv("XIBE_TOOL_PROFILE");
+    ::unsetenv("XIBE_TOOL_EAGER");
+    tl::install_profile(tp::Profile::Auto);
+    tl::install_eager({});
+    provider::Selection hosted;
+    hosted.kind = provider::Kind::Anthropic;
+    const auto opus = tl::limits_for(hosted, 200'000, "claude-opus-4-5");
+    CHECK(opus.core);
+    CHECK(!opus.lean);
+    CHECK(opus.discovery == tp::Discovery::DeferredReferences);
+
+    provider::Selection local;
+    local.kind = provider::Kind::OpenAI;
+    local.openai_endpoint.host = "127.0.0.1";
+    local.openai_endpoint.port = 8080;
+    local.openai_endpoint.use_tls = false;
+    const auto loc = tl::limits_for(local, 200'000, "some-model");
+    CHECK(loc.lean);
+
+    // Full and Core are explicit; Full leaves both off.
+    tl::install_profile(tp::Profile::Full);
+    const auto full = tl::limits_for(hosted, 200'000, "claude-opus-4-5");
+    CHECK(!full.core);
+    CHECK(!full.lean);
+    tl::install_profile(tp::Profile::Core);
+    CHECK(tl::limits_for(local, 200'000, "some-model").core);
+
+    // The eager list rides into the limits; the env var overrides it.
+    tl::install_eager({"git_diff", "-web_search"});
+    CHECK((tl::limits_for(hosted, 200'000, "claude-opus-4-5").eager
+          == std::vector<std::string>{"git_diff", "-web_search"}));
+    ::setenv("XIBE_TOOL_EAGER", " mcp__gh__list_prs, -todo ,,", 1);
+    CHECK((tl::limits_for(hosted, 200'000, "claude-opus-4-5").eager
+          == std::vector<std::string>{"mcp__gh__list_prs", "-todo"}));
+    ::unsetenv("XIBE_TOOL_EAGER");
+    tl::install_eager({});
+    tl::install_profile(tp::Profile::Auto);
+}
+
+TEST_CASE("tool loading wire: core defers the rest on Anthropic and names them in tool_search") {
+    std::vector<ToolDef> cat;
+    for (const char* n : {"read", "edit", "shell", "outline", "web_fetch", "git_diff", "extract"}) {
+        ToolDef t;
+        t.name.value = n;
+        t.origin = ToolOrigin::Native;
+        t.input_schema = {{"type", "object"}};
+        cat.push_back(t);
+    }
+    provider::Selection sel;
+    sel.kind = provider::Kind::Anthropic;
+    tl::Request r;
+    for (const auto& t : cat) r.pool.push_back(&t);
+    r.limits = tl::limits_for(sel, 200'000);
+    r.limits.lean = false;
+    r.limits.core = true;
+    r.limits.eager = {};
+    r.mode = tp::Loading::Auto;
+    std::vector<provider::ToolSpec> out;
+    (void)tl::plan_into(r, out);
+    bool saw_search = false;
+    for (const auto& s : out) {
+        const bool core = tp::is_core(s.name);
+        if (s.name == "tool_search") {
+            saw_search = true;
+            CHECK(!s.defer_loading);
+            CHECK(s.description.find("select:<name>: git_diff, extract.") != std::string::npos);
+        } else {
+            CHECK_MESSAGE(s.defer_loading == !core, s.name);
+        }
+    }
+    CHECK(saw_search);
+    // The description is the same once a deferred native is loaded (cache).
+    std::vector<provider::ToolSpec> after;
+    r.loaded = {"git_diff"};
+    (void)tl::plan_into(r, after);
+    CHECK(out.back().description == after.back().description);
 }
 
 TEST_CASE("tool loading wire: Anthropic defers, OpenAI omits (#98)") {
@@ -369,9 +449,20 @@ TEST_CASE("tool search scope: a mixed select: loads the new tools and names the 
     CHECK(out.find(std::string{tp::kLoadedMarker} + "read") == std::string::npos);
 }
 
-TEST_CASE("tool search scope: no scope searches the catalog outside the lean core") {
+TEST_CASE("tool search scope: no scope searches the catalog outside the profile's always-on natives") {
+    ::unsetenv("XIBE_TOOL_PROFILE");
+    ::unsetenv("XIBE_TOOL_EAGER");
+    tl::install_profile(tp::Profile::Core);
+    tl::install_eager({});
     const auto cat = scope_catalog();
     CHECK(search(cat, std::nullopt, "select:git_log").find(std::string{tp::kLoadedMarker} + "git_log")
           != std::string::npos);
     CHECK(search(cat, std::nullopt, "select:read").find(tp::kLoadedMarker) == std::string::npos);
+    // web_fetch is in the core set: always sent, so not searchable here...
+    CHECK(search(cat, std::nullopt, "select:web_fetch").find(tp::kLoadedMarker) == std::string::npos);
+    // ...but it is under lean, which sends only the lean core.
+    tl::install_profile(tp::Profile::Lean);
+    CHECK(search(cat, std::nullopt, "select:web_fetch").find(std::string{tp::kLoadedMarker} + "web_fetch")
+          != std::string::npos);
+    tl::install_profile(tp::Profile::Auto);
 }

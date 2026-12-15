@@ -956,8 +956,14 @@ Report describe(const Posture& p) {
 SpawnResult spawn_argv(const Posture& p, const std::vector<std::string>& argv_in,
                        int stdout_fd, int stderr_fd,
                        const std::vector<std::pair<std::string, std::string>>& env,
-                       int stdin_fd) {
+                       int stdin_fd, int extra_fd) {
     SpawnResult out;
+    if (extra_fd >= 0) {
+        // The script bridge is Linux-only (see the header); refuse rather than
+        // run a child that would wait forever on a channel it never got.
+        out.start_error = "claybin: extra descriptor passthrough is not supported on this platform";
+        return out;
+    }
 
     if (argv_in.empty()) {
         out.start_error = "claybin: empty argv";
@@ -1197,7 +1203,7 @@ Report describe_for_host(const Posture& p, const ::clay::HostCapabilities& h) {
 SpawnResult spawn_argv(const Posture& p, const std::vector<std::string>& argv_in,
                        int stdout_fd, int stderr_fd,
                        const std::vector<std::pair<std::string, std::string>>& env,
-                       int stdin_fd) {
+                       int stdin_fd, int extra_fd) {
     SpawnResult out;
 
     if (argv_in.empty()) {
@@ -1337,6 +1343,20 @@ SpawnResult spawn_argv(const Posture& p, const std::vector<std::string>& argv_in
     cmd.stdin_fd = stdin_fd >= 0 ? stdin_fd : Command::kDevNull;
     cmd.stdout_fd = stdout_fd;
     cmd.stderr_fd = stderr_fd;
+    // ONE extra descriptor, by explicit request only (the `script` tool's
+    // bridge socket). Why this does not weaken the box:
+    //   * it is mapped through claybin's own FdMap, so it is the ONLY fd
+    //     exempt from the close sweep -- close_inherited_fds still closes
+    //     every other descriptor xibe holds;
+    //   * it is one end of a fresh AF_UNIX socketpair created for this call,
+    //     connected to nothing but xibe's own dispatcher, which re-applies the
+    //     tool policy (read-only tools only) to every request on it; it names
+    //     no path and grants no filesystem or network reach;
+    //   * every other caller passes -1 and gets exactly the old spawn.
+    if (extra_fd >= 0) {
+        cmd.fds[0] = Command::FdMap{extra_fd, 3};
+        cmd.fd_count = 1;
+    }
 
     // Hold the compiled posture for as long as the guest runs. It OWNS the
     // cgroup: letting it die closes the handle and rmdirs the group, which

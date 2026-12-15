@@ -150,6 +150,7 @@
 #include "xibe/tool/subagent.hpp"
 #include "xibe/tool/mcp_tools_bridge.hpp"
 #include "xibe/runtime/run_cli.hpp"
+#include "xibe/runtime/prompt_cli.hpp"
 
 // Forward decl (mcp_tools_backends.hpp pulls in <mcp/tools/host.hpp>, whose
 // ::mcp namespace collides with xibe::mcp inside main.cpp's usings).
@@ -696,7 +697,10 @@ void print_usage() {
                                 "stdout. PROMPT `-` or absent reads stdin: "
                                 "`git diff | xibe run \"review this\"`. Flags: "
                                 "--agent TYPE (general, explorer, reviewer, tester, "
-                                "coder), --json, -o FILE, --max-turns N, --timeout "
+                                "coder), --json, --output-format text|json|stream-json "
+                                "(Claude Code's headless shapes; --print is an alias "
+                                "for run), --input-format text|stream-json, "
+                                "-o FILE, --max-turns N, --timeout "
                                 "5m, --effort LEVEL, --read-only, --no-network, "
                                 "--save, --resume ID|last, --events jsonl (tools, "
                                 "reasoning, text on stderr), -v. Exit 0 ok, 1 failed "
@@ -706,6 +710,13 @@ void print_usage() {
               kCmdGutter),
         entry("  mcp-serve", "Serve xibe's native tools over MCP (stdio). Point any "
                              "MCP client at `xibe mcp-serve`.", kCmdGutter),
+        entry("  prompt", "Show what one request to the current provider/model "
+                          "carries, without sending it: system prompt by section, "
+                          "each tool's size and whether it is eager or deferred, "
+                          "the skills catalog, totals. --json, --full (print the "
+                          "prompt), --mcp (connect MCP servers and count their "
+                          "tools), -m MODEL. No network unless --mcp.",
+              kCmdGutter),
         entry("  mcp import", "Copy another tool's MCP servers into "
                              "~/.xibe/mcp.json (`--from junie|claude|cursor|"
                              "vscode|codex`, `--dry-run`). No args lists what each "
@@ -852,6 +863,8 @@ struct Args {
     std::string cli_run_max_turns; // run: --max-turns N (validated later)
     std::string cli_run_timeout;   // run: --timeout 90s|5m|1h
     bool cli_run_json = false;     // run: --json
+    std::string cli_run_output_format; // run: --output-format text|json|stream-json
+    std::string cli_run_input_format;  // run: --input-format text|stream-json
     bool cli_run_verbose = false;  // run: -v
     bool cli_run_read_only = false;   // run: --read-only
     bool cli_run_no_network = false;  // run: --no-network
@@ -862,6 +875,9 @@ struct Args {
     int         airgap_argc = 0;
     char**      airgap_argv = nullptr;   // borrowed from main's argv
     bool        bad = false;
+    bool        prompt_json = false;   // prompt: --json
+    bool        prompt_full = false;   // prompt: --full
+    bool        prompt_mcp  = false;   // prompt: --mcp
 };
 
 Args parse_args(int argc, char** argv) {
@@ -872,6 +888,15 @@ Args parse_args(int argc, char** argv) {
          || a == "acp" || a == "skills" || a == "mcp-serve"
          || a == "diagnostics") {
             out.subcommand = std::move(a);
+        } else if (a == "prompt" && out.subcommand.empty()) {
+            // `xibe prompt [--size] [--json] [--full] [--mcp]`; -m and the
+            // other globals are left for this loop.
+            out.subcommand = std::move(a);
+        } else if (out.subcommand == "prompt"
+                   && (a == "--size" || a == "--json" || a == "--full" || a == "--mcp")) {
+            if (a == "--json") out.prompt_json = true;
+            if (a == "--full") out.prompt_full = true;
+            if (a == "--mcp")  out.prompt_mcp  = true;
         } else if (a == "config") {
             // `xibe config [concern]` — the optional concern rides in
             // plugin_argv, the same verbatim-tail channel `plugin` uses.
@@ -914,11 +939,14 @@ Args parse_args(int argc, char** argv) {
             // `xibe rag-eval <cases.json>`: judged search_code eval.
             out.subcommand = std::move(a);
             if (i + 1 < argc) out.cli_bench_root = argv[++i];
-        } else if (a == "run") {
+        } else if (a == "run" || (a == "--print" && out.subcommand.empty())) {
             // Headless one-shot: `xibe run "prompt" [--agent TYPE]`.
+            // `--print` is the same thing under Claude Code's spelling
+            // (`claude --print --output-format json "…"`), so its scripts
+            // run unchanged. (Not `-p`: that is --profile here.)
             // A missing / `-` prompt reads stdin (pipe usage:
             // `git diff | xibe run -` or `… | xibe run`).
-            out.subcommand = std::move(a);
+            out.subcommand = "run";
             // Scan the WHOLE tail, not just the leading run of arguments.
             //
             // This used to `break` on the first option it didn't own so the
@@ -956,6 +984,15 @@ Args parse_args(int argc, char** argv) {
                     continue;
                 }
                 if (opt == "--json")              { out.cli_run_json = true;    continue; }
+                if (opt == "--output-format" && j + 1 < argc) {
+                    out.cli_run_output_format = argv[++j];
+                    continue;
+                }
+                if (opt == "--input-format" && j + 1 < argc) {
+                    out.cli_run_input_format = argv[++j];
+                    continue;
+                }
+                if (opt == "--print") continue;   // `xibe --print run …`: already run
                 if (opt == "-v" || opt == "--verbose") { out.cli_run_verbose = true; continue; }
                 if (opt == "--read-only")  { out.cli_run_read_only = true;  continue; }
                 if (opt == "--no-network") { out.cli_run_no_network = true; continue; }
@@ -1097,9 +1134,10 @@ Args parse_args(int argc, char** argv) {
             if (out.subcommand == "run") {
                 if (a == "--agent" || a == "-o" || a == "--output"
                     || a == "--max-turns" || a == "--timeout"
-                    || a == "--effort" || a == "--resume") { ++i; continue; }
+                    || a == "--effort" || a == "--resume"
+                    || a == "--output-format" || a == "--input-format") { ++i; continue; }
                 if (a == "--json" || a == "-v" || a == "--verbose" || a == "--read-only"
-                    || a == "--no-network" || a == "--save") continue;
+                    || a == "--no-network" || a == "--save" || a == "--print") continue;
                 if (out.cli_run_prompt_claimed && a == out.cli_run_prompt)
                     continue;
             }
@@ -2163,7 +2201,10 @@ int run_main(int argc, char** argv, const maya::unlocked& cap) {
         const bool headless = args.subcommand == "run"
                            || args.subcommand == "acp"
                            || args.subcommand == "mcp-serve";
-        if (headless) {
+        // `xibe prompt` seeds the same settings but never fetches: it must
+        // not touch the network, so it prices against the bundled catalog.
+        const bool offline_headless = args.subcommand == "prompt";
+        if (headless || offline_headless) {
             // No Model to publish the web_search policy: load it from settings.
             tools::web_search_policy::seed(::xibe::IoAccess::grant());
             // Same for MCP tool loading (#98).
@@ -2173,6 +2214,8 @@ int run_main(int argc, char** argv, const maya::unlocked& cap) {
             // for every subcommand; this is the belt-and-braces call the
             // plan names, and seed_cap's guard makes it a no-op.
             tools::skills::seed_cap(::xibe::IoAccess::grant());
+        }
+        if (headless) {
             // Falls back to the provider's static seed when auth is empty or
             // the network is unreachable, so an offline run still gets a
             // floor. Wrapped anyway: a catalog fetch must never be the thing
@@ -2232,6 +2275,16 @@ int run_main(int argc, char** argv, const maya::unlocked& cap) {
     // wired above, so `bash`, `task`, the git_* family, etc. behave exactly
     // as they do in the TUI (filesystem tools stay sandboxed to --workspace).
     startup::mark("subagent + tools wired");
+    // ── `xibe prompt`: what one request would carry, sent nowhere ─────
+    // After provider selection and the subagent install (model + catalog
+    // windows), before any prewarm: no network.
+    if (args.subcommand == "prompt") {
+        prompt_cli::Options po;
+        po.json = args.prompt_json;
+        po.full = args.prompt_full;
+        po.mcp  = args.prompt_mcp;
+        return prompt_cli::run(::xibe::IoAccess::grant(), po);
+    }
     if (args.subcommand == "mcp-serve") {
         provider::prewarm_active_provider(::xibe::IoAccess::grant());   // `task`/web tools reuse the warm session
         int rc = mcp::serve_stdio(cap);
@@ -2262,6 +2315,22 @@ int run_main(int argc, char** argv, const maya::unlocked& cap) {
         ro.agent   = args.cli_run_agent;
         ro.output  = args.cli_run_output;
         ro.json    = args.cli_run_json;
+        if (!args.cli_run_output_format.empty()) {
+            const auto f = run_cli::parse_output_format(args.cli_run_output_format);
+            if (!f) {
+                std::fprintf(stderr, "xibe run: --output-format wants text, json or stream-json, got '%s'\n",
+                             args.cli_run_output_format.c_str());
+                return 2;
+            }
+            ro.format = *f;
+        }
+        const bool stream_json_input = args.cli_run_input_format == "stream-json";
+        if (!args.cli_run_input_format.empty() && !stream_json_input
+            && args.cli_run_input_format != "text") {
+            std::fprintf(stderr, "xibe run: --input-format wants text or stream-json, got '%s'\n",
+                         args.cli_run_input_format.c_str());
+            return 2;
+        }
         ro.verbose = args.cli_run_verbose;
         ro.read_only  = args.cli_run_read_only;
         ro.no_network = args.cli_run_no_network;
@@ -2353,6 +2422,19 @@ int run_main(int argc, char** argv, const maya::unlocked& cap) {
         if (want_stdin) {
             prompt = std::move(piped);
             piped.clear();
+        }
+        // --input-format stream-json: stdin carries Claude Code's user
+        // messages, one JSON object a line, not raw text.
+        if (stream_json_input) {
+            std::string& raw = want_stdin ? prompt : piped;
+            if (!raw.empty()) {
+                auto text = run_cli::prompt_from_stream_json(raw);
+                if (!text) {
+                    std::fprintf(stderr, "xibe run: --input-format stream-json: stdin has a line that isn't JSON\n");
+                    return 2;
+                }
+                raw = std::move(*text);
+            }
         }
         // Trim: `echo "" | xibe run` pipes a lone newline — that is
         // NOT a prompt, and an accidental empty run bills a real API call.

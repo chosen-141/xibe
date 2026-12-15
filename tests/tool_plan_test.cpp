@@ -374,8 +374,118 @@ TEST_CASE("tool plan: full is unchanged, every native rides") {
 }
 
 TEST_CASE("tool plan: profile setting round-trips, unknown means auto") {
-    for (auto p : {tp::Profile::Auto, tp::Profile::Full, tp::Profile::Lean})
+    for (auto p : {tp::Profile::Auto, tp::Profile::Core, tp::Profile::Full, tp::Profile::Lean})
         CHECK(tp::profile_from(tp::to_string(p)) == p);
     CHECK(tp::profile_from("") == tp::Profile::Auto);
     CHECK(tp::profile_from("tiny") == tp::Profile::Auto);
+}
+
+// ── The core profile ──────────────────────────────────────────────────────────────────────
+
+namespace {
+// Every kCore native plus a spread of the rest, and one plugin server.
+std::vector<ToolDef> core_catalog() {
+    std::vector<ToolDef> c;
+    for (auto n : tp::kCore) c.push_back(native(std::string{n}));
+    for (const char* n : {"git_diff", "git_commit", "extract", "search_structural",
+                          "process_start", "remember", "test", "move"})
+        c.push_back(native(n));
+    c.push_back(ext("gh", "list_prs", "List PRs"));
+    c.push_back(ext("gh", "get_issue", "Get an issue"));
+    return c;
+}
+std::unordered_set<std::string> deferred_of(const tp::Plan& p) {
+    std::unordered_set<std::string> s;
+    for (const auto& w : p.wire)
+        if (w.deferred) s.insert(w.tool->name.value);
+    return s;
+}
+} // namespace
+
+TEST_CASE("tool plan: core loads exactly kCore natives and defers the rest") {
+    const auto cat = core_catalog();
+    const auto search = search_tool();
+    tp::Limits lim{.discovery = tp::Discovery::DeferredReferences, .core = true};
+    const auto p = tp::make_plan(cat, {}, &search, tp::Loading::Auto, lim);
+    const auto w = on_wire(p);
+    const auto d = deferred_of(p);
+    for (auto n : tp::kCore) CHECK_MESSAGE(w.contains(std::string{n}), n);
+    for (const char* n : {"git_diff", "git_commit", "extract", "search_structural",
+                          "process_start", "remember", "test", "move"}) {
+        CHECK_MESSAGE(!w.contains(n), n);
+        CHECK_MESSAGE(d.contains(n), n);
+    }
+    // Plugins keep Auto's budget behaviour: two tiny tools fit.
+    CHECK(w.contains("mcp__gh__list_prs"));
+    CHECK(w.contains("mcp__gh__get_issue"));
+    CHECK(p.search);
+    CHECK(w.size() == std::size(tp::kCore) + 2 + 1);   // core + plugins + tool_search
+}
+
+TEST_CASE("tool plan: core on a client-side wire leaves the rest out, in scope") {
+    const auto cat = core_catalog();
+    const auto search = search_tool();
+    tp::Limits lim{.max_tools = 128, .core = true};
+    const auto p = tp::make_plan(cat, {}, &search, tp::Loading::Auto, lim);
+    CHECK(deferred_of(p).empty());
+    const std::unordered_set<std::string> od(p.scope.on_demand.begin(), p.scope.on_demand.end());
+    CHECK(od.contains("git_diff"));
+    CHECK(!od.contains("outline"));
+    CHECK(od.size() == 8);
+}
+
+TEST_CASE("tool plan: core keeps a native the thread already used") {
+    const auto cat = core_catalog();
+    const auto search = search_tool();
+    tp::Limits lim{.core = true};
+    const auto w = on_wire(tp::make_plan(cat, {"git_diff"}, &search, tp::Loading::Auto, lim));
+    CHECK(w.contains("git_diff"));
+    CHECK(!w.contains("git_commit"));
+}
+
+TEST_CASE("tool plan: Loading::All overrides core, every native loads") {
+    const auto cat = core_catalog();
+    const auto search = search_tool();
+    tp::Limits lim{.discovery = tp::Discovery::DeferredReferences, .core = true,
+                   .eager = {"-outline"}};
+    const auto p = tp::make_plan(cat, {}, &search, tp::Loading::All, lim);
+    CHECK(on_wire(p).size() == cat.size());
+    CHECK(deferred_of(p).empty());
+    CHECK(!p.search);
+}
+
+TEST_CASE("tool plan: eager pins a tool in any profile, -name removes a native") {
+    const auto cat = core_catalog();
+    const auto search = search_tool();
+    // Core: pin a native outside it, and remove one inside it.
+    {
+        tp::Limits lim{.discovery = tp::Discovery::DeferredReferences, .core = true,
+                       .eager = {"git_diff", "-web_search"}};
+        const auto p = tp::make_plan(cat, {}, &search, tp::Loading::Auto, lim);
+        const auto w = on_wire(p);
+        CHECK(w.contains("git_diff"));
+        CHECK(!w.contains("web_search"));
+        CHECK(deferred_of(p).contains("web_search"));   // still reachable
+        CHECK(tp::always_on("git_diff", lim));
+        CHECK(!tp::always_on("web_search", lim));
+        CHECK(tp::always_on("read", lim));
+        CHECK(!tp::always_on("git_commit", lim));
+    }
+    // Lean: a plugin tool pinned rides while its sibling stays on demand.
+    {
+        tp::Limits lim{.lean = true, .eager = {"mcp__gh__list_prs", "outline"}};
+        const auto w = on_wire(tp::make_plan(cat, {}, &search, tp::Loading::OnDemand, lim));
+        CHECK(w.contains("mcp__gh__list_prs"));
+        CHECK(!w.contains("mcp__gh__get_issue"));
+        CHECK(w.contains("outline"));
+        CHECK(!w.contains("repo_map"));
+    }
+    // Full: a removal takes a native off; a pin wins over a removal.
+    {
+        tp::Limits lim{.eager = {"-git_commit", "-test", "test"}};
+        const auto w = on_wire(tp::make_plan(cat, {}, &search, tp::Loading::Auto, lim));
+        CHECK(!w.contains("git_commit"));
+        CHECK(w.contains("test"));
+        CHECK(w.contains(std::string{tp::kSearchToolName}));
+    }
 }

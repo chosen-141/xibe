@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "xibe/runtime/app/cmd_factory.hpp"
+#include "xibe/runtime/app/wire_audit.hpp"
 #include "xibe/runtime/app/deps.hpp"
 #include "xibe/runtime/app/update.hpp"
 #include "xibe/runtime/app/update/internal.hpp"
@@ -192,6 +193,61 @@ TEST_CASE("stream identity: unstamped events are accepted (reducer-built, tests)
     (void)begin_turn(m, "q");
     m = step(std::move(m), StreamTextDelta{"unstamped"});
     CHECK(all_text(m.d.current.messages.back()).find("unstamped") != std::string::npos);
+}
+
+TEST_CASE("stream identity: Esc keeps the partial reply, marked, with a valid wire") {
+    install_stub_deps();
+    Model m = fresh();
+    const StreamSeq seq = begin_turn(m, "do it");
+    m = step(std::move(m), StreamTextDelta{"Let me look at the ", seq});
+    // One call whose arguments completed, one still streaming at the Esc.
+    m = step(std::move(m), StreamToolUseStart{ToolCallId{"done-args"}, ToolName{"read"}, seq});
+    m = step(std::move(m), StreamToolUseDelta{ToolCallId{"done-args"}, R"({"path":"a.txt"})", seq});
+    m = step(std::move(m), StreamToolUseEnd{.id = ToolCallId{"done-args"}, .stream_seq = seq});
+    m = step(std::move(m), StreamToolUseStart{ToolCallId{"half"}, ToolName{"write"}, seq});
+    m = step(std::move(m), StreamToolUseDelta{ToolCallId{"half"}, R"({"file_path":"b.t)", seq});
+    const std::size_t idx = m.d.current.messages.size() - 1;
+
+    m = step(std::move(m), CancelStream{});
+    REQUIRE(m.s.is_idle());
+    REQUIRE(idx < m.d.current.messages.size());
+    const auto& a = m.d.current.messages[idx];
+    REQUIRE(a.role == Role::Assistant);
+    // The text stays, settled, and says it was cut off.
+    CHECK(a.text.starts_with("Let me look at the "));
+    CHECK(a.text.ends_with(Message::kInterruptedMarker));
+    CHECK(a.streaming_text.empty());
+    CHECK(a.pending_stream.empty());
+    // The half-streamed call is gone; the complete one is settled cancelled.
+    REQUIRE(a.tool_calls.size() == 1);
+    CHECK(a.tool_calls[0].id.value == "done-args");
+    CHECK(a.tool_calls[0].is_terminal());
+
+    // The next request carries the marked text, every tool_use paired.
+    const auto wire = cmd::wire_messages_for(m.d.current);
+    bool saw = false;
+    for (const auto& w : wire)
+        if (w.role == Role::Assistant && w.text.find("[interrupted by user]") != std::string::npos)
+            saw = true;
+    CHECK(saw);
+    CHECK(app::cmd::audit_wire(wire).clean());
+
+    // A second Esc (already idle) does not stamp the marker twice.
+    m = step(std::move(m), CancelStream{});
+    const auto& again = m.d.current.messages[idx].text;
+    CHECK(again.find("[interrupted by user]") == again.rfind("[interrupted by user]"));
+}
+
+TEST_CASE("stream identity: Esc before any text adds no marker") {
+    install_stub_deps();
+    Model m = fresh();
+    (void)begin_turn(m, "q");
+    const auto n = m.d.current.messages.size();
+    m = step(std::move(m), CancelStream{});
+    // The empty placeholder is dropped; nothing says "interrupted".
+    CHECK(m.d.current.messages.size() == n - 1);
+    for (const auto& msg : m.d.current.messages)
+        CHECK(msg.text.find("[interrupted by user]") == std::string::npos);
 }
 
 TEST_CASE("stream identity: stale_stream_event predicate") {

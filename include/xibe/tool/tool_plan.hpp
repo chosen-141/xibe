@@ -71,6 +71,17 @@ struct Limits {
     // Small models pick tools worse the more they are offered (RAG-MCP,
     // arXiv 2505.03275; Less-is-More, arXiv 2411.15399).
     bool lean = false;
+    // The core profile, the default for capable models: the natives in kCore
+    // ride with their FULL schemas; every other native is on demand behind
+    // tool_search (deferred on Anthropic). Plugin tools load as under Full
+    // (Auto's budget). Loading::All overrides it: every native loads. Lean
+    // wins when both are set.
+    bool core = false;
+    // The user's pins and removals (Settings "tool_eager", XIBE_TOOL_EAGER).
+    // A bare name rides the wire in every profile, native or plugin
+    // (e.g. "mcp__gh__list_prs"); "-name" takes a native out of the
+    // profile's always-loaded set (it stays reachable through tool_search).
+    std::vector<std::string> eager;
 };
 
 // The tools a lean request always carries: what pi, Codex and leancoder-style
@@ -83,9 +94,32 @@ inline constexpr std::string_view kLeanCore[] = {
     return false;
 }
 
+// The tools a core request always carries: the lean core plus the everyday
+// navigation, delegation and web tools a frontier model reaches for on most
+// turns. Everything else native (git_*, structural search, process_*, the
+// memory tools, ...) is one tool_search away.
+inline constexpr std::string_view kCore[] = {
+    "read", "write", "edit", "apply_patch", "shell", "grep", "glob", "list_dir",
+    "outline", "find_definition", "search_code", "repo_map",
+    "task", "todo", "web_fetch", "web_search", "skill",
+};
+[[nodiscard]] constexpr bool is_core(std::string_view name) noexcept {
+    for (auto n : kCore) if (n == name) return true;
+    return false;
+}
+
+// Whether a NATIVE named `name` is always on the wire under `limits`: pinned
+// by `eager`, not removed by "-name" there, and in the profile's core set
+// (kLeanCore under lean, kCore under core, every native otherwise). A pin
+// wins over a removal. Plugin tools ride only when pinned; make_plan applies
+// that itself, since it knows a tool's origin.
+[[nodiscard]] bool always_on(std::string_view name, const Limits& limits);
+
 // The tool profile setting (Settings → Tool profile, "tool_profile").
 enum class Profile : std::uint8_t {
-    Auto,   // lean for local endpoints, weak or small models, small windows
+    Auto,   // lean for local endpoints, weak or small models, small windows;
+            // core for everything else
+    Core,   // kCore natives on the wire, the rest of the natives on demand
     Full,   // every native tool on the wire
     Lean,   // always lean
 };

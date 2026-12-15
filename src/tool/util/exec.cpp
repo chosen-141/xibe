@@ -51,6 +51,16 @@
 #  include <sys/mman.h>   // MFD_CLOEXEC
 #  include <sys/syscall.h>
 #endif
+#if !MAYA_OS_WINDOWS
+#  include <sys/socket.h>   // the bridge: send(MSG_NOSIGNAL), accept, peer creds
+#  include <poll.h>
+#  include <fstream>
+#  include <iterator>
+#  include <sstream>
+#  ifndef MSG_NOSIGNAL
+#    define MSG_NOSIGNAL 0  // darwin: SIGPIPE is ignored process-wide anyway
+#  endif
+#endif
 
 namespace xibe::tools::util {
 namespace {
@@ -67,6 +77,7 @@ constexpr std::uint64_t kOutToken  = 2;
 constexpr std::uint64_t kBrokerToken = 3;
 constexpr std::uint64_t kInToken   = 4;
 constexpr std::uint64_t kErrToken  = 5;
+constexpr std::uint64_t kBridgeToken = 6;
 
 // XIBE_STOP_TRACE=1 logs the exec stop sequence to stderr, each line
 // prefixed with ms since `since`.
@@ -105,15 +116,16 @@ void stop_trace(clock_t_::time_point since, const char* fmt, ...) {
 sandbox_spawner(const std::vector<std::string>& argv, const std::string& cwd,
                 std::vector<std::string> extra_roots = {},
                 const handoff::TrustedSnapshot* trusted = nullptr,
-                std::vector<std::pair<std::string, std::string>> env = {}) {
+                std::vector<std::pair<std::string, std::string>> env = {},
+                int extra_fd = -1) {
     namespace sb = xibe::tools::util::sandbox;
     if (sb::is_active() && sb::detected_backend() == sb::Backend::Claybin) {
         // `trusted` is the dispatcher's, alive for the whole call; the spawn
         // runs inside that call (start_child), never later.
-        return [argv, cwd, extra_roots, trusted, env = std::move(env)](int out_fd, int err_fd,
+        return [argv, cwd, extra_roots, trusted, env = std::move(env), extra_fd](int out_fd, int err_fd,
                                                                       int in_fd) {
             auto r = sb::spawn_in_sandbox(argv, cwd, out_fd, extra_roots, trusted, env,
-                                          err_fd, in_fd);
+                                          err_fd, in_fd, extra_fd);
             AdoptedChild c;
             if (!r.started) { c.error = r.start_error; return c; }
             c.pid            = r.pid;
@@ -145,8 +157,14 @@ struct started {
 [[nodiscard]] std::expected<started, std::string>
 start_child(const ChildRun& run) {
     if (run.argv.empty()) return std::unexpected(std::string{"empty command"});
+    // fd 3 reaches a child only through a sandbox spawner (claybin's FdMap).
+    // An unconfined child is spawned by jaal, which carries no extra fds; the
+    // script tool uses a private socket path for that case instead.
+    if (run.pass_fd >= 0 && !run.spawn_adopted)
+        return std::unexpected(std::string{"descriptor passthrough needs the sandbox spawner"});
 #if !MAYA_OS_WINDOWS
-    if (run.spawn_adopted) {
+    const auto& spawner = run.spawn_adopted;
+    if (spawner) {
         auto make_pipe = [](int fds[2]) -> bool {
 #if MAYA_OS_LINUX
             return ::pipe2(fds, O_CLOEXEC) == 0;
@@ -196,7 +214,7 @@ start_child(const ChildRun& run) {
                 return std::unexpected(e);
             }
         }
-        auto a = run.spawn_adopted(out[1], run.split_stderr ? err[1] : out[1], in[0]);
+        auto a = spawner(out[1], run.split_stderr ? err[1] : out[1], in[0]);
         // The child has its copies; ours go now, or the reads never see EOF.
         for (int* f : {&out[1], &err[1], &in[0]}) if (*f >= 0) { ::close(*f); *f = -1; }
         if (!a.error.empty() || a.pid <= 0) {
@@ -367,6 +385,9 @@ struct SandboxHooks {
     std::function<bool()> kill_tree;        // false = fall back to the group
     std::shared_ptr<void> keepalive;        // the sandbox's own resources
     std::shared_ptr<FullLog> log;           // pump-only after the move
+    // ExecRequest::on_end: called once, by the pump, after the end is
+    // published and outside every lock.
+    std::function<void(::mcp::tools::JobEnd)> on_end;
 };
 
 // A background session's complete output, for when the bounded window the
@@ -802,6 +823,26 @@ class JaalSession final : public mt::Session {
             // anyway, so no caller waits on it forever.
             if (!s.ended) s.end(mt::ExecOutcome{mt::Signalled{9}});
         });
+        if (hooks.on_end) {
+            // The end report: code, run time and the newest ~2 KB, taken as
+            // owned values; the callback runs with no lock held.
+            static constexpr std::size_t kTail = 2048;
+            auto end = core->s.read(cap, [](const Stream& s) {
+                mt::JobEnd e;
+                e.code = std::visit([]<class T>(const T& v) -> std::optional<int> {
+                    if constexpr (std::is_same_v<T, mt::Exited>)         return v.code;
+                    else if constexpr (std::is_same_v<T, mt::Signalled>) return 128 + v.signal;
+                    else                                                 return std::nullopt;
+                }, s.outcome);
+                const auto n = std::min(kTail, s.window.size());
+                e.tail = s.window.substr(s.window.size() - n);
+                return std::pair{std::move(e), s.ended_at};
+            });
+            end.first.elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                end.second - core->started);
+            end.first.tail = ::mcp::tools::util::to_valid_utf8(std::move(end.first.tail));
+            try { hooks.on_end(std::move(end.first)); } catch (...) {}
+        }
     }
 
     // Reap once and publish the outcome. Idempotent.
@@ -916,6 +957,7 @@ class JaalExec final : public mt::Exec {
         session_detail::SandboxHooks hooks{st->supervisor_fd, std::move(st->service_broker),
                                            std::move(st->kill_tree),
                                            std::move(st->keepalive)};
+        hooks.on_end = req.on_end;
         return std::static_pointer_cast<mt::Session>(
             std::make_shared<JaalSession>(std::move(st->proc),
                                           req.max_output_bytes.value_or(
@@ -941,6 +983,24 @@ class JaalExec final : public mt::Exec {
 
 std::shared_ptr<mt::Exec> make_exec(ExecDefaults defaults) {
     return std::make_shared<JaalExec>(defaults);
+}
+
+std::optional<std::string> confine_child(ChildRun& run, const std::vector<std::string>& extra_roots,
+                                         const handoff::TrustedSnapshot* trusted) {
+#if MAYA_OS_LINUX || MAYA_OS_WINDOWS
+    run.spawn_adopted = sandbox_spawner(run.argv, run.cwd, extra_roots, trusted, run.env,
+                                        run.pass_fd);
+#elif MAYA_OS_APPLE
+    namespace sb = xibe::tools::util::sandbox;
+    if (sb::is_active()) {
+        if (run.pass_fd >= 0) return "sandbox: descriptor passthrough is not supported on macOS";
+        auto wrapped = sb::wrap_argv_for_exec(run.argv, run.cwd, extra_roots);
+        if (!wrapped) return "sandbox: " + wrapped.error();
+        run.argv = std::move(*wrapped);
+    }
+    (void)trusted;
+#endif
+    return std::nullopt;
 }
 
 ChildResult run_child(const ChildRun& run) {
@@ -994,6 +1054,114 @@ ChildResult run_child(const ChildRun& run) {
     if (st->supervisor_fd >= 0 && st->service_broker)
         if (auto reg = reactor->watch(st->supervisor_fd, pf::interest::read, kBrokerToken))
             broker_reg = std::move(*reg);
+    // The bridge: a request/reply line channel (the script tool's). Serviced
+    // here, in the same wait, so a child blocked on a reply never needs a
+    // thread of ours. Either a connected socket (fd 3 in a sandboxed child)
+    // or, unconfined, a LISTENING socket in a private 0700 dir: then exactly
+    // one connection is accepted, from this user (and on Linux from the
+    // child's own process tree), and the listener is dropped.
+    std::optional<reactor_t::registration> bridge_reg;
+    std::string bridge_buf;
+    int bridge_conn = -1;                 // the fd we talk on
+    int bridge_owned = -1;                // the accepted fd, ours to close
+    bool bridge_listening = false;
+    if (run.bridge_fd >= 0 && run.on_bridge_line) {
+        ::fcntl(run.bridge_fd, F_SETFL, ::fcntl(run.bridge_fd, F_GETFL) | O_NONBLOCK);
+        if (auto reg = reactor->watch(run.bridge_fd, pf::interest::read, kBridgeToken)) {
+            bridge_reg = std::move(*reg);
+            bridge_listening = run.bridge_listens;
+            if (!bridge_listening) bridge_conn = run.bridge_fd;
+        }
+    }
+    struct OwnedClose {
+        int& fd;
+        ~OwnedClose() { if (fd >= 0) ::close(fd); }
+    } bridge_owned_close{bridge_owned};
+    // Is `pid` the child or one of its descendants? Walks /proc ppid links;
+    // bounded, and only run once per accepted connection.
+    [[maybe_unused]] auto in_child_tree = [&](long pid) -> bool {
+        const long root = static_cast<long>(proc.id());
+        for (int depth = 0; depth < 64 && pid > 1; ++depth) {
+            if (pid == root) return true;
+            std::ifstream stat{"/proc/" + std::to_string(pid) + "/stat"};
+            std::string s{std::istreambuf_iterator<char>{stat}, {}};
+            const auto rp = s.rfind(')');
+            if (rp == std::string::npos) return false;
+            std::istringstream rest{s.substr(rp + 1)};
+            std::string state;
+            long ppid = 0;
+            if (!(rest >> state >> ppid)) return false;
+            pid = ppid;
+        }
+        return false;
+    };
+    auto accept_bridge = [&] {
+        const int c = ::accept(run.bridge_fd, nullptr, nullptr);
+        if (c < 0) return;
+        ::fcntl(c, F_SETFD, FD_CLOEXEC);
+        bool ok = false;
+#if MAYA_OS_LINUX
+        struct ucred cr{};
+        socklen_t len = sizeof cr;
+        ok = ::getsockopt(c, SOL_SOCKET, SO_PEERCRED, &cr, &len) == 0
+             && cr.uid == ::getuid() && in_child_tree(static_cast<long>(cr.pid));
+#else
+        uid_t euid = 0;
+        gid_t egid = 0;
+        ok = ::getpeereid(c, &euid, &egid) == 0 && euid == ::getuid();
+#endif
+        if (!ok) { ::close(c); return; }   // not ours: keep listening
+        ::fcntl(c, F_SETFL, ::fcntl(c, F_GETFL) | O_NONBLOCK);
+        bridge_reg.reset();                 // stop watching the listener
+        if (auto reg = reactor->watch(c, pf::interest::read, kBridgeToken)) {
+            bridge_reg = std::move(*reg);
+            bridge_owned = bridge_conn = c;
+            bridge_listening = false;
+        } else {
+            ::close(c);
+        }
+    };
+    auto bridge_write = [&](std::string s) {
+        s.push_back('\n');
+        std::size_t off = 0;
+        while (off < s.size()) {
+            const auto n = ::send(bridge_conn, s.data() + off, s.size() - off, MSG_NOSIGNAL);
+            if (n > 0) { off += static_cast<std::size_t>(n); continue; }
+            if (n < 0 && errno == EINTR) continue;
+            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+                // A reply bigger than the socket buffer: wait for the child
+                // (blocked reading it) to drain some. Bounded, so a child
+                // that stopped reading can't wedge the loop.
+                struct pollfd pw{bridge_conn, POLLOUT, 0};
+                if (::poll(&pw, 1, 5000) > 0) continue;
+            }
+            return;   // peer gone or wedged: it sees EOF / a short reply
+        }
+    };
+    auto service_bridge = [&]() -> bool {
+        if (bridge_listening) { accept_bridge(); return false; }
+        char buf[16 * 1024];
+        bool any = false;
+        for (;;) {
+            const auto n = ::read(bridge_conn, buf, sizeof buf);
+            if (n > 0) {
+                bridge_buf.append(buf, static_cast<std::size_t>(n));
+                // One request is bounded; a peer that never sends '\n' is cut off.
+                if (bridge_buf.size() > 4u * 1024u * 1024u) { bridge_reg.reset(); bridge_buf.clear(); return any; }
+                continue;
+            }
+            if (n < 0 && errno == EINTR) continue;
+            if (n == 0) bridge_reg.reset();   // child closed its end
+            break;
+        }
+        for (auto nl = bridge_buf.find('\n'); nl != std::string::npos; nl = bridge_buf.find('\n')) {
+            std::string line = bridge_buf.substr(0, nl);
+            bridge_buf.erase(0, nl + 1);
+            bridge_write(run.on_bridge_line(line));
+            any = true;
+        }
+        return any;
+    };
 #endif
 
     // stdin is fed from this loop, a chunk per wake, so a child that writes
@@ -1107,6 +1275,11 @@ ChildResult run_child(const ChildRun& run) {
             } else if (e.token == kBrokerToken && e.readable) {
                 if (st->service_broker && !st->service_broker()) broker_reg.reset();
             }
+#if !MAYA_OS_WINDOWS
+            else if (e.token == kBridgeToken && (e.readable || e.hangup)) {
+                if (service_bridge()) saw_output = true;   // activity resets idle
+            }
+#endif
         }
         // Output resets the idle clock and only the idle clock: a chatty
         // runaway keeps that one moving forever, so the wall clock ends it.

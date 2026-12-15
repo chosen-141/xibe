@@ -438,6 +438,11 @@ struct Model {
         // Shell detours in a row (analyze_detour().substitutable()). Drives
         // the drift reminder in update/tool.cpp; reset by any other call.
         int                              shell_detour_streak = 0;
+        // Background-job end notices (BackgroundJobDone) that arrived while
+        // a turn was in flight. The next settled tool result carries them
+        // (update/tool.cpp); if the turn ends with none, finalize_turn sends
+        // them as a queued message. Not persisted.
+        std::vector<std::string>         pending_bg_notices;
 
         // Session-scoped "always allow" grants, keyed by tool name
         // (e.g. "shell", "write"). Set by PermissionApproveAlways;
@@ -986,6 +991,7 @@ struct Model {
     // Same, for MCP tool loading (PublishToolLoading, #98).
     std::optional<std::string> published_tool_loading;
     std::optional<std::string> published_tool_profile;
+    std::optional<std::vector<std::string>> published_tool_eager;
     // The skill catalog cap as LAST PUBLISHED (PublishSkillsCap, Settings →
     // Skills). Starts as nullopt, which is also "never set", so an unset
     // setting publishes nothing on the first fold — there is no earlier value

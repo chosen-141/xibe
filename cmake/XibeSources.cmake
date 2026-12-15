@@ -176,6 +176,7 @@ set(XIBE_TOOL_SOURCES
     src/tool/write_lanes.cpp
     src/tool/web_search_policy.cpp
     src/tool/question_tool.cpp
+    src/tool/script_tool.cpp
     src/tool/web_search_plan.cpp
     src/tool/web_search_secret.cpp
     src/scope/scope.cpp
@@ -270,6 +271,8 @@ set(XIBE_RUNTIME_NOMAIN_SOURCES
     src/runtime/panel/rag_form.cpp
     src/runtime/settings_registry.cpp
     src/runtime/paste_cli.cpp
+    src/runtime/prompt_cli.cpp
+    src/runtime/run_stream_json.cpp
     src/runtime/panel/smart_form.cpp
     src/runtime/panel/web_search_form.cpp
     src/runtime/panel/plugin_form.cpp

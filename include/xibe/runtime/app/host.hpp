@@ -135,6 +135,7 @@ struct Host : maya::terminal_host<P> {
     void handle(PublishToolLoading e) {
         tools::tool_loading::install(tools::plan::loading_from(e.mode));
         tools::tool_loading::install_profile(tools::plan::profile_from(e.profile));
+        tools::tool_loading::install_eager(std::move(e.eager));
     }
 
     // The question tool's switch: one atomic store the request builders read.

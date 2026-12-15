@@ -17,6 +17,7 @@
 #include "xibe/auth/auth.hpp"
 #include "xibe/domain/question.hpp"
 #include "xibe/tool/question_tool.hpp"
+#include "xibe/tool/bg_jobs.hpp"   // background_jobs_sub
 #include "xibe/domain/catalog.hpp"
 #include "xibe/runtime/app/deps.hpp"
 #include "xibe/runtime/app/update/internal.hpp"
@@ -3679,6 +3680,19 @@ Sub codex_login_sub(std::uint64_t attempt_id) {
             }});
         }
     }, attempt_id);
+}
+
+Sub background_jobs_sub() {
+    // A stream for the life of the app: subscribe() always returns this key,
+    // so jaal keeps one run alive and fires `stop` only at teardown.
+    // wait_take wakes within half a second of a stop.
+    return Sub::stream("bg/jobs",
+        [](const maya::unlocked& cap, maya::Sink<Msg> out, std::stop_token stop) {
+            while (!stop.stop_requested()) {
+                for (auto& d : tools::bg_jobs::wait_take(cap, stop, /*reader=*/""))
+                    out.send(Msg{BackgroundJobDone{d.id, tools::bg_jobs::format_notice(d)}});
+            }
+        });
 }
 
 namespace {

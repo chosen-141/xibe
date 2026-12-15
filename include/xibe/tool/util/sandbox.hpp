@@ -321,7 +321,9 @@ struct DegradedWall {
     const handoff::TrustedSnapshot* trusted = nullptr,
     const std::vector<std::pair<std::string, std::string>>& env = {},
     int err_fd = -1,    // -1: stderr shares out_fd
-    int in_fd = -1);    // -1: stdin is /dev/null
+    int in_fd = -1,     // -1: stdin is /dev/null
+    int extra_fd = -1); // -1: none. Else lands on fd 3 (script bridge only;
+                        // see claybin_backend::spawn_argv for why it is safe)
 
 #if MAYA_OS_APPLE
 // macOS counterpart of spawn_in_sandbox for the jaal exec path. jaal cannot

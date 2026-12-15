@@ -109,6 +109,9 @@ struct SubsKey {
     // The login worker's source key: (attempt, provider). Empty when no
     // login is in flight.
     std::optional<std::pair<std::uint64_t, std::string>> login_worker;
+    // The always-on background-job stream (cmd::background_jobs_sub). A
+    // constant today; keyed so turning it conditional can't go unnoticed.
+    bool background_jobs = true;
 
     [[nodiscard]] bool operator==(const SubsKey&) const = default;
 };

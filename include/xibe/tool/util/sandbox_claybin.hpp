@@ -268,11 +268,19 @@ namespace xibe::tools::util::sandbox::claybin_backend {
 //
 // The argv reaches the child exactly as given, which is the point: a commit
 // message with quotes or a `$` in it must not be re-parsed on the way in.
+//
+// `extra_fd` (-1 = none, every caller but one) is ONE more caller descriptor
+// to land on fd 3 in the guest. It exists for the `script` tool's bridge (one
+// end of a socketpair xibe created for this call alone). Explicit and single on
+// purpose: close_inherited_fds still closes everything else, so the guest gains
+// exactly the channel it was handed and no ambient authority. Linux only; other
+// platforms refuse a request that names one.
 [[nodiscard]] SpawnResult spawn_argv(const Posture& p,
                                      const std::vector<std::string>& argv,
                                      int stdout_fd, int stderr_fd,
                                      const std::vector<std::pair<std::string, std::string>>& env = {},
-                                     int stdin_fd = -1);
+                                     int stdin_fd = -1,
+                                     int extra_fd = -1);
 
 // The same, with a shell in front: `/bin/sh -c shell_cmd`. Pipes, redirects
 // and globs are part of what a shell tool is for. Implemented as a call to

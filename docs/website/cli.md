@@ -108,6 +108,8 @@ With no prompt, or with `-`, the prompt is read from stdin.
 |---|---|
 | `--agent <type>` | Role: `general` (default), `explorer`, `reviewer`, `tester`, `coder`, or one of your own [subagents](/docs/subagents). |
 | `--json` | Print one JSON object: `status`, `result`, `error`, `model`, `turns`, `tool_calls`, `tool_errors`, `usage` (tokens, plus `last_input_tokens` and `context_window`), `duration_ms`. |
+| `--output-format <f>` | `text` (default), `json` or `stream-json`: the same shapes as Claude Code's headless mode. See [Claude Code compatible output](#claude-code-compatible-output). `--json` overrides it. |
+| `--input-format <f>` | `text` (default) or `stream-json`: stdin carries Claude Code user messages, one JSON object per line, joined into the prompt. |
 | `-o`, `--output <file>` | Write the answer (or the JSON) to a file instead of stdout. |
 | `--max-turns <n>` | Stop after `n` model turns. Default 80, or 32 for read-only roles. |
 | `--timeout <d>` | Stop after `90`, `90s`, `5m` or `1h`. Default 15m. A running tool is killed when time is up. |
@@ -120,6 +122,21 @@ With no prompt, or with `-`, the prompt is read from stdin.
 | `--events jsonl` | One JSON line per event on stderr. See [Events](#events). |
 
 Ctrl-C or SIGTERM stops the run and kills the running tool. A second Ctrl-C exits at once.
+
+### Claude Code compatible output
+
+Scripts written for `claude -p` work against xibe. `--print` means `run` (`-p` is `--profile` in xibe, so use the long form), and `--output-format` prints Claude Code's shapes:
+
+```bash
+xibe --print --output-format json "summarize this project" | jq -r .result
+xibe --print --output-format stream-json "fix the failing test" | jq -c 'select(.type=="assistant")'
+```
+
+- `json`: one object at the end: `{"type":"result","subtype":"success"|"error_max_turns"|"error_during_execution","is_error","duration_ms","duration_api_ms","num_turns","result","session_id","total_cost_usd","usage":{"input_tokens","output_tokens","cache_creation_input_tokens","cache_read_input_tokens"},"modelUsage","permission_denials"}`, plus `errors` on failure.
+- `stream-json`: one JSON object per line, flushed as it happens. First `{"type":"system","subtype":"init","session_id","cwd","model","tools","mcp_servers","permissionMode","apiKeySource"}`, then a `{"type":"assistant","message":{"content":[text | tool_use | thinking blocks],"stop_reason","usage"},…}` per model reply and a `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id","content","is_error"}]},…}` per tool call, and last the same `result` object as `json`.
+- `session_id` is the run's thread id; with `--save` it is the id `--resume` takes.
+- `total_cost_usd` is always `0`: xibe keeps no price list. `usage.input_tokens` counts only uncached input, as Claude Code's does.
+- Exit codes are the same as for text output. With `-o`, the whole stream is written to the file at the end.
 
 ### Events
 

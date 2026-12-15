@@ -362,6 +362,10 @@ struct LoopBreak {
 [[nodiscard]] Sub device_login_sub(
     std::string provider, std::string provider_label, std::uint64_t attempt_id);
 
+// Always on: waits for the main conversation's background jobs to end
+// (tools::bg_jobs) and dispatches one BackgroundJobDone per job.
+[[nodiscard]] Sub background_jobs_sub();
+
 // Walk ~/.xibe/threads/ and parse every thread JSON off the UI thread.
 // Dispatches `ThreadsLoaded{vec}` on completion. The directory walk +
 // parse can take seconds with hundreds of multi-MB files in real-world

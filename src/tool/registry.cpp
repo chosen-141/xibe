@@ -3,6 +3,7 @@
 #include "xibe/mcp/client.hpp"
 #include "xibe/tool/mcp_tools_bridge.hpp"
 #include "xibe/tool/question_tool.hpp"
+#include "xibe/tool/script_tool.hpp"
 #include "xibe/tool/web_search_policy.hpp"
 #include "xibe/tool/tool_loading.hpp"
 #include "xibe/tool/tool_plan.hpp"
@@ -91,6 +92,8 @@ std::vector<ToolDef> build_native_registry() {
     auto tools = build_mcp_tool_defs();
     // The one native tool mcp-cpp has no shell for: only the host has a user.
     tools.push_back(question_tool::def());
+    // Runs a Python program that calls the read-only tools (script_tool.hpp).
+    tools.push_back(script_tool::def());
     return tools;
 }
 

@@ -1783,6 +1783,10 @@ Sub subscribe(const Model& m) {
     else if (const auto* cw = std::get_if<ui::login::ChatGptWaiting>(&m.ui.login))
         login_sub = cmd::codex_login_sub(cw->attempt_id);
 
+    // Background-job end reports (process_start): always on, one stream
+    // for the life of the app. SubsKey::background_jobs keys it.
+    Sub jobs_sub = cmd::background_jobs_sub();
+
     // Tick drives every time-based animation. THREE gates must agree on
     // WHAT is animating, and animation_demand (subscribe.hpp) is now the
     // one definition they share — this subscription arms the timer, the
@@ -1791,8 +1795,8 @@ Sub subscribe(const Model& m) {
     // per-term rationale lives on animation_demand's definition above.
     if (animation_demand(m))
         return Sub::batch(Sub::every(streaming_tick_period(m.env), Tick{}),
-                          std::move(login_sub));
-    return login_sub;
+                          std::move(login_sub), std::move(jobs_sub));
+    return Sub::batch(std::move(login_sub), std::move(jobs_sub));
 }
 
 // Everything subscribe() reads, and nothing else. See SubsKey.

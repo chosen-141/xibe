@@ -473,6 +473,16 @@ struct CancelStream {};
 // The user can intercept with Esc → CancelStream during the wait.
 struct RetryStream {};
 
+// A background job (process_start, or a `shell` its soft timeout kept
+// alive) that the main conversation started has ended. Posted by the
+// always-on "bg/jobs" subscription; `notice` is the bounded text the model
+// reads (tools::bg_jobs::format_notice). Handled by update/tool.cpp per
+// Settings::background_notify.
+struct BackgroundJobDone {
+    std::string id;
+    std::string notice;
+};
+
 // ── Tool execution (local) ───────────────────────────────────────────────
 // Tool finished executing. `result` is `expected<output_text, ToolError>`
 // — the success/failure distinction is the type, not a parallel `bool error`
@@ -1631,7 +1641,7 @@ using ToolMsg = std::variant<
     PermissionApprove, PermissionReject, PermissionApproveAlways,
     QuestionMove, QuestionToggle, QuestionChoose, QuestionNumber, QuestionAnswerText,
     QuestionBack, QuestionForward, QuestionEscape,
-    GitReviewAllow, GitReviewUndo, GitReviewUndone>;
+    GitReviewAllow, GitReviewUndo, GitReviewUndone, BackgroundJobDone>;
 
 // The tool-output viewer PANEL's messages — split from ToolMsg so the
 // panel's reducer lives in its own file (update/tool_output.cpp), leaving

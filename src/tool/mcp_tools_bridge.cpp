@@ -7,6 +7,7 @@
 // FileChanges on its Result back into xibe's ToolOutput.
 
 #include "xibe/tool/mcp_tools_bridge.hpp"
+#include "xibe/tool/bg_jobs.hpp"
 #include "xibe/tool/util/exec.hpp"   // the host's one way to run a program
 #include "xibe/tool/mcp_tools_backends.hpp"
 
@@ -42,6 +43,8 @@
 #include <cctype>    // std::isalnum — env-name validation in the sandbox hook
 #include <chrono>
 #include <cstdint>
+#include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -586,6 +589,91 @@ struct ProviderKeepAlive {
 };
 ProviderKeepAlive& keep_alive() { static ProviderKeepAlive k; return k; }
 
+// ── Background-job end reports (bg_jobs.hpp) ──────────────────────────────
+// One leaf lock over plain data. Each entry is a session mcp-cpp asked us to
+// watch; it becomes a report only if it was ADOPTED as a job (the model got
+// an id back) and nobody forgot it (the model saw the end itself). The end
+// and the adoption can come in either order: a soft-timed-out `shell` can
+// end between its timeout and register_proc.
+struct BgJobsState {
+    struct Watch {
+        std::string reader;
+        std::string command;
+        bool        adopted = false;
+        std::optional<bg_jobs::Done> ended;   // end seen before adoption
+    };
+    std::map<std::string, Watch> watching;
+    std::vector<bg_jobs::Done>   inbox;
+    static constexpr std::size_t kInboxCap = 64;   // unread reports kept
+    void deliver(bg_jobs::Done d) {
+        if (inbox.size() >= kInboxCap) inbox.erase(inbox.begin());
+        inbox.push_back(std::move(d));
+    }
+};
+maya::guarded<BgJobsState>& bg_state() {
+    static maya::guarded<BgJobsState> s;
+    return s;
+}
+
+void bg_on_end(const maya::unlocked& cap, std::string id, mt::JobEnd e) {
+    bg_state().with(cap, [](BgJobsState& s, std::string id, mt::JobEnd e) {
+        auto it = s.watching.find(id);
+        if (it == s.watching.end()) return;   // forgotten: the model saw it
+        bg_jobs::Done d;
+        d.id         = id;
+        d.command    = it->second.command;
+        d.code       = e.code;
+        d.elapsed_ms = e.elapsed.count();
+        d.tail       = std::move(e.tail);
+        d.reader     = it->second.reader;
+        if (it->second.adopted) {
+            s.watching.erase(it);
+            s.deliver(std::move(d));
+        } else {
+            it->second.ended = std::move(d);
+        }
+    }, std::move(id), std::move(e));
+}
+
+class XibeJobObserver final : public mt::JobObserver {
+  public:
+    std::function<void(mt::JobEnd)> watch(const mt::Call& call, const std::string& id) override {
+        const auto& hc = host_call(call.host);
+        std::string reader = hc.ctx ? hc.ctx->reader : std::string{};
+        maya::thread_root([&](const maya::unlocked& cap) {
+            bg_state().with(cap, [](BgJobsState& s, std::string id, std::string r) {
+                s.watching[id].reader = std::move(r);
+            }, id, std::move(reader));
+        });
+        // Called by the host's pump, on its own thread, holding no lock.
+        return [id](mt::JobEnd e) {
+            maya::thread_root([&](const maya::unlocked& cap) { bg_on_end(cap, id, std::move(e)); });
+        };
+    }
+    void adopted(const std::string& id, const std::string& command) override {
+        maya::thread_root([&](const maya::unlocked& cap) {
+            bg_state().with(cap, [](BgJobsState& s, std::string id, std::string cmd) {
+                auto it = s.watching.find(id);
+                if (it == s.watching.end()) return;
+                if (it->second.ended) {
+                    auto d = std::move(*it->second.ended);
+                    d.command = std::move(cmd);
+                    s.watching.erase(it);
+                    s.deliver(std::move(d));
+                    return;
+                }
+                it->second.adopted = true;
+                it->second.command = std::move(cmd);
+            }, id, command);
+        });
+    }
+    void forget(const std::string& id) override {
+        maya::thread_root([&](const maya::unlocked& cap) {
+            bg_state().with(cap, [](BgJobsState& s, std::string id) { s.watching.erase(id); }, id);
+        });
+    }
+};
+
 } // namespace
 
 std::vector<ToolDef> build_mcp_tool_defs() {
@@ -611,6 +699,8 @@ std::vector<ToolDef> build_mcp_tool_defs() {
     // search / repo map fan out on maya::scope.
     svc.split = util::make_splitter();
     svc.state    = ka.state;
+    // process_start / soft-timed-out shell sessions report their end.
+    svc.job_observer = bg_jobs::make_observer();
     // Inject the host-coupled backends (memory/skill/retriever/subagent).
     // todo stays null — its shell renders identical text with no host state.
     install_host_backends(svc);
@@ -892,7 +982,7 @@ std::vector<ToolDef> build_mcp_tool_defs() {
     // provider lists host-coupled shells first (registration order), so
     // without this the working tools sink to the bottom of the wire payload.
     static const std::vector<std::string_view> kOrder = {
-        "read", "edit", "apply_patch", "write", "move", "remove", "shell",
+        "read", "edit", "apply_patch", "write", "move", "remove", "shell", "script",
         "process_start", "process_poll", "process_stop",
         "grep", "glob", "list_dir",
         "search_structural",
@@ -917,5 +1007,53 @@ std::vector<ToolDef> build_mcp_tool_defs() {
         });
     return defs;
 }
+
+namespace bg_jobs {
+
+std::shared_ptr<mt::JobObserver> make_observer() {
+    static const auto obs = std::make_shared<XibeJobObserver>();
+    return obs;
+}
+
+namespace {
+std::vector<Done> take_for(BgJobsState& s, std::string_view reader) {
+    std::vector<Done> out;
+    for (auto it = s.inbox.begin(); it != s.inbox.end();) {
+        if (it->reader == reader) { out.push_back(std::move(*it)); it = s.inbox.erase(it); }
+        else ++it;
+    }
+    return out;
+}
+bool has_for(const BgJobsState& s, std::string_view reader) {
+    for (const auto& d : s.inbox) if (d.reader == reader) return true;
+    return false;
+}
+}  // namespace
+
+std::vector<Done> wait_take(const maya::unlocked& cap, std::stop_token stop,
+                            std::string_view reader) {
+    // Sliced so a stop is seen within half a second; reports wake the wait
+    // at once (the guarded notifies on every with()).
+    while (!stop.stop_requested()) {
+        auto [got, ok] = bg_state().wait_with_for(cap, std::chrono::milliseconds{500},
+            [](const BgJobsState& s, std::string r) { return has_for(s, r); },
+            [](BgJobsState& s, std::string r) { return take_for(s, r); },
+            std::string{reader});
+        (void)ok;
+        if (!got.empty()) return std::move(got);
+    }
+    return {};
+}
+
+std::vector<Done> take(const maya::unlocked& cap, std::string_view reader) {
+    return bg_state().with(cap, [](BgJobsState& s, std::string r) { return take_for(s, r); },
+                           std::string{reader});
+}
+
+void post_for_test(const maya::unlocked& cap, Done d) {
+    bg_state().with(cap, [](BgJobsState& s, Done d) { s.deliver(std::move(d)); }, std::move(d));
+}
+
+}  // namespace bg_jobs
 
 } // namespace xibe::tools

@@ -4,7 +4,44 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
 
 ## [Unreleased]
 
+### Added
+- **Every request is about half the size.** A new `core` tool profile,
+  now what `auto` picks for capable models, sends 17 everyday tools
+  (read, edit, shell, grep, outline, search_code, repo_map, task, web
+  tools…) and leaves the other 29 (git, refactoring, data, process,
+  memory tools) for `tool_search` to load on demand. On Anthropic they
+  cost no prompt tokens until loaded. Every tool's description and
+  schema was trimmed too: 48 KB → 26 KB for the whole set. A default
+  request went from ~63 KB to ~30 KB. Want everything up front? Set the
+  tool profile to `full`. Want one more tool always there, or one fewer?
+  `"tool_eager": ["git_diff", "-web_search"]` in settings (or
+  `XIBE_TOOL_EAGER`); it pins MCP tools too.
+- **`xibe prompt`** shows what one request carries before you type: the
+  system prompt by section, every tool with its size and whether it's
+  sent up front or on demand, and the total. `--json` for scripts,
+  `--full` for the prompt text. No network.
+- **`script` tool.** The model can run a short Python program that calls
+  xibe's read-only tools as functions (`tools.grep(...)`,
+  `tools.read(...)`) and get back only what it prints, so a
+  search-then-read-then-count chain is one step instead of several. It
+  runs in the same sandbox as `shell`.
+- **Background jobs report when they finish.** A job started with
+  `process_start` tells the agent its exit code and last output when it
+  exits, so it no longer polls. Idle, it starts a turn to react;
+  `background_notify: "message"` only posts the notice, `"off"` turns it
+  off.
+- **`xibe run --output-format json|stream-json`** (and `--print` as an
+  alias for `run`) speak Claude Code's headless format, so scripts
+  written for it work unchanged. `--input-format stream-json` reads the
+  prompt as JSON lines.
+- **`outline` shows line ranges** (`L93-210: Plan make_plan(...`), finds
+  functions whose signature spans several lines, and no longer lists
+  `if`/`for` blocks and local variables as definitions.
+
 ### Changed
+- Interrupting a reply keeps what was written so far, marked
+  `[interrupted by user]`, and drops tool calls that hadn't finished
+  arriving.
 - **Releases no longer publish `agentty-<os>-<arch>` copies.** 0.9.80 is
   the last release with them, and the one every agentty build updates to:
   from there on it updates as xibe. The `agentty` command alias stays.

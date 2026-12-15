@@ -1011,6 +1011,14 @@ Cmd finalize_turn(Model& m, StopReason stop_reason) {
     // shell blocks; batched into whichever return path fires.
     Cmd block_toast = Cmd::none();
 
+    // Background-job notices that arrived during this turn and found no
+    // tool result to ride: deliver them now that the turn is over.
+    if (m.s.is_idle() && !m.d.pending_bg_notices.empty()) {
+        auto notices = std::move(m.d.pending_bg_notices);
+        m.d.pending_bg_notices.clear();
+        return Cmd::batch(std::move(kp), deliver_bg_notices_idle(m, std::move(notices)));
+    }
+
     if (m.s.is_idle() && !m.ui.composer.queued.empty()) {
         auto& head = m.ui.composer.queued.front();
         m.ui.composer.text        = std::move(head.text);
@@ -3311,6 +3319,18 @@ Cmd stream_update(Model& m, msg::StreamMsg sm) {
                     else                   last.text += std::move(last.streaming_text);
                     std::string{}.swap(last.streaming_text);
                 }
+                // Keep what was said, and say it was cut off: the next
+                // request carries this text, and the model should know it
+                // stopped mid-thought because the user stopped it.
+                if (!last.text.empty() && !last.text.ends_with(Message::kInterruptedMarker))
+                    last.text += Message::kInterruptedMarker;
+                // A call whose arguments were still streaming never became a
+                // call: drop it, so no half-built tool_use reaches the wire.
+                // Calls whose arguments completed stay, settled as cancelled
+                // below (each still gets its tool_result).
+                std::erase_if(last.tool_calls, [](const ToolUse& tc) {
+                    return tc.is_pending() && !tc.args_streaming.empty();
+                });
                 // Pre-settle StreamingMarkdown to lock the message's
                 // height before the next view() runs. See finalize_turn
                 // and StreamError for the full rationale.
@@ -3351,6 +3371,18 @@ Cmd stream_update(Model& m, msg::StreamMsg sm) {
             m.d.pending_git_review.reset();
             m.d.git_undo_held.clear();
             m.s.phase = phase::Idle{};
+            // Background-job notices held for this turn: the user stopped
+            // it, so don't start another; leave them in the transcript.
+            if (!m.d.pending_bg_notices.empty()) {
+                Message note;
+                note.role = Role::User;
+                for (auto& n : m.d.pending_bg_notices) {
+                    if (!note.text.empty()) note.text += "\n\n";
+                    note.text += n;
+                }
+                m.d.pending_bg_notices.clear();
+                m.d.current.messages.push_back(std::move(note));
+            }
             m.s.status = "cancelled";
             {
                 auto ttl = std::chrono::seconds{3};

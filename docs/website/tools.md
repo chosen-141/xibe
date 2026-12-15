@@ -53,23 +53,28 @@ This page lists every tool the model can call. Each tool has its own display. Di
 | `git_cherry_pick` | Write | Apply existing commits onto HEAD. |
 | `remember` / `forget` | Write | Save or remove facts that last across sessions. Near-duplicates are merged, but a negation ("never" vs "always") keeps them apart. `forget` matches text case-insensitively and can be limited to one `scope`. |
 | `wipe_memory` | Write | Clear every remembered fact in a scope. Asks for confirmation. |
-| `tool_search` | Pure | Find and load tools that aren't loaded yet: plugin tools, and under the lean profile the built-ins outside the core eight. Only present when some load on demand. A found tool stays loaded for the conversation. See [how tools load](/docs/plugins#how-tools-load). |
+| `tool_search` | Pure | Find and load tools that aren't loaded yet: plugin tools, and under the core and lean profiles the built-ins outside their core set. Only present when some load on demand. A found tool stays loaded for the conversation. See [how tools load](/docs/plugins#how-tools-load). |
 
-## Tool profiles: small and local models
+## Tool profiles: what rides every request
 
-Every tool's description and schema is sent with every request. The full built-in set costs about 14,000 tokens before the model reads a word, and small models pick tools worse the more they are offered ([RAG-MCP](https://arxiv.org/abs/2505.03275), [Less-is-More](https://arxiv.org/abs/2411.15399)). So xibe has a **lean** profile, the set minimal harnesses like pi and Codex give a model:
+Every tool's description and schema is sent with every request. The full built-in set costs about 14,000 tokens before the model reads a word, and small models pick tools worse the more they are offered ([RAG-MCP](https://arxiv.org/abs/2505.03275), [Less-is-More](https://arxiv.org/abs/2411.15399)). So by default xibe sends only the everyday tools and lets the model find the rest with `tool_search`:
 
 | Profile | On the wire |
 |---|---|
-| **auto** (default) | lean for small and local models, full otherwise |
+| **auto** (default) | core for capable models, lean for small and local ones |
+| **core** | 17 everyday tools with full schemas (`read`, `write`, `edit`, `apply_patch`, `shell`, `grep`, `glob`, `list_dir`, `outline`, `find_definition`, `search_code`, `repo_map`, `task`, `todo`, `web_fetch`, `web_search`, `skill`), plus `tool_search` for the rest of the built-ins (`git_*`, `extract`, `replace`, `test`, `process_*`, the memory tools, …). On Anthropic the rest ride as deferred tools and cost no prompt tokens |
 | **lean** | eight core tools with short schemas, plus `tool_search` for everything else (about 2,000 tokens) |
 | **full** | every built-in tool, as listed above |
 
-**Auto** goes lean when the model runs on a server you run (llama.cpp, Ollama, vLLM, LM Studio on this machine or your LAN), when the model's id says it is 32B parameters or smaller, when xibe already knows it as weak at tool use, or when the context window is 64k or less.
+**Auto** goes lean when the model runs on a server you run (llama.cpp, Ollama, vLLM, LM Studio on this machine or your LAN), when the model's id says it is 32B parameters or smaller, when xibe already knows it as weak at tool use, or when the context window is 64k or less; otherwise it is core. Plugin (MCP) tools load the same way under every profile but lean: what fits the budget, the rest on demand. Setting [MCP tool loading](/docs/plugins#how-tools-load) to **all** puts every built-in on the wire too.
 
-Under lean nothing is taken away: every tool still works, and `tool_search` lists the built-ins it can load (`select:test`, `select:git_diff`). Once loaded, a tool stays on the wire for the rest of the conversation. The lean schemas use the argument names most models were trained on (`file_path`, `old_string` / `new_string` / `replace_all`, `command`, `offset` / `limit`).
+Under core and lean nothing is taken away: every tool still works, and `tool_search` lists the built-ins it can load (`select:test`, `select:git_diff`). Once loaded, a tool stays on the wire for the rest of the conversation. The lean schemas use the argument names most models were trained on (`file_path`, `old_string` / `new_string` / `replace_all`, `command`, `offset` / `limit`).
 
-Change it in `Ctrl+K → Settings → Tool profile` (saved as `"tool_profile"` in `settings.json`), or for one run with `XIBE_TOOL_PROFILE=lean|full|auto`.
+Change it in `Ctrl+K → Settings → Tool profile` (saved as `"tool_profile"` in `settings.json`), or for one run with `XIBE_TOOL_PROFILE=auto|core|lean|full`.
+
+To keep particular tools on the wire whatever the profile, list them in `"tool_eager"` in `settings.json`, e.g. `"tool_eager": ["git_diff", "mcp__gh__list_prs", "-web_search"]`. A name pins that tool (built-in or plugin); a name starting with `-` takes a built-in out of the profile's core (it stays reachable through `tool_search`). `XIBE_TOOL_EAGER=git_diff,-web_search` does the same for one run.
+
+`xibe prompt` prints what one request to the current provider and model would carry, without sending it and without any network call: the system prompt by section (with the skills catalog), each tool with its encoded size and whether it is eager or deferred (grouped built-in / MCP server), and the totals. `--json` for machines, `--full` to also print the prompt text, `-m MODEL` to price another model. It counts built-in tools only; `--mcp` connects your MCP servers and counts theirs too (that starts them, and a remote server is a network call).
 
 ### Names from other harnesses
 

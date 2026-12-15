@@ -286,7 +286,7 @@ static_assert(unchanged(blocks::kConversationMemory, 0xd3596b4f345720fbull));
 static_assert(unchanged(blocks::kToolRules, 0x0864a00ba6fda30dull));
 static_assert(unchanged(blocks::kDoingWork, 0x3f5f30f20af1ae34ull));
 static_assert(unchanged(blocks::kOutputRules, 0x76fb7f5570131cd3ull));
-static_assert(unchanged(blocks::kMemoryTools, 0xde6e47d27b2dec40ull));
+static_assert(unchanged(blocks::kMemoryTools, 0x1f741934bcb56ca8ull));
 static_assert(unchanged(blocks::kXibeIdentity, 0xcbbe5572f7ba42adull));
 static_assert(unchanged(blocks::kCompactIdentity, 0x9cda0fb002cd183eull));
 

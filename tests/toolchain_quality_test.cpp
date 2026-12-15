@@ -121,8 +121,9 @@ TEST_CASE("toolchain cost: no native schema outgrows its share") {
 
     // Lean exists to be small. Price what it encodes (compact core schemas
     // plus tool_search), not plan.schema_tokens, which the planner estimates
-    // from the full schemas. Measured 8% of full (1049 of 13778 tokens); the
-    // ceiling is 10%, like the others ~25% over the measurement.
+    // from the full schemas. Measured 8% of full (1049 of 13778 tokens)
+    // before the full descriptions were trimmed; 13% (1052 of 7986) after.
+    // The ceiling is 15%.
     tl::Request r;
     for (const auto& t : xibe::tools::native_registry())
         if (t.advertise && !xibe::tools::withheld_by_policy(t)) r.pool.push_back(&t);
@@ -136,7 +137,7 @@ TEST_CASE("toolchain cost: no native schema outgrows its share") {
     std::printf("  lean wire: %zu tools, %zu tokens encoded (%.0f%% of full; planner estimate %zu)\n",
                 lean.size(), sent, 100.0 * static_cast<double>(sent) / static_cast<double>(total),
                 p.schema_tokens);
-    check(sent * 10 <= total, "lean's encoded wire costs at most a tenth of the full one");
+    check(sent * 100 <= total * 15, "lean's encoded wire costs at most 15% of the full one");
 }
 
 // The prompt teaches a tool by describing it; a model that reaches for the

@@ -585,6 +585,16 @@ void apply_tool_output(Model& m, const ToolCallId& id,
         // permanently-Running spinner in scrollback.
         if (tc.is_terminal()) return;
         auto now = m.now;
+        // Background-job notices held during this turn ride the first tool
+        // result that settles, so the model hears of them without a turn of
+        // its own (BackgroundJobDone).
+        auto with_bg_notices = [&](std::string body) {
+            if (m.d.pending_bg_notices.empty()) return body;
+            std::string head;
+            for (auto& n : m.d.pending_bg_notices) { head += n; head += "\n\n"; }
+            m.d.pending_bg_notices.clear();
+            return head + std::move(body);
+        };
         if (result) {
             // Drift reminder. Shell begets shell: after a shell inspection
             // the next one is shell 81% of the time (22% after a native
@@ -610,7 +620,7 @@ void apply_tool_output(Model& m, const ToolCallId& id,
             } else {
                 m.d.shell_detour_streak = 0;
             }
-            tc.settle_done(now, clamp_output(std::move(*result)),
+            tc.settle_done(now, clamp_output(with_bg_notices(std::move(*result))),
                            std::move(images));
         } else {
             // Render typed error as "[kind] detail" so the category
@@ -618,7 +628,7 @@ void apply_tool_output(Model& m, const ToolCallId& id,
             // human-readable detail. The model needs only the
             // string back; the kind is preserved structurally for
             // the future, when the view branches on category.
-            tc.settle_failed(now, clamp_output(result.error().render()));
+            tc.settle_failed(now, clamp_output(with_bg_notices(result.error().render())));
         }
         release_streaming_buffers(tc);
     });
@@ -1111,7 +1121,49 @@ Cmd tool_update(Model& m, msg::ToolMsg tm) {
                     u.removed.size(), u.failed.size());
             return release_git_review(m);
         },
+        [&](BackgroundJobDone& b) -> Cmd {
+            const auto& mode = m.d.persisted.background_notify;
+            if (mode == "off") return Cmd::none();
+            AGT_LOG(Tool, Info, "bg_job.done", "id={} idle={}", b.id, m.s.is_idle());
+            // A turn is in flight: never interrupt it. The notice rides the
+            // next tool result, or goes out when the turn ends.
+            if (!m.s.is_idle()) {
+                m.d.pending_bg_notices.push_back(std::move(b.notice));
+                return Cmd::none();
+            }
+            return deliver_bg_notices_idle(m, {std::move(b.notice)});
+        },
     }, tm);
+}
+
+Cmd deliver_bg_notices_idle(Model& m, std::vector<std::string> notices) {
+    if (notices.empty()) return Cmd::none();
+    std::string text;
+    for (auto& n : notices) {
+        if (!text.empty()) text += "\n\n";
+        text += n;
+    }
+    if (m.d.persisted.background_notify == "turn") {
+        // Send it as the user would, keeping whatever they were typing.
+        auto draft_text  = std::move(m.ui.composer.text);
+        auto draft_atts  = std::move(m.ui.composer.attachments);
+        const int draft_cursor = m.ui.composer.cursor;
+        m.ui.composer.text        = std::move(text);
+        m.ui.composer.attachments = {};
+        m.ui.composer.cursor      = static_cast<int>(m.ui.composer.text.size());
+        auto cmd = submit_message(m);
+        m.ui.composer.text        = std::move(draft_text);
+        m.ui.composer.attachments = std::move(draft_atts);
+        m.ui.composer.cursor      = std::min(draft_cursor,
+                                             static_cast<int>(m.ui.composer.text.size()));
+        return cmd;
+    }
+    // "message": into the transcript (and the next request), no turn.
+    Message u;
+    u.role = Role::User;
+    u.text = std::move(text);
+    m.d.current.messages.push_back(std::move(u));
+    return save_current(m);
 }
 
 } // namespace xibe::app::detail

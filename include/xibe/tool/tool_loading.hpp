@@ -29,12 +29,20 @@ void seed(Io io);
 [[nodiscard]] plan::Loading current();
 void install(plan::Loading l);
 
-// The tool profile (Settings → Tool profile). XIBE_TOOL_PROFILE=auto|full|lean
+// The tool profile (Settings → Tool profile). XIBE_TOOL_PROFILE=auto|core|full|lean
 // overrides it for one run (benchmarks, `xibe -p`).
 [[nodiscard]] plan::Profile current_profile();
 void install_profile(plan::Profile p);
+// The user's eager list (Settings "tool_eager"): names pinned on the wire in
+// every profile, and "-name" natives taken out of the profile's core.
+// XIBE_TOOL_EAGER=a,b,-c overrides it for one run. Lands in Limits::eager.
+[[nodiscard]] std::vector<std::string> current_eager();
+void install_eager(std::vector<std::string> names);
+// "a, b,-c" -> {"a","b","-c"}; blanks dropped.
+[[nodiscard]] std::vector<std::string> parse_eager(std::string_view csv);
 // What Profile::Auto decides: lean for a model the catalog calls weak at
-// tools, a window <= 64k, a server you run, or a model <= 32B by its id.
+// tools, a window <= 64k, a server you run, or a model <= 32B by its id;
+// core otherwise.
 [[nodiscard]] bool auto_lean(const provider::Selection& sel, std::size_t context_window,
                              std::string_view model);
 
@@ -45,7 +53,8 @@ void install_profile(plan::Profile p);
 // tool_search's body. With a scope, searches only `scope->on_demand`; a
 // select: name that resolves to one of `scope->loaded` is reported as already
 // loaded instead. Without one (no plan behind the call: mcp-serve, or a call
-// run with no turn in flight), every usable tool outside the lean core.
+// run with no turn in flight), every usable tool except the natives the
+// active profile always sends (plan::always_on under limits_for).
 [[nodiscard]] ExecResult run_search(const std::vector<ToolDef>& catalog,
                                     const std::optional<SearchScope>& scope,
                                     const nlohmann::json& args);

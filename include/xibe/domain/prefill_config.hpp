@@ -158,6 +158,7 @@ inline constexpr std::array kToolTable{
     ToolEntry{"wipe_memory", ToolGroup::Memory},
     ToolEntry{"task", ToolGroup::Agents},        ToolEntry{"skill", ToolGroup::Agents},
     ToolEntry{"question", ToolGroup::Agents},
+    ToolEntry{"script", ToolGroup::Process},
 };
 
 // Position of a native tool in kToolTable, or kToolTable.size() when unlisted.

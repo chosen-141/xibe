@@ -149,6 +149,14 @@ void restore_todo_from_thread(Model& m);
 // and a whole-record save can't drop a key.
 
 // ── update/submit.cpp helpers ─────────────────────────────────────────────
+// ── update/tool.cpp: background-job notices (BackgroundJobDone) ────────
+// Deliver notices while idle, per Settings::background_notify: "turn"
+// sends them as a user message (a new turn), anything else appends them to
+// the transcript and waits. Used by the BackgroundJobDone arm and by
+// finalize_turn for notices held during a turn that had no tool result
+// left to carry them.
+[[nodiscard]] Cmd deliver_bg_notices_idle(Model& m, std::vector<std::string> notices);
+
 Cmd            submit_message(Model& m);
 // Sync the settings fields that still live as SEPARATE Domain members
 // (model_id, effort, profile, smart, the active provider) into

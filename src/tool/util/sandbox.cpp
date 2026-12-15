@@ -2024,16 +2024,16 @@ claybin_backend::SpawnResult spawn_in_sandbox(
         const std::vector<std::string>& extra_roots,
         const handoff::TrustedSnapshot* trusted,
         const std::vector<std::pair<std::string, std::string>>& env,
-        int err_fd, int in_fd) {
+        int err_fd, int in_fd, int extra_fd) {
 #if MAYA_OS_LINUX || MAYA_OS_WINDOWS
     if (detected_backend() == Backend::Claybin) {
         return claybin_backend::spawn_argv(
             command_posture(join_argv(argv), cwd, extra_roots, trusted), argv, out_fd,
-            err_fd >= 0 ? err_fd : out_fd, env, in_fd);
+            err_fd >= 0 ? err_fd : out_fd, env, in_fd, extra_fd);
     }
 #else
     (void)argv; (void)cwd; (void)out_fd; (void)extra_roots; (void)trusted; (void)env;
-    (void)err_fd; (void)in_fd;
+    (void)err_fd; (void)in_fd; (void)extra_fd;
 #endif
     claybin_backend::SpawnResult r;
     r.started = false;
