@@ -22,6 +22,7 @@
 
 #include "xibe/rag/rag_adapter.hpp"
 #include "xibe/tool/util/fs_helpers.hpp"   // workspace_root / set_workspace_root
+#include "xibe/tool/util/sandbox.hpp"      // masked paths stay out of the index
 
 #include <chrono>
 #include <atomic>
@@ -586,6 +587,24 @@ TEST_CASE("rag adapter") {
     ::setenv("XIBE_RAG_PRF", "0", 1);
 #endif
 
+    // Masked files never enter an index: Settings › Sandbox › Masked and the
+    // credential names hide them from `read`, so search_code and the docs
+    // retriever must not return them either (nor send them to an embedder).
+    write_file(tmp / "vault" / "keys.cpp",
+               "bool masked_vault_marker() { return true; }\n");
+    write_file(docs / "private" / "plan.md",
+               "# Plan\n\nmasked-docs-marker launch codes.\n");
+    struct RestoreSandbox {
+        ~RestoreSandbox() { ::xibe::tools::util::sandbox::reset_config_for_test(); }
+    } restore_sandbox;
+    {
+        ::xibe::tools::util::sandbox::reset_config_for_test();
+        xibe::sandbox_cfg::Config cfg;
+        cfg.configured = true;
+        cfg.deny_paths = {"vault", (docs / "private").string()};
+        ::xibe::tools::util::sandbox::set_config(cfg);
+    }
+
     {
         xibe::rag::Retriever r;
 
@@ -593,6 +612,13 @@ TEST_CASE("rag adapter") {
         auto res = r.retrieve("how do I log in / authenticate", 5, /*skip_docs=*/false);
         check(res.error.empty(), "retrieve() succeeds on a populated docs folder");
         check(!res.passages.empty(), "retrieve() returns at least one passage");
+        {
+            auto masked = r.retrieve("masked docs marker launch codes", 5, /*skip_docs=*/false);
+            bool leak = false;
+            for (const auto& p : masked.passages)
+                if (p.text.find("masked-docs-marker") != std::string::npos) leak = true;
+            check(!leak, "a masked docs file is not indexed");
+        }
         if (!res.passages.empty()) {
             const auto& top = res.passages.front();
             check(top.source == "docs", "top passage is source-tagged \"docs\"");
@@ -715,6 +741,13 @@ TEST_CASE("rag adapter") {
             check(!r.code_warm(), "code index reports cold before first build");
             auto code = r.retrieve_code("validate bearer token credentials", 5);
             check(code.error.empty() && !code.passages.empty(), "search_code finds source");
+            {
+                auto masked = r.retrieve_code("masked vault marker", 5);
+                bool leak = false;
+                for (const auto& p : masked.passages)
+                    if (p.text.find("masked_vault_marker") != std::string::npos) leak = true;
+                check(!leak, "search_code does not index a masked dir");
+            }
             // …and warm right after the explicit build.
             check(r.code_warm(), "code index reports warm after explicit build");
             if (!code.passages.empty()) {

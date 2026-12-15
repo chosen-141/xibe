@@ -65,11 +65,28 @@
 #include "xibe/util/dbglog.hpp"
 #include "xibe/util/lock_levels.hpp"
 #include "xibe/util/parse_num.hpp"
+#include "xibe/tool/util/handoff_gate.hpp"
 
 namespace fs = std::filesystem;
 
 namespace xibe::rag {
 namespace {
+
+// A masked file (.env, a key, Settings › Sandbox › Masked) stays out of every
+// index: `read` refuses it, so search_code must not hand back its chunks, and
+// a remote embedder must never be sent its text.
+[[nodiscard]] bool masked_for_index(const fs::path& p) {
+    return ::xibe::tools::util::handoff::masked_for_tools(p);
+}
+
+// Drop loaded docs whose file is masked (the full-rebuild walks).
+void drop_masked(std::vector<::rag::loaders::LoadedDoc>& docs, const fs::path& root) {
+    std::erase_if(docs, [&](const ::rag::loaders::LoadedDoc& d) {
+        auto it = d.meta.find("rel");
+        const fs::path rel{it != d.meta.end() ? it->second : d.uri};
+        return masked_for_index(rel.is_absolute() ? rel : root / rel);
+    });
+}
 
 // ── Where the persisted indexes live ─────────────────────────────────────
 //
@@ -1248,6 +1265,7 @@ struct Index {
             ::rag::loaders::DirOptions opts = docs_dir_options();
             auto docs = ::rag::loaders::load_directory(docs_root, opts);
             if (docs) {
+                drop_masked(*docs, docs_root);
                 for (auto& d : *docs) {
                     std::string rel = d.meta.count("rel") ? d.meta["rel"] : d.uri;
                     rel = fs::path{rel}.generic_string();
@@ -1520,13 +1538,15 @@ struct Index {
             if (ec) { ec.clear(); continue; }
             const auto& e = *it;
             if (e.is_directory(ec)) {
-                if (skipped.contains(e.path().filename().string())) it.disable_recursion_pending();
+                if (skipped.contains(e.path().filename().string()) || masked_for_index(e.path()))
+                    it.disable_recursion_pending();
                 continue;
             }
             if (!e.is_regular_file(ec)) continue;
             auto ext = e.path().extension().string();
             for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             if (!wanted.contains(ext)) continue;
+            if (masked_for_index(e.path())) continue;
             auto size = e.file_size(ec);
             if (ec || size > opts.max_file_bytes) { ec.clear(); continue; }
             if (opts.max_files > 0 && out.size() >= opts.max_files) {
@@ -2404,6 +2424,7 @@ Retrieval retrieve_code_locked(Index& ix, const std::string& query, int kk) {
         ix.attach_code_embedder();
         auto files = ::rag::loaders::load_directory(root, opts);
         if (files) {
+            drop_masked(*files, root);
             for (auto& d : *files) {
                 std::string rel = d.meta.count("rel") ? d.meta["rel"] : d.uri;
                 rel = fs::path{rel}.generic_string();
