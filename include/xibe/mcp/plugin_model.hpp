@@ -46,6 +46,9 @@ enum class Origin : std::uint8_t { User, Project, Explicit };
 struct ServerState {
     std::string name;            // config key
     std::string command;         // config command (empty for HTTP/SSE)
+    std::vector<std::string> args;   // config args (stdio); the edit pane seeds
+                                     // its Arguments row from this, so Save
+                                     // does not erase them
     std::string url;             // config url (empty for stdio)
     bool        connected = false;   // handshake succeeded this session
     bool        disabled = false;    // config `disabled:true` — not connected on purpose

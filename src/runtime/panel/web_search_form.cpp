@@ -86,22 +86,26 @@ void label_slot_choice(form::Field& row) {
     }
 }
 
-// The rows that hang under one slot: the service's dials, then its key.
+// One service's own section: a header naming it, its dials, then its key.
+// A header rather than indented labels: the grouping is a row kind, and a
+// label padded with spaces is a layout hack every renderer has to honour.
 void add_service_rows(form::Builder& b, const web_search_cfg::Config& c,
                       const ::mcp::tools::WebSearchService& svc,
                       const KeyOrigin& key_origin) {
+    if (svc.dials.empty() && !svc.needs_key) return;   // nothing to set
+    b.header(svc.label);
     for (const auto& d : svc.dials) {
         std::string cur;
         if (auto it = c.dials.find(dial_key(svc.id, d.id)); it != c.dials.end())
             cur = it->second;
-        std::string help = svc.label + (d.help.empty() ? "" : " \xc2\xb7 " + d.help);
+        std::string help = d.help;
         std::string row_id = std::string{kDialPrefix} + dial_key(svc.id, d.id);
         if (d.text != ::mcp::tools::WebSearchText::None) {
-            b.text(std::move(row_id), "  " + d.label, cur, std::move(help));
+            b.text(std::move(row_id), d.label, cur, std::move(help));
         } else {
             std::vector<std::string> labels, ids;
             for (const auto& v : d.values) { labels.push_back(v.label); ids.push_back(v.id); }
-            b.choice(std::move(row_id), "  " + d.label, std::move(labels), std::move(ids),
+            b.choice(std::move(row_id), d.label, std::move(labels), std::move(ids),
                      cur, std::move(help));
         }
         b.origin(cur.empty() ? "default" : "settings.json");
@@ -114,15 +118,15 @@ void add_service_rows(form::Builder& b, const web_search_cfg::Config& c,
     const std::string env_var = from_env ? origin.substr(5) : std::string{};
 
     // The help line is what explains a locked row, so it names the way out.
-    std::string help = svc.label + " \xc2\xb7 ";
+    std::string help;
     if (stored)
-        help += "key saved, stored encrypted \xc2\xb7 Remove key below to replace it";
+        help = "key saved, stored encrypted \xc2\xb7 Remove key below to replace it";
     else if (from_env)
-        help += "key from " + env_var + " \xc2\xb7 unset it to store one here";
+        help = "key from " + env_var + " \xc2\xb7 unset it to store one here";
     else
-        help += "paste a key and press Enter \xc2\xb7 stored encrypted, never in "
+        help = "paste a key and press Enter \xc2\xb7 stored encrypted, never in "
                 "settings.json \xc2\xb7 " + svc.signup;
-    b.secret(std::string{kKeyPrefix} + svc.id, "  API key", "", std::move(help));
+    b.secret(std::string{kKeyPrefix} + svc.id, "API key", "", std::move(help));
 
     // What the row says is ONE phrase in the value column (the Secret's
     // placeholder), never repeated in the origin column. The wording and
@@ -141,7 +145,7 @@ void add_service_rows(form::Builder& b, const web_search_cfg::Config& c,
     // Only a key we hold can be removed. One from the environment is not ours
     // to delete, and the row above is locked for the same reason.
     if (stored)
-        b.action(std::string{kKeyClearPrefix} + svc.id, "  Remove key",
+        b.action(std::string{kKeyClearPrefix} + svc.id, "Remove key",
                  "forget the stored " + svc.label + " key", "press Enter");
 }
 
@@ -163,23 +167,22 @@ form::Form build_form(const web_search_cfg::Config& c, const reg::EnvSnapshot& e
     // Say what the setting governs: the chain in force, by name.
     switch (web_search_cfg::mode(c)) {
         case web_search_cfg::Mode::On:
-            b.subtitle("web_search \xc2\xb7 your counts apply \xc2\xb7 " + chain_text(c));
+            b.subtitle("Search on \xc2\xb7 your result counts apply \xc2\xb7 " + chain_text(c));
             break;
         case web_search_cfg::Mode::Off:
-            b.subtitle("web_search is off \xc2\xb7 the agent cannot search the web");
+            b.subtitle("Search off \xc2\xb7 the agent cannot search the web");
             break;
         case web_search_cfg::Mode::Auto:
-            b.subtitle("web_search \xc2\xb7 the model sets the count, as before \xc2\xb7 " + chain_text(c));
+            b.subtitle("Search auto \xc2\xb7 the model picks how many results \xc2\xb7 " + chain_text(c));
             break;
     }
 
     bool first = true;
     auto last_group = reg::Group::WebSearch;
-    std::vector<std::string> shown;   // services whose rows are already out
+    std::vector<std::string> chosen;   // services in a slot, in slot order
     // Every search row is Basic: each one answers a question a user can
-    // actually have ("why so few results?", "why did it not search?"). Walked
-    // here rather than through add_rows only so a slot's dials and key can be
-    // placed directly under it.
+    // actually have ("why so few results?", "why did it not search?"). The
+    // chosen services' own settings follow, one headed section each.
     for (const auto& d : reg::kSettings) {
         if (d.owner() != reg::Owner::WebSearch) continue;
         if (first || d.group != last_group) {
@@ -190,9 +193,14 @@ form::Form build_form(const web_search_cfg::Config& c, const reg::EnvSnapshot& e
         reg::add_row(b, c, env, d);
         if (!is_slot_row(d.id)) continue;
         const std::string& id = slot_value(c, d.id);
+        if (!::mcp::tools::find_web_search_service(id)) continue;
+        if (std::find(chosen.begin(), chosen.end(), id) != chosen.end()) continue;
+        chosen.push_back(id);
+    }
+    bool any_language = false;
+    for (const auto& id : chosen) {
         const auto* svc = ::mcp::tools::find_web_search_service(id);
-        if (!svc || std::find(shown.begin(), shown.end(), id) != shown.end()) continue;
-        shown.push_back(id);
+        any_language = any_language || svc->language;
         add_service_rows(b, c, *svc, key_origin);
     }
 
@@ -230,6 +238,11 @@ form::Form build_form(const web_search_cfg::Config& c, const reg::EnvSnapshot& e
         case web_search_cfg::Mode::On:
             break;
     }
+    // Language only reaches services that take one; with none of those in a
+    // slot the row would do nothing.
+    if (!any_language)
+        lock_id("web_search.language",
+                "none of the chosen services takes a language");
     return f;
 }
 

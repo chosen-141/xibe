@@ -283,8 +283,19 @@ maya::Element sandbox_list_panel(const Model& m) {
         }
         form.note_replaces_grammar = true;
     } else {
-        form.note = "type a path \xc2\xb7 ^X clears a line (removes it) \xc2\xb7 "
-                    "esc saves and goes back";
+        // Say what an entry IS for this list. "type a path" over a port or
+        // host list told the user to type the wrong thing.
+        using K = ui::panel::SandboxListPane::ListKind;
+        const char* what = "type a path";
+        switch (o->pane.kind) {
+            case K::Port: what = "type a port number (1-65535)"; break;
+            case K::Host: what = "type a host name or *.domain"; break;
+            case K::Name: what = "type a variable name"; break;
+            case K::Git:  what = "type a git command, e.g. git remote add"; break;
+            case K::Path: break;
+        }
+        form.note = std::string{what} +
+                    " \xc2\xb7 ^X clears a line (removes it) \xc2\xb7 esc saves and goes back";
     }
 
     return maya::Panel{form_config(form, info,

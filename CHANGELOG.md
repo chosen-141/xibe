@@ -16,6 +16,16 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
   tool profile to `full`. Want one more tool always there, or one fewer?
   `"tool_eager": ["git_diff", "-web_search"]` in settings (or
   `XIBE_TOOL_EAGER`); it pins MCP tools too.
+- **Every settings row uses the right control.** In Settings, a yes/no
+  row shows ◉/○ and its state, a multi-choice row shows `‹ value ›`,
+  and ←/→ change either in place (Enter still works); what the value does
+  shows under the focused row. Dropdowns name their options in words with
+  a hint each ("Weighted blend", "English", "Images and text" instead of
+  `convex`, `en`, `osc5522`), folders and files get path completion,
+  rows that do nothing in the current mode are locked with the reason,
+  and every pane groups its rows under sentence-case sections. Fixes: the
+  plugin editor no longer drops a server's arguments when you save, and
+  the Sandbox row no longer squeezes its own name to "San…".
 - **One place to shape every request.** Settings → Prefill now holds the
   tool profile next to the prompt sections, and Wire tools gives every
   built-in tool three places: up front, on demand, or off, with its

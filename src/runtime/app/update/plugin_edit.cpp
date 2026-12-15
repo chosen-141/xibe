@@ -65,6 +65,12 @@ using pf::kNoteRemoveArmed;
         in.kind      = kind_of(s);
         in.name      = s.name;
         in.command   = s.command;
+        // Seeded so Save writes back what is there: an unseeded row read as
+        // empty and update_server erased the entry's args.
+        for (const auto& a : s.args) {
+            if (!in.args.empty()) in.args += ' ';
+            in.args += a;
+        }
         in.url       = s.url;
         in.enabled   = !s.disabled;
         in.connected = s.connected;
@@ -87,6 +93,12 @@ using pf::kNoteRemoveArmed;
 using form::text_of;
 using form::toggle_of;
 using form::choice_of;
+
+// The add form's "Save to" row: a Choice whose ids are kScopeUser /
+// kScopeProjectId.
+[[nodiscard]] bool saves_to_project(const form::Form& f) {
+    return choice_of(f, pf::kScopeProject) == pf::kScopeProjectId;
+}
 
 [[nodiscard]] std::vector<std::string> split_list(std::string_view s) {
     std::vector<std::string> out;
@@ -164,15 +176,14 @@ void rebuild_add_form(pn::PluginEdit& o, const std::string& kind) {
     in.args     = text_of(o.form, pf::kArgs);
     in.url      = text_of(o.form, pf::kUrl);
     in.tools    = text_of(o.form, pf::kTools);
-    in.advertise= toggle_of(o.form, pf::kAdvertise);
-    in.project  = toggle_of(o.form, pf::kScopeProject);
+    in.project  = saves_to_project(o.form);
     form::rebuild(o.form, pf::build_form(in));
     o.built_kind = kind;
 }
 
 [[nodiscard]] fs::path config_target(const pn::PluginEdit& o, const Model& m) {
     if (o.server.empty())
-        return tools::plugin::config_path(toggle_of(o.form, pf::kScopeProject), m.env.user_root);
+        return tools::plugin::config_path(saves_to_project(o.form), m.env.user_root);
     for (const auto& s : m.ui.plugins.servers)
         if (s.name == o.server && !s.config_dir.empty())
             return fs::path{s.config_dir} / "mcp.json";

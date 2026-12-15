@@ -99,18 +99,22 @@ TEST_CASE("web search pane: the General list has a door that opens the pane") {
 
     // Open by action: the settings list descends into the pane.
     auto [m2, c2] = app::update(Model{}, Msg{OpenWebSearch{}});
-    // Two headers, from the registry groups ("Search", "Services"); every
-    // web_search.* registry row; the dials of the free defaults under their
-    // slots; and NO key row, because none of the three needs a key. The
-    // pane OPENS on the switch, not on a header.
+    // Two group headers from the registry ("Search", "Services"), then one
+    // header per chosen service naming it, over that service's dials; every
+    // web_search.* registry row; and NO key row, because none of the three
+    // free defaults needs a key. The pane OPENS on the switch, not on a header.
     //
     // Rows are named rather than counted: an exact count is a test that fails
     // for being right the first time a row is added (see the note in
     // smart_tuning_settings_test).
     const auto& form = pane_of(m2).form;
-    int headers = 0;
-    for (const auto& f : form.fields) if (f.is_header()) ++headers;
-    CHECK(headers == 2);
+    std::vector<std::string> headers;
+    for (const auto& f : form.fields) if (f.is_header()) headers.push_back(f.label);
+    const std::vector<std::string> want_headers{"Search", "Services", "Brave Free",
+                                                "DuckDuckGo Free", "Tavily Free"};
+    CHECK(headers == want_headers);
+    for (const auto& f : form.fields)
+        CHECK(f.label.rfind("  ", 0) != 0, (std::string{"no space-indented labels: "} + f.label));
     for (const auto& d : reg::kSettings)
         if (d.owner() == reg::Owner::WebSearch)
             CHECK(form.find(d.id) != nullptr, std::string{d.id});

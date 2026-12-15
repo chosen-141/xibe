@@ -178,6 +178,23 @@ TEST_CASE("settings rows: every plugin add-form row takes input") {
              }, {}, std::move(m));
 }
 
+TEST_CASE("settings rows: the plugin edit form shows a stdio server's arguments") {
+    // Saving the edit form writes Arguments back. The row used to open empty
+    // (the snapshot carried no args), so Save erased them from mcp.json.
+    install_stub_deps();
+    Model m;
+    xibe::mcp::ServerState s;
+    s.name    = "files";
+    s.command = "npx";
+    s.args    = {"-y", "@scope/server", "/tmp"};
+    m.ui.plugins.servers.push_back(s);
+    m = app::update(std::move(m), Msg{OpenPluginEdit{"files"}}).first;
+    auto* o = m.ui.panel.get<pn::PluginEdit>();
+    REQUIRE(o != nullptr);
+    CHECK(form::text_of(o->form, "args") == "-y @scope/server /tmp");
+    CHECK(form::text_of(o->form, "command") == "npx");
+}
+
 TEST_CASE("settings rows: list keys move, open and come back") {
     install_stub_deps();
     for (auto c : {settings::Category::General, settings::Category::Plugins,

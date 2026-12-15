@@ -43,18 +43,19 @@ form::Form build_form(const Inputs& in) {
     // hidden: a pane whose contents appear and vanish is disorienting, and the
     // rows are exactly what explains what the switch above would DO.
     const bool live = in.enabled;
+    constexpr const char* kOffReason = "Smart Mode is off — turn it on above to route by role";
 
     add_slot(b, kFieldStrategic, "Strategic", in.strategic,
              "planning, architecture, hard debugging");
-    if (!live) b.lock("Smart Mode off");
+    if (!live) b.lock(kOffReason);
 
     add_slot(b, kFieldImpl, "Implementation", in.implementation,
              "writing and editing code");
-    if (!live) b.lock("Smart Mode off");
+    if (!live) b.lock(kOffReason);
 
     add_slot(b, kFieldUtility, "Utility", in.utility,
              "summaries, titles, cheap mechanical work");
-    if (!live) b.lock("Smart Mode off");
+    if (!live) b.lock(kOffReason);
 
     // ── Advanced: the numeric policy ────────────────────────────────
     // WALKED from the settings registry, exactly as the Retrieval pane walks

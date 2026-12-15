@@ -155,6 +155,7 @@ namespace xibe::mcp {
 // the visibility record.
 inline auto visual_parts(const ServerState& s) {
     return std::make_tuple(visual::ref(s.name), visual::ref(s.command),
+                           visual::ref(s.args),
                            visual::ref(s.url), s.connected, s.disabled,
                            visual::ref(s.error), s.origin,
                            visual::ref(s.config_dir), s.untrusted,

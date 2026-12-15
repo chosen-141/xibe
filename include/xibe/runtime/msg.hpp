@@ -1399,6 +1399,8 @@ struct SettingsListCursor     { enum class To { Left, Right, Home, End }; To to;
 struct SettingsListPin        {};
 // → / ← on Plugins: show or hide a server's tools.
 struct SettingsListExpand     { bool open; };
+// ←/→ on a General value row: a switch goes off/on, a cycle steps back or on.
+struct SettingsListStep       { int dir = 1; };
 // Settings hub search: type to search every setting, Backspace to trim.
 struct SettingsSearchInput     { char32_t ch; };
 struct SettingsSearchBackspace {};
@@ -1471,7 +1473,8 @@ struct RejectAllChanges { bool confirmed = false; };
 // that lands the summary.
 struct CompactContext {};
 
-struct CycleProfile {};
+// `back` steps the other way (← on a Settings row); every cycle wraps.
+struct CycleProfile { bool back = false; };
 // Show / hide the persistent "N changes" banner. A display PREFERENCE, so
 // it has its own message rather than living inline in the palette reducer:
 // Settings owns it now, and a setting reachable from one place only is a
@@ -1480,16 +1483,16 @@ struct ToggleChangesStrip {};
 // Name new chats with the utility model after their first reply.
 struct ToggleAutoTitle {};
 // Settings -> Auto-compact: auto, 50%, 65%, 80%, 95%, off.
-struct CycleCompactAt {};
+struct CycleCompactAt { bool back = false; };
 struct ToggleCommitAttribution {};
 // Keep retrying temporary errors until it works or Esc (#131).
 struct ToggleKeepRetrying {};
 // Let the model ask clarifying questions (the `question` tool).
 struct ToggleQuestions {};
 // MCP tool loading: auto → load all → load on demand (#98).
-struct CycleToolLoading {};
-// Tool profile: auto → lean → full (small models get the lean tool set).
-struct CycleToolProfile {};
+struct CycleToolLoading { bool back = false; };
+// Tool profile: auto → core → lean → full.
+struct CycleToolProfile { bool back = false; };
 struct RestoreCheckpoint { CheckpointId id; };
 // Completion of the async git-restore kicked off by RestoreCheckpoint.
 // `ok=false` carries a human-readable reason in `error`. The transcript
@@ -1723,6 +1726,7 @@ using SettingsListMsg = std::variant<
     SettingsSearchInput, SettingsSearchBackspace, SettingsSearchClear,
     SettingsListActivate, SettingsListAddStart, SettingsListRemove, SettingsListPin,
     SettingsListExpand,
+    SettingsListStep,
     SettingsListEditOpen,
     SettingsListChar, SettingsListPaste, PluginsUpdated, PluginEdited,
     SettingsListBackspace, SettingsListSubmitInput, SettingsListCancelInput,

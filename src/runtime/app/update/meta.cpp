@@ -213,13 +213,13 @@ Cmd meta_update(Model& m, msg::MetaMsg mm) {
             return Cmd::batch(std::move(save), std::move(cmd));
         },
 
-        [&](CycleToolLoading) -> Cmd {
+        [&](CycleToolLoading& e) -> Cmd {
             namespace tp = tools::plan;
-            const auto next = [](tp::Loading l) {
+            const auto next = [&](tp::Loading l) {
                 switch (l) {
-                    case tp::Loading::Auto:     return tp::Loading::All;
-                    case tp::Loading::All:      return tp::Loading::OnDemand;
-                    case tp::Loading::OnDemand: return tp::Loading::Auto;
+                    case tp::Loading::Auto:     return e.back ? tp::Loading::OnDemand : tp::Loading::All;
+                    case tp::Loading::All:      return e.back ? tp::Loading::Auto : tp::Loading::OnDemand;
+                    case tp::Loading::OnDemand: return e.back ? tp::Loading::All : tp::Loading::Auto;
                 }
                 return tp::Loading::Auto;
             }(tp::loading_from(m.d.persisted.tool_loading));
@@ -235,14 +235,14 @@ Cmd meta_update(Model& m, msg::MetaMsg mm) {
                               xibe::app::cmd::load_plugins_async(/*reconnect=*/false));
         },
 
-        [&](CycleToolProfile) -> Cmd {
+        [&](CycleToolProfile& e) -> Cmd {
             namespace tp = tools::plan;
-            const auto next = [](tp::Profile p) {
+            const auto next = [&](tp::Profile p) {
                 switch (p) {
-                    case tp::Profile::Auto: return tp::Profile::Core;
-                    case tp::Profile::Core: return tp::Profile::Lean;
-                    case tp::Profile::Lean: return tp::Profile::Full;
-                    case tp::Profile::Full: return tp::Profile::Auto;
+                    case tp::Profile::Auto: return e.back ? tp::Profile::Full : tp::Profile::Core;
+                    case tp::Profile::Core: return e.back ? tp::Profile::Auto : tp::Profile::Lean;
+                    case tp::Profile::Lean: return e.back ? tp::Profile::Core : tp::Profile::Full;
+                    case tp::Profile::Full: return e.back ? tp::Profile::Lean : tp::Profile::Auto;
                 }
                 return tp::Profile::Auto;
             }(tp::profile_from(m.d.persisted.tool_profile));
@@ -259,8 +259,9 @@ Cmd meta_update(Model& m, msg::MetaMsg mm) {
             return Cmd::batch(std::move(save), std::move(toast));
         },
 
-        [&](CycleCompactAt) -> Cmd {
-            m.d.persisted.compact_at = next_compact_at(m.d.persisted.compact_at);
+        [&](CycleCompactAt& e) -> Cmd {
+            m.d.persisted.compact_at = e.back ? prev_compact_at(m.d.persisted.compact_at)
+                                              : next_compact_at(m.d.persisted.compact_at);
             auto save = save_record(m);
             auto cmd = set_status_toast(m, "auto-compact: "
                 + compact_at_status(m.s, m.d.persisted.compact_at));
@@ -296,10 +297,14 @@ Cmd meta_update(Model& m, msg::MetaMsg mm) {
             return Cmd::batch(std::move(save), std::move(cmd));
         },
 
-        [&](CycleProfile) -> Cmd {
-            m.d.profile = m.d.profile == Profile::Write   ? Profile::Ask
-                      : m.d.profile == Profile::Ask     ? Profile::Minimal
-                                                       : Profile::Write;
+        [&](CycleProfile& e) -> Cmd {
+            m.d.profile = e.back
+                ? (m.d.profile == Profile::Write   ? Profile::Minimal
+                 : m.d.profile == Profile::Minimal ? Profile::Ask
+                                                   : Profile::Write)
+                : (m.d.profile == Profile::Write   ? Profile::Ask
+                 : m.d.profile == Profile::Ask     ? Profile::Minimal
+                                                   : Profile::Write);
             // A profile switch re-establishes the trust baseline; drop
             // session "always allow" grants so tightening to Minimal
             // actually re-arms the prompts the user expects. Clear the

@@ -1684,6 +1684,7 @@ PluginModel plugin_model() {
         ServerState ss;
         ss.name    = name;
         ss.command = cs.command;
+        ss.args    = cs.args;
         ss.url     = cs.url;
         ss.passthrough = (cs.type == "passthrough");
         // Provenance from the scope::Source this entry was read from, mapped

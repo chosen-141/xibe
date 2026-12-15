@@ -62,6 +62,12 @@ namespace equiv {
     std::terminate();
 }
 
+[[nodiscard]] constexpr CompactAt prev_compact_at(CompactAt c) noexcept {
+    for (std::size_t i = 0; i < kCompactAts.size(); ++i)
+        if (kCompactAts[i] == c) return kCompactAts[(i + kCompactAts.size() - 1) % kCompactAts.size()];
+    std::terminate();
+}
+
 namespace compaction {
 
 // auto's cap on the live context, in tokens.

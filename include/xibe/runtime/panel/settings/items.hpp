@@ -54,7 +54,7 @@ enum class Action : std::uint8_t {
     ToggleKeepRetrying,        // General: retry temporary errors until Esc (#131)
     ToggleQuestions,           // General: let the agent ask clarifying questions
     CycleToolLoading,   // General: MCP tool loading auto / all / on demand (#98)
-    CycleToolProfile,   // General: tool profile auto / lean / full
+    CycleToolProfile,   // General: tool profile auto / core / lean / full
     CycleBackgroundNotify,   // General: a finished job starts a turn / posts a note / says nothing
     // (No RemovePlugin: removal is the two-step `d` → SettingsListRemove
     // flow, never an Enter action — a one-press destructive Enter and a
@@ -109,6 +109,12 @@ struct Item {
     std::string primary;    // left/main text (name)
     std::string secondary;  // dim detail (command line, path, state)
     std::string hint;       // right-aligned action/CLI hint
+    // A General value row: a switch (Enter flips, ← off, → on) or a cycle
+    // (Enter or → steps on, ← back). Its `secondary` is "value · what it
+    // does": the list shows the value on the row and the rest under the
+    // focused row. A switch's state is `on`. None = a door or a list row.
+    enum class Control : std::uint8_t { None, Switch, Cycle };
+    Control     control = Control::None;
     Action      action = Action::None;
     Status      status = Status::Neutral;
     std::string arg;        // action payload (plugin/server name)

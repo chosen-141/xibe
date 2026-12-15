@@ -91,9 +91,15 @@ form::Form build_appearance_form(const up::Prefs& p, const up::Detected& d) {
         std::vector<std::string> labels{std::string{i18n::t("lang.auto")}
                                         + " \xc2\xb7 "
                                         + std::string{i18n::endonym(cur)}};
+        // The English name as the hint: the one reader an endonym does not
+        // serve is someone stuck in a language they cannot read, hunting for
+        // the way back.
+        std::vector<std::string> hints{"follow your system locale (LC_ALL, LANG)"};
         for (int i = 0; i < i18n::kLangCount; ++i) {
             const auto l = static_cast<i18n::Lang>(i);
             ids.emplace_back(i18n::tag_of(l));
+            const std::string_view en = i18n::english_name(l);
+            hints.emplace_back(en == i18n::endonym(l) ? std::string_view{} : en);
 
             // The endonym plus, when a translation is partial, how partial.
             //
@@ -115,7 +121,7 @@ form::Form build_appearance_form(const up::Prefs& p, const up::Detected& d) {
         b.choice(std::string{kApLang},
                  std::string{i18n::t("lang.picker.title")},
                  std::move(labels), std::move(ids), p.lang,
-                 std::string{i18n::t("lang.picker.help")});
+                 std::string{i18n::t("lang.picker.help")}, std::move(hints));
 
         // Provenance, same slot the Theme row uses for "why is it this".
         //
@@ -161,14 +167,15 @@ form::Form build_appearance_form(const up::Prefs& p, const up::Detected& d) {
             up::ColorTier::Ansi256, up::ColorTier::Ansi16, up::ColorTier::Mono,
         };
         static constexpr std::array<const char*, 5> kTierBlurbs = {
-            "detect from the terminal",
-            "24-bit \xc2\xb7 38;2;r;g;b",
-            "the xterm-256 palette",
-            "the sixteen every terminal has",
+            "use what the terminal says it supports",
+            "millions of colors \xc2\xb7 most modern terminals",
+            "a fixed palette of 256 \xc2\xb7 older terminals and tmux",
+            "the basic sixteen every terminal has",
             "no color at all",
         };
         enum_choice(b, kApTier, "Colors", kTiers, p.tier,
-                    "what xibe may emit", kTierBlurbs);
+                    "the most colors xibe uses \xc2\xb7 lower it if colors look wrong",
+                    kTierBlurbs);
         // The RESOLVED value as provenance. A row reading "auto" alone
         // cannot tell a working default from a detection that has gone
         // wrong on this terminal — which is the whole of issue #37.
@@ -186,12 +193,13 @@ form::Form build_appearance_form(const up::Prefs& p, const up::Detected& d) {
             up::Polarity::Auto, up::Polarity::Dark, up::Polarity::Light,
         };
         static constexpr std::array<const char*, 3> kPolBlurbs = {
-            "read COLORFGBG, else leave it unknown",
-            "assume a dark background",
-            "assume a light background",
+            "ask the terminal \xc2\xb7 no guess if it doesn't say",
+            "your terminal has a dark background",
+            "your terminal has a light background",
         };
         enum_choice(b, kApPolarity, "Background", kPol, p.polarity,
-                    "flags a scheme that fights your terminal", kPolBlurbs);
+                    "your terminal's background, so xibe can warn when a scheme clashes with it",
+                    kPolBlurbs);
         if (p.polarity == up::Polarity::Auto) {
             switch (r.polarity) {
                 case maya::theme::Polarity::Dark:    b.origin("detected: dark"); break;
@@ -211,7 +219,7 @@ form::Form build_appearance_form(const up::Prefs& p, const up::Detected& d) {
         };
         static constexpr std::array<const char*, 4> kDensBlurbs = {
             "10 rows \xc2\xb7 for a short terminal",
-            "14 rows \xc2\xb7 the shared default",
+            "14 rows \xc2\xb7 the default",
             "20 rows \xc2\xb7 fewer panels scroll",
             "28 rows \xc2\xb7 for a tall terminal",
         };
@@ -220,25 +228,18 @@ form::Form build_appearance_form(const up::Prefs& p, const up::Detected& d) {
 
         // The frames around everything. Ids are the shape NAMES, so adding
         // a shape in maya (look.hpp) never changes what a saved one means.
-        std::vector<std::string> labels, ids;
+        // The blurb is the option's HINT, not part of its label: as a label
+        // it rode into the value column and pushed every other row's value
+        // out of line.
+        std::vector<std::string> labels, ids, hints;
         for (const auto& s : maya::look::kShapes) {
-            labels.push_back(std::string{s.name} + " \xc2\xb7 " + std::string{s.blurb});
+            labels.emplace_back(s.name);
             ids.emplace_back(s.name);
+            hints.emplace_back(s.blurb);
         }
         const std::string cur{maya::look::kShapes[maya::look::shape_index(p.shape)].name};
         b.choice(std::string{kApShape}, "Shape", std::move(labels), std::move(ids), cur,
-                 "the frames, rails and prompt around everything");
-
-        // The row above the composer while the model works. Ids are the
-        // style names (maya look/thinking.hpp), as for Shape.
-        std::vector<std::string> alabels, aids;
-        for (const auto& t : maya::look::kThinkings) {
-            alabels.push_back(std::string{t.name} + " \xc2\xb7 " + std::string{t.blurb});
-            aids.emplace_back(t.name);
-        }
-        const std::string acur{maya::look::kThinkings[maya::look::thinking_index(p.activity)].name};
-        b.choice(std::string{kApActivity}, "Thinking animation", std::move(alabels), std::move(aids),
-                 acur, "what shows above the composer while the model works");
+                 "the frames, rails and prompt around everything", std::move(hints));
     }
     // A reading measure. 0 is a real value here — "no cap" — so it is a
     // Number rather than a Choice: the useful settings are a continuum
@@ -260,7 +261,7 @@ form::Form build_appearance_form(const up::Prefs& p, const up::Detected& d) {
         };
         static constexpr std::array<const char*, 3> kMotBlurbs = {
             "streaming reveal and spinners",
-            "reveal kept \xc2\xb7 \xc2\xbc the repaints \xc2\xb7 no glyph churn",
+            "text still streams in \xc2\xb7 a quarter of the redraws \xc2\xb7 best over a slow link",
             "nothing animates",
         };
         // Reduced motion is an accessibility setting before it is a taste:
@@ -277,12 +278,28 @@ form::Form build_appearance_form(const up::Prefs& p, const up::Detected& d) {
                     "reduce or stop movement", kMotBlurbs);
     }
     {
+        // The row above the composer while the model works. Under Motion,
+        // next to Animation, because it IS an animation: Layout held it
+        // only because it shares Shape's shape (a maya-owned name table).
+        // Ids are the style names (maya look/thinking.hpp), as for Shape.
+        std::vector<std::string> alabels, aids, ahints;
+        for (const auto& t : maya::look::kThinkings) {
+            alabels.emplace_back(t.name);
+            aids.emplace_back(t.name);
+            ahints.emplace_back(t.blurb);
+        }
+        const std::string acur{maya::look::kThinkings[maya::look::thinking_index(p.activity)].name};
+        b.choice(std::string{kApActivity}, "Thinking animation", std::move(alabels), std::move(aids),
+                 acur, "what shows above the composer while the model works",
+                 std::move(ahints));
+    }
+    {
         static constexpr std::array kScroll = {
             up::Scrollback::Auto, up::Scrollback::Tiny, up::Scrollback::Small,
             up::Scrollback::Big, up::Scrollback::Full,
         };
         static constexpr std::array<const char*, 5> kScrollBlurbs = {
-            "instant thread switch \xc2\xb7 full history on resize",
+            "as much as your terminal keeps \xc2\xb7 instant thread switch",
             "last ~1k rows on open and resize \xc2\xb7 lightest",
             "last ~5k rows on open and resize",
             "last ~20k rows on open and resize",

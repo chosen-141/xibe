@@ -402,13 +402,13 @@ Cmd sandbox_update(Model& m, msg::SandboxMsg sm) {
             } else if (e.row_id == pn::kSbReadPaths) {
                 src = &cfg.read_paths;
                 title = "Also readable";
-                help  = "extra paths a command may READ, beyond the scope "
-                        "setting \xc2\xb7 one per line";
+                help  = "extra paths a command may read, beyond Readable scope "
+                        "\xc2\xb7 one path per row, a folder covers everything in it";
             } else if (e.row_id == pn::kSbWritePaths) {
                 src = &cfg.write_paths;
                 title = "Also writable";
-                help  = "extra paths a command may WRITE \xc2\xb7 the workspace is "
-                        "already writable";
+                help  = "extra paths a command may write \xc2\xb7 the workspace is "
+                        "already writable \xc2\xb7 anything here can be changed or deleted";
             } else if (e.row_id == pn::kSbDenyPaths) {
                 src = &cfg.deny_paths;
                 title = "Masked";

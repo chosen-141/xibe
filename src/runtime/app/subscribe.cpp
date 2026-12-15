@@ -492,6 +492,15 @@ std::optional<Msg> on_settings_list(const KeyEvent& ev, bool input_active,
         s.move      = [](int d) { return Msg{SettingsListMove{d}}; };
         s.filter_bs = [] { return Msg{SettingsSearchBackspace{}}; };
         s.filter_ch = [](char32_t c) { return Msg{SettingsSearchInput{c}}; };
+        // ←/→ change a value row in place (a switch off/on, a cycle back
+        // or on); the reducer ignores them on doors and search hits.
+        s.extra     = [](const KeyEvent& e) -> std::optional<Msg> {
+            if (const auto* sk = std::get_if<SpecialKey>(&e.key)) {
+                if (*sk == SpecialKey::Right) return Msg{SettingsListStep{1}};
+                if (*sk == SpecialKey::Left)  return Msg{SettingsListStep{-1}};
+            }
+            return std::nullopt;
+        };
         return nav::translate(s, ev);
     }
     nav::NavSpec s;

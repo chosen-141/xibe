@@ -97,6 +97,8 @@ enum class Tier : std::uint8_t { Basic, Advanced };
 // value lives in the config struct and is reached through `slot`, so a row
 // carries only its TYPE and its bounds.
 enum class Type : std::uint8_t { Bool, Real, Int, Enum, Text };
+// How a Text row is edited: free text, or a path to a folder or a file.
+enum class TextKind : std::uint8_t { Plain, Dir, File };
 
 // WHICH config struct a row binds to.
 //
@@ -178,6 +180,14 @@ struct SettingDef {
     // Enum options, pipe-separated ("convex|rrf"). Parsed once into the
     // form's Choice row; the stored value is the option string itself.
     std::string_view options;
+    // What the dropdown shows for each option, and the one-line hint under
+    // it, pipe-separated and parallel to `options`. Empty = the raw option
+    // strings, no hints. The stored value is still the option string.
+    std::string_view labels;
+    std::string_view hints;
+    // A Text row that names a file or folder gets the path widget (completion
+    // and an exists/missing mark). The stored value is the same string.
+    TextKind         text_kind = TextKind::Plain;
 
     // Which config struct `slot` points into. DERIVED from the slot rather
     // than stored alongside it: a row that declared its owner separately
@@ -277,16 +287,18 @@ inline constexpr std::array kSettings = std::to_array<SettingDef>({
     {"rag.fusion", "XIBE_RAG_FUSION", "Fusion",
      "how keyword and semantic scores combine",
      Group::Fusion, Tier::Basic, Type::Enum, &store::RagConfig::fusion,
-     0.0, 0.0, 0.0, "convex|rrf"},
+     0.0, 0.0, 0.0, "convex|rrf", "Weighted blend|Rank fusion (RRF)",
+     "mixes the two scores; Adaptive weighting tunes the mix per query"
+     "|merges by rank; the two weights below apply"},
     {"rag.adaptive_fusion", "XIBE_RAG_ADAPTIVE", "Adaptive weighting",
-     "lean on whichever retriever is more confident per query (convex only)",
+     "lean on whichever search is more confident, per query (Weighted blend only)",
      Group::Fusion, Tier::Basic, Type::Bool, &store::RagConfig::adaptive_fusion},
     {"rag.dense_weight", "XIBE_RAG_DENSE_WEIGHT", "Semantic weight",
-     "weight of embedding search in RRF mode",
+     "how much meaning-based search counts under Rank fusion (RRF)",
      Group::Fusion, Tier::Advanced, Type::Real, &store::RagConfig::dense_weight,
      0.0, 3.0, 0.1},
     {"rag.bm25_weight", "XIBE_RAG_BM25_WEIGHT", "Keyword weight",
-     "weight of keyword search in RRF mode",
+     "how much keyword search counts under Rank fusion (RRF)",
      Group::Fusion, Tier::Advanced, Type::Real, &store::RagConfig::bm25_weight,
      0.0, 3.0, 0.1},
 
@@ -339,19 +351,25 @@ inline constexpr std::array kSettings = std::to_array<SettingDef>({
      Group::Routing, Tier::Basic, Type::Bool,
      &smart::RoleConfig::route_main_turn},
     {"smart.main_turn_floor", "XIBE_SMART_MAIN_FLOOR", "Cheapest main-turn role",
-     "how far down a simple turn may be routed; strategic = never route down",
+     "how far down a simple turn may be routed",
      Group::Routing, Tier::Basic, Type::Enum,
      &smart::RoleConfig::main_turn_floor,
-     0.0, 0.0, 0.0, "utility|implementation|strategic"},
+     0.0, 0.0, 0.0, "utility|implementation|strategic", "Utility|Implementation|Strategic",
+     "trivial turns may run on the utility model"
+     "|simple turns may drop to the implementation model"
+     "|never route down: every turn on the strategic model"},
 
     // ── web_search (Settings → Web Search) ─────────────────────────────
     // Applied at the two seams xibe owns — wire advertisement and the
     // dispatch closure — never inside mcp-cpp, which implements the tool.
     // See domain/web_search_config.hpp for what that does and does not reach.
     {"web_search.mode", "XIBE_WEB_SEARCH", "Web search",
-     "auto: the model decides the count, as before \xc2\xb7 on: your counts apply \xc2\xb7 off: no web search",
+     "whether the model can search the web, and who sets the result count",
      Group::WebSearch, Tier::Basic, Type::Enum, &web_search_cfg::Config::mode_text,
-     0.0, 0.0, 0.0, "auto|on|off"},
+     0.0, 0.0, 0.0, "auto|on|off", "Auto|On|Off",
+     "the model decides how many results it wants"
+     "|your counts below apply to every search"
+     "|the model has no web search"},
     {"web_search.count", "XIBE_WEB_SEARCH_COUNT", "Results per search",
      "how many results a search returns when the model does not say",
      Group::WebSearch, Tier::Basic, Type::Int, &web_search_cfg::Config::count,
@@ -382,9 +400,9 @@ inline constexpr std::array kSettings = std::to_array<SettingDef>({
      Group::WebSearchServices, Tier::Basic, Type::Enum, &web_search_cfg::Config::fallback,
      0.0, 0.0, 0.0, web_search_cfg::kOptionalServiceIds},
     {"web_search.language", "XIBE_WEB_SEARCH_LANGUAGE", "Language",
-     "result language for the services that take one; auto leaves it to them",
+     "result language, for the services that take one",
      Group::WebSearchServices, Tier::Basic, Type::Enum, &web_search_cfg::Config::language,
-     0.0, 0.0, 0.0, web_search_cfg::kLanguages},
+     0.0, 0.0, 0.0, web_search_cfg::kLanguages, web_search_cfg::kLanguageLabels},
 
     // ── Paste (Settings → Paste) ─────────────────────────────────────────────
     // How Ctrl+V and `xibe paste` read the clipboard (richpaste). Read by
@@ -396,9 +414,13 @@ inline constexpr std::array kSettings = std::to_array<SettingDef>({
      "read this machine's clipboard: Wayland, X11, macOS or Windows",
      Group::PasteRoutes, Tier::Basic, Type::Bool, &paste_cfg::Config::display},
     {"paste.terminal", "XIBE_PASTE_TERMINAL", "Ask the terminal",
-     "auto: OSC 5522 (images) if the terminal has it, else OSC 52 (text) \xc2\xb7 off: never ask",
+     "read the clipboard through terminal escape codes",
      Group::PasteRoutes, Tier::Basic, Type::Enum, &paste_cfg::Config::terminal,
-     0.0, 0.0, 0.0, paste_cfg::kTerminalModes},
+     0.0, 0.0, 0.0, paste_cfg::kTerminalModes, "Auto|Images and text|Text only|Off",
+     "images if the terminal can send them, else text"
+     "|OSC 5522: images and files, on terminals that support it"
+     "|OSC 52: text only, works in most terminals and over ssh"
+     "|never ask the terminal"},
     {"paste.server_display", "XIBE_PASTE_SERVER_CLIPBOARD", "Server's clipboard over ssh",
      "over ssh, fall back to the server's own clipboard (not the one you copied into)",
      Group::PasteRoutes, Tier::Advanced, Type::Bool, &paste_cfg::Config::server_display},
@@ -415,10 +437,12 @@ inline constexpr std::array kSettings = std::to_array<SettingDef>({
      static_cast<double>(paste_cfg::kInlineKbMin), static_cast<double>(paste_cfg::kInlineKbMax), 1.0},
     {"paste.save_dir", "XIBE_PASTE_SAVE_DIR", "Save pasted files in",
      "empty: ~/.xibe/paste/pasted",
-     Group::PasteFiles, Tier::Advanced, Type::Text, &paste_cfg::Config::save_dir},
+     Group::PasteFiles, Tier::Advanced, Type::Text, &paste_cfg::Config::save_dir,
+     0.0, 1.0, 0.05, "", "", "", TextKind::Dir},
     {"paste.socket", "XIBE_PASTE_SOCKET", "Only this agent socket",
      "ask just this agent (a relay, a test); empty: find the forwarded ones",
-     Group::PasteExpert, Tier::Advanced, Type::Text, &paste_cfg::Config::socket},
+     Group::PasteExpert, Tier::Advanced, Type::Text, &paste_cfg::Config::socket,
+     0.0, 1.0, 0.05, "", "", "", TextKind::File},
 });
 
 inline constexpr int kCount = static_cast<int>(kSettings.size());
@@ -464,6 +488,23 @@ consteval bool ranges_sane() {
 consteval bool enums_have_options() {
     for (const auto& s : kSettings)
         if (s.type == Type::Enum && s.options.empty()) return false;
+    return true;
+}
+
+consteval std::size_t pipe_fields(std::string_view s) {
+    std::size_t n = 1;
+    for (char c : s) n += c == '|' ? 1u : 0u;
+    return n;
+}
+// Labels and hints, when given, name every option once and only Enum rows
+// have them; only Text rows have a path kind.
+consteval bool option_text_lines_up() {
+    for (const auto& s : kSettings) {
+        if (s.type != Type::Enum && (!s.labels.empty() || !s.hints.empty())) return false;
+        if (s.type != Type::Text && s.text_kind != TextKind::Plain) return false;
+        if (!s.labels.empty() && pipe_fields(s.labels) != pipe_fields(s.options)) return false;
+        if (!s.hints.empty() && pipe_fields(s.hints) != pipe_fields(s.options)) return false;
+    }
     return true;
 }
 
@@ -587,6 +628,7 @@ static_assert(ids_unique(),        "duplicate setting id");
 static_assert(envs_unique(),       "duplicate env var name");
 static_assert(ranges_sane(),       "a numeric row has an empty or inverted range");
 static_assert(enums_have_options(),"an Enum row has no options");
+static_assert(option_text_lines_up(), "an Enum row's labels or hints don't match its options");
 static_assert(slots_match_types(), "a row's slot type disagrees with its Type");
 static_assert(ids_namespaced(),    "setting ids must be namespaced, and the "
                                   "prefix must match the slot's owner");
@@ -707,22 +749,33 @@ inline void add_row(form::Builder& b, const C& cfg, const EnvSnapshot& env, cons
                 break;
             }
             case Type::Enum: {
-                std::vector<std::string> opts;
-                std::string_view rest = d.options;
-                while (!rest.empty()) {
-                    const auto bar = rest.find('|');
-                    opts.emplace_back(rest.substr(0, bar));
-                    if (bar == std::string_view::npos) break;
-                    rest.remove_prefix(bar + 1);
+                const auto split = [](std::string_view rest) {
+                    std::vector<std::string> out;
+                    while (!rest.empty()) {
+                        const auto bar = rest.find('|');
+                        out.emplace_back(rest.substr(0, bar));
+                        if (bar == std::string_view::npos) break;
+                        rest.remove_prefix(bar + 1);
+                    }
+                    return out;
+                };
+                auto opts = split(d.options);
+                if (d.labels.empty()) {
+                    b.choice(id, label, opts, {}, get(cfg, d), help, split(d.hints));
+                } else {
+                    b.choice(id, label, split(d.labels), std::move(opts), get(cfg, d), help,
+                             split(d.hints));
                 }
-                b.choice(id, label, opts, {}, get(cfg, d), help);
                 break;
             }
             case Type::Text:
                 // Free text: the value is the user's own string, verbatim.
                 // Normalising happens where it is USED (web_search_cfg), so the
                 // row shows exactly what was typed.
-                b.text(id, label, get(cfg, d), help);
+                if (d.text_kind == TextKind::Plain)
+                    b.text(id, label, get(cfg, d), help);
+                else
+                    b.path(id, label, get(cfg, d), help, d.text_kind == TextKind::Dir);
                 break;
         }
 
@@ -760,6 +813,8 @@ inline bool read_row(C& cfg, const SettingDef& d, const form::Field& row) {
         else if constexpr (std::is_same_v<T, form::field::Choice>)
             return set(cfg, d, std::string{v.id()});
         else if constexpr (std::is_same_v<T, form::field::Text>)
+            return set(cfg, d, v.value);
+        else if constexpr (std::is_same_v<T, form::field::Path>)
             return set(cfg, d, v.value);
         else
             return false;

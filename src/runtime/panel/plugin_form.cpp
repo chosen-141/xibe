@@ -16,14 +16,14 @@ struct KindInfo {
     const char* hint;
 };
 constexpr KindInfo kKinds[] = {
-    {kKindStdio,       "stdio (spawn a command)",
-     "launch a local MCP server process"},
-    {kKindHttp,        "http (remote MCP)",
-     "connect to a Streamable-HTTP MCP server"},
-    {kKindSse,         "sse (remote MCP, legacy)",
-     "connect to an SSE MCP server"},
-    {kKindPassthrough, "passthrough (proxy tools)",
-     "execute tools a proxy/gateway advertises, via POST to a URL"},
+    {kKindStdio,       "Local command (stdio)",
+     "launch a local MCP server process, e.g. npx or uvx"},
+    {kKindHttp,        "Remote server (HTTP)",
+     "connect to a Streamable-HTTP MCP server by URL"},
+    {kKindSse,         "Remote server (SSE, legacy)",
+     "connect to an older SSE MCP server by URL"},
+    {kKindPassthrough, "Proxy tools (passthrough)",
+     "run tools a proxy or gateway advertises by POSTing to a URL"},
 };
 
 [[nodiscard]] const KindInfo& kind_info(const std::string& id) {
@@ -67,48 +67,54 @@ form::Form build_form(const PluginFormInputs& in) {
             hints.emplace_back(k.hint);
         }
         b.choice(kKind, "Kind", std::move(labels), std::move(ids),
-                 kind_info(in.kind).id, {}, std::move(hints));
+                 kind_info(in.kind).id, "how xibe reaches this server",
+                 std::move(hints));
         if (!add)
-            b.lock("transport is identity — remove and re-add to change it");
+            b.lock("the transport is fixed — remove and re-add to change it");
     }
 
     // ── Identity ───────────────────────────────────────────────────
     if (add) {
         b.text(kName, "Name", in.name,
-               "letters, digits, _ - : (this is the mcp.json key)");
+               "letters, digits, _ - : — e.g. github (its key in mcp.json)");
     }
 
     // ── Kind-specific transport rows ───────────────────────────────
     if (in.kind == kKindStdio) {
         b.text(kCommand, "Command", in.command,
-               "executable to spawn (searched on PATH)");
+               "program to run, found on PATH — e.g. npx");
         b.text(kArgs, "Arguments", in.args,
-               "space-separated; quoting is not shell — one token per arg");
+               "separated by spaces, no shell quoting — e.g. -y @scope/server");
     } else if (in.kind == kKindPassthrough) {
         b.text(kUrl, "URL", in.url,
-               "calls POST their args JSON here; the body is the result");
+               "each call POSTs its arguments as JSON here — e.g. "
+               "https://gateway.local/tools");
         if (add) {
             b.text(kTools, "Tools", in.tools,
-                   "comma-separated tool names the proxy advertises");
+                   "tool names the proxy advertises, separated by commas");
         }
-        b.toggle(kAdvertise, "Advertise on the wire", in.advertise,
-                 "off = proxy owns the schema (usual); on = xibe "
-                 "advertises it too");
     } else {   // http / sse
         b.text(kUrl, "URL", in.url,
-               "http(s)://host[:port]/path of the MCP endpoint");
+               "the server's MCP endpoint — e.g. https://example.com/mcp");
     }
 
     // ── Scope + provenance ─────────────────────────────────────────
     if (add) {
-        b.toggle(kScopeProject, "Project-scoped", in.project,
-                 "write to ./.xibe/mcp.json instead of your user config");
+        b.choice(kScopeProject, "Save to",
+                 {"User config", "This project"},
+                 {kScopeUser, kScopeProjectId},
+                 in.project ? kScopeProjectId : kScopeUser,
+                 "which mcp.json gets the new entry",
+                 {"your own mcp.json — available in every project",
+                  "./.xibe/mcp.json — shared with this project only"});
     } else {
         b.header("Where it lives");
-        b.text("scope_ro", "Scope", in.scope_label, {});
-        b.lock("provenance");
-        b.path("file_ro", "Config file", in.config_file, {});
-        b.lock("edit via Save below — this row is the address");
+        b.text("scope_ro", "Scope", in.scope_label,
+               "which config this entry was loaded from");
+        b.lock("set when the server was added");
+        b.text("file_ro", "Config file", in.config_file,
+               "Save changes writes back to this file");
+        b.lock("the mcp.json this entry is read from");
     }
 
     // ── Detail-mode: enabled + tools ───────────────────────────────
@@ -129,7 +135,7 @@ form::Form build_form(const PluginFormInputs& in) {
     }
 
     // ── Actions ────────────────────────────────────────────────────
-    b.header("");
+    b.spacer();
     if (!add && in.untrusted) {
         b.action(kApprove, "Approve this server",
                  "records a hash of this exact spec; edits re-ask");

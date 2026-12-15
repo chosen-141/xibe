@@ -46,10 +46,13 @@ std::vector<Item> general(const Model& m) {
     {
         Item i;
         i.primary   = "Permission profile";
-        i.secondary = std::string("current: ") +
-                      std::string(to_string(m.d.profile));
-        i.hint      = "Enter: cycle";
+        i.secondary = std::string(to_string(m.d.profile)) + " \xc2\xb7 "
+            + (m.d.profile == Profile::Write ? "runs every tool without asking"
+             : m.d.profile == Profile::Ask   ? "asks before writes and commands"
+                                             : "asks before every tool");
+        i.hint      = "Enter: next";
         i.action    = Action::CycleProfile;
+        i.control   = Item::Control::Cycle;
         out.push_back(std::move(i));
     }
     // Smart Mode.
@@ -74,7 +77,10 @@ std::vector<Item> general(const Model& m) {
     {
         Item i;
         i.primary   = "Proactive retrieval (RAG)";
-        i.secondary = "pre-turn context injection";
+        const auto& rag = m.d.persisted.rag;
+        std::string mode{store::to_string(rag.mode)};
+        for (auto& ch : mode) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        i.secondary = mode + " \xc2\xb7 " + std::string{store::describe(rag.mode)};
         i.hint      = "Enter: configure";
         i.action    = Action::OpenRag;
         out.push_back(std::move(i));
@@ -86,10 +92,12 @@ std::vector<Item> general(const Model& m) {
     {
         Item i;
         i.primary   = "Changes strip";
-        i.secondary = m.d.show_changes_strip ? "shown · one row above the composer"
-                                             : "hidden · ^R still reviews";
+        i.secondary = m.d.show_changes_strip ? "shown \xc2\xb7 one row above the composer"
+                                             : "hidden \xc2\xb7 ^R still reviews";
         i.hint      = "Enter: show / hide";
         i.action    = Action::ToggleChangesStrip;
+        i.control   = Item::Control::Switch;
+        i.on        = m.d.show_changes_strip;
         out.push_back(std::move(i));
     }
     // Chat names. Costs one cheap request per new chat and sends its first
@@ -101,16 +109,18 @@ std::vector<Item> general(const Model& m) {
         i.secondary = m.d.persisted.auto_title
             ? "automatic \xc2\xb7 the utility model names a chat after its first reply"
             : "first line \xc2\xb7 named after the first message";
-        i.hint      = "Enter: toggle";
+        i.hint      = "Enter: switch";
         i.action    = Action::ToggleAutoTitle;
+        i.control   = Item::Control::Cycle;
         out.push_back(std::move(i));
     }
     {
         Item i;
         i.primary   = "Auto-compact";
         i.secondary = compact_at_status(m.s, m.d.persisted.compact_at);
-        i.hint      = "Enter: cycle";
+        i.hint      = "Enter: next";
         i.action    = Action::CycleCompactAt;
+        i.control   = Item::Control::Cycle;
         out.push_back(std::move(i));
     }
     {
@@ -120,8 +130,10 @@ std::vector<Item> general(const Model& m) {
         i.secondary = m.d.persisted.commit_attribution
             ? "on \xc2\xb7 agent commits end with Co-authored-by: xibe (model)"
             : "off \xc2\xb7 agent commits look like yours";
-        i.hint      = "Enter: toggle";
+        i.hint      = "Enter: turn on / off";
         i.action    = Action::ToggleCommitAttribution;
+        i.control   = Item::Control::Switch;
+        i.on        = m.d.persisted.commit_attribution;
         out.push_back(std::move(i));
     }
     {
@@ -132,8 +144,10 @@ std::vector<Item> general(const Model& m) {
         i.secondary = m.d.persisted.keep_retrying
             ? "on \xc2\xb7 temporary errors and rate limits retry until Esc"
             : "off \xc2\xb7 gives up after 6 tries (about 90 s)";
-        i.hint      = "Enter: toggle";
+        i.hint      = "Enter: turn on / off";
         i.action    = Action::ToggleKeepRetrying;
+        i.control   = Item::Control::Switch;
+        i.on        = m.d.persisted.keep_retrying;
         out.push_back(std::move(i));
     }
     {
@@ -142,8 +156,10 @@ std::vector<Item> general(const Model& m) {
         i.secondary = m.d.persisted.questions
             ? "on \xc2\xb7 the agent may stop to ask you to pick between options"
             : "off \xc2\xb7 the agent decides, or asks in plain text";
-        i.hint      = "Enter: toggle";
+        i.hint      = "Enter: turn on / off";
         i.action    = Action::ToggleQuestions;
+        i.control   = Item::Control::Switch;
+        i.on        = m.d.persisted.questions;
         out.push_back(std::move(i));
     }
     {
@@ -165,8 +181,9 @@ std::vector<Item> general(const Model& m) {
                               "the model searches for the rest";
                 break;
         }
-        i.hint      = "Enter: cycle";
+        i.hint      = "Enter: next";
         i.action    = Action::CycleToolLoading;
+        i.control   = Item::Control::Cycle;
         out.push_back(std::move(i));
     }
     {
@@ -191,8 +208,9 @@ std::vector<Item> general(const Model& m) {
                 i.secondary = "full \xc2\xb7 every built-in tool on every request";
                 break;
         }
-        i.hint   = "Enter: cycle";
+        i.hint   = "Enter: next";
         i.action = Action::CycleToolProfile;
+        i.control = Item::Control::Cycle;
         out.push_back(std::move(i));
     }
     {
@@ -204,8 +222,9 @@ std::vector<Item> general(const Model& m) {
         i.secondary = v == "off"     ? "silent \xc2\xb7 the agent checks on them itself"
                     : v == "message" ? "note \xc2\xb7 a finished job posts its result; you decide"
                                      : "react \xc2\xb7 a finished job starts a turn so the agent follows up";
-        i.hint   = "Enter: cycle";
+        i.hint   = "Enter: next";
         i.action = Action::CycleBackgroundNotify;
+        i.control = Item::Control::Cycle;
         out.push_back(std::move(i));
     }
     // Appearance. A pane, not rows: it is grouped and has its own theme
@@ -238,6 +257,13 @@ std::vector<Item> general(const Model& m) {
         // from the enum, so this row cannot disagree with the startup banner.
         std::string st = sb::describe_state();
         if (const auto c = st.find(": "); c != std::string::npos) st = st.substr(c + 2);
+        // The row's value is the state word; the reason ("the kernel offers
+        // neither landlock nor ...") is the pane's subtitle. Left whole, it
+        // squeezed the label itself down to "San…".
+        if (const auto c = st.find_first_of(",("); c != std::string::npos && c > 0) {
+            st = st.substr(0, c);
+            while (!st.empty() && st.back() == ' ') st.pop_back();
+        }
         if (!sb::is_active()) {
             i.secondary = st + " \xc2\xb7 commands run unconfined";
         } else if (sb::config_enforceable()) {

@@ -29,9 +29,11 @@ inline constexpr const char* kCommand     = "command";
 inline constexpr const char* kArgs        = "args";
 inline constexpr const char* kUrl         = "url";
 inline constexpr const char* kTools       = "tools";      // passthrough names
-inline constexpr const char* kAdvertise   = "advertise";  // passthrough
 inline constexpr const char* kEnabled     = "enabled";
-inline constexpr const char* kScopeProject= "scope_project";  // add mode only
+inline constexpr const char* kScopeProject= "scope_project";  // add mode only: "Save to"
+// Option ids of the "Save to" choice.
+inline constexpr const char* kScopeUser      = "user";
+inline constexpr const char* kScopeProjectId = "project";
 inline constexpr const char* kSave        = "save";
 inline constexpr const char* kApprove     = "approve";
 inline constexpr const char* kRemove      = "remove";
@@ -67,7 +69,6 @@ struct PluginFormInputs {
     std::string args;                // space-joined for the text row
     std::string url;
     std::string tools;               // passthrough: comma-joined names
-    bool        advertise = false;   // passthrough: advertise on the wire too
 
     // Detail-mode state.
     bool        enabled   = true;    // !disabled in config

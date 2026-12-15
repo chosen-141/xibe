@@ -118,12 +118,12 @@ Text is shown [at a steady pace](clip:smooth-streaming), so a reply that arrives
 | Background | auto / dark / light |
 | Density | [compact](clip:density-compact) (10 rows) / normal (14) / roomy (20) / [tall](clip:density-tall) (28): how tall panels get |
 | Shape | [stroke](clip:shape-stroke) / [fill](clip:shape-fill): lines or filled panels ([below](#shape)) |
-| Thinking animation | [thirty-seven styles](clip:thinking-tape) for the row above the composer ([below](#thinking-animation)) |
 | [Prose width](clip:prose-width) | 0–200 columns (0 = no cap) |
 | [Compact turns](clip:compact-turns) | on / off |
 | Thread preview | [on](clip:thread-list) / [off](clip:thread-preview-off): the card above the [[Ctrl+J]] list showing the highlighted thread |
 | Codex & Claude sessions | on / off: list [those sessions](/docs/switching) in [[Ctrl+J]] |
 | Motion | [full](clip:smooth-streaming) / reduced / [off](clip:motion-off) |
+| Thinking animation | [thirty-seven styles](clip:thinking-tape) for the row above the composer ([below](#thinking-animation)) |
 | Scrollback | auto / tiny / small / big / full: how much history is redrawn on open and resize ([below](#scrollback)) |
 | Syntax highlighting | [on](clip:syntax-on) / [off](clip:syntax-off) |
 | Tool output | [collapsed](clip:tool-output-collapsed) / [preview](clip:tool-output-preview) / [full](clip:tool-output-full) |

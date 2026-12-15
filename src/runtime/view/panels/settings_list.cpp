@@ -280,6 +280,25 @@ Element settings_list_panel(const Model& m) {
         }
         row.trailing       = it.secondary;
         row.trailing_style = fg_dim(muted);
+        // A value row: the value on the row, in the accent (a cycle framed
+        // ‹ › since ←/→ step it), a switch's mark ◉/○ as its badge, and
+        // what the value does under the row while it is focused.
+        if (it.control != se::Item::Control::None && !it.indented) {
+            const auto cut = it.secondary.find(ui::mark::sep);
+            const std::string value = it.secondary.substr(0, cut);
+            const std::string what  = cut == std::string::npos
+                ? std::string{} : it.secondary.substr(cut + std::string_view{ui::mark::sep}.size());
+            if (it.control == se::Item::Control::Switch) {
+                row.badge       = it.on ? ui::mark::selected : ui::mark::off;   // ◉ / ○
+                row.badge_style = fg_of(it.on ? success : muted);
+                row.trailing    = value;
+            } else {
+                row.trailing = std::string{ui::mark::chevron_back} + " " + value + " "
+                             + ui::mark::chevron;   // ‹ value ›
+            }
+            row.trailing_style = fg_of(it.control == se::Item::Control::Switch && !it.on ? muted : highlight);
+            if (i == o->index && !what.empty()) row.help = what;
+        }
         // Pinned reads as a state, not a footnote: the accent colour, like
         // other \"this is set\" marks in the panes.
         if (it.indented && it.pinned && !it.inactive) row.trailing_style = fg_of(highlight);
@@ -334,7 +353,13 @@ Element settings_list_panel(const Model& m) {
         // the helper exists to prevent. Conditional verbs stay conditional.
         std::vector<Hint> keys{{ui::mark::updown, "move", 5},
                                {ui::mark::enter, "act", 5}};
-        if (o->concern == se::Category::General) keys.push_back({"type", "search", 4});
+        if (o->concern == se::Category::General) {
+            const bool value_row = o->index >= 0 && o->index < static_cast<int>(rows.size())
+                && rows[static_cast<std::size_t>(o->index)].control != se::Item::Control::None
+                && !se::is_search(*o);
+            if (value_row) keys.push_back({ui::mark::leftright, "change", 5});
+            keys.push_back({"type", "search", 4});
+        }
         if (o->concern == se::Category::Plugins) {
             // Only keys that do something on THIS row.
             const se::Item* cur = (o->index >= 0 && o->index < static_cast<int>(rows.size()))

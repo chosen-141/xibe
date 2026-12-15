@@ -240,11 +240,14 @@ std::string describe_running(const HostFacts& facts) {
         return "sandboxing is OFF (--sandbox off) \xc2\xb7 nothing below is enforced";
     if (!facts.sandbox_active)
         return "no sandbox \xc2\xb7 commands run unconfined";
+    // "enforcing" is the word the subtitle owes the user: the engine name
+    // alone does not say whether the rows below are in force.
 #if MAYA_OS_WINDOWS
     // landlock/seccomp/cgroup2 are linux words; name what windows puts up.
-    return "claybin \xc2\xb7 appcontainer \xc2\xb7 job limits \xc2\xb7 mitigation policies";
+    return "claybin enforcing \xc2\xb7 appcontainer \xc2\xb7 job limits \xc2\xb7 "
+           "mitigation policies";
 #else
-    return "claybin \xc2\xb7 landlock abi " + std::to_string(facts.landlock_abi) +
+    return "claybin enforcing \xc2\xb7 landlock abi " + std::to_string(facts.landlock_abi) +
            " \xc2\xb7 seccomp \xc2\xb7 cgroup2";
 #endif
 }
@@ -254,7 +257,7 @@ form::Form build_sandbox_form(const sandbox_cfg::Config& cfg,
     const bool claybin_available = facts.claybin_available;
     const std::uint32_t landlock_abi = facts.landlock_abi;
     form::Form form;
-    form.title = "Sandbox";
+    form.title = " Sandbox ";
 
     // One engine: claybin. Every row below works only when the host can
     // start it.
@@ -280,9 +283,11 @@ form::Form build_sandbox_form(const sandbox_cfg::Config& cfg,
         case EngineStatus::InForce:
             break;   // selection matches reality; nothing to disclaim
         case EngineStatus::AppliesOnRestart:
-            form.subtitle += "  \xc2\xb7  selected: ";
+            // There is no engine row to have "selected" from any more, so
+            // say what will happen rather than naming a selection.
+            form.subtitle += "  \xc2\xb7  ";
             form.subtitle += sandbox_cfg::to_string(cfg.backend);
-            form.subtitle += " (applies on restart)";
+            form.subtitle += " enforces this policy after a restart";
             break;
         case EngineStatus::CannotStart:
             form.subtitle += "  \xc2\xb7  claybin cannot start here";
@@ -307,7 +312,7 @@ form::Form build_sandbox_form(const sandbox_cfg::Config& cfg,
     // Hardened stops the pane claiming Hardened. Selecting it is a no-op by
     // construction (apply_posture returns the config untouched).
     const auto posture = sandbox_cfg::detect_posture(cfg);
-    form.fields.push_back(header("Posture \xe2\x80\x94 a preset for every row below"));
+    form.fields.push_back(header("Posture"));
     form.fields.push_back(choice(
         kSbPosture, "Preset",
         // Say what the control IS before what it costs. "Posture" was a word
@@ -320,26 +325,24 @@ form::Form build_sandbox_form(const sandbox_cfg::Config& cfg,
         {"permissive", "balanced", "hardened", "airgapped", "custom"},
         static_cast<int>(posture),
         {"mount walls only \xc2\xb7 no syscall filter, no limits \xc2\xb7 for a "
-         "toolchain that breaks under one",
-         "the default \xc2\xb7 network on, compiler syscall profile, fork-bomb cap",
-         "every wall claybin can build \xc2\xb7 limits a real build still survives",
-         "hardened + no network \xc2\xb7 nothing can send your code anywhere",
-         "not a preset \xc2\xb7 what the pane shows once you edit a row yourself"}));
+         "toolchain that breaks under anything tighter",
+         "the default \xc2\xb7 network through the proxy, compiler syscall profile, "
+         "fork-bomb cap",
+         "every wall the engine can build \xc2\xb7 limits a real build still "
+         "survives \xc2\xb7 an unusual tool may be refused",
+         "hardened + no network \xc2\xb7 nothing can send your code anywhere, "
+         "and nothing can download either",
+         "not a preset \xc2\xb7 what this row shows once you edit a row yourself"}));
 
     // ── Filesystem ───────────────────────────────────────────────────────
-    // These four are the rows bwrap CAN honour: scope, extra reads and extra
-    // writes are all binds, and a mask is a bind of an empty file over the
-    // path. So they stay live on both backends -- gating them would be a lie
-    // in the other direction.
-    //
-    // Masked was locked under bwrap until the bwrap path learned to emit
-    // masks; it applied none at all, so the row configured nothing. Both
-    // backends honour it now (see build_bwrap_argv).
+    // bwrap is gone, so every wall here is claybin's: when it cannot start,
+    // commands run unconfined and these rows configure nothing. Locked with
+    // the reason, like every other row, rather than left looking live.
     form.fields.push_back(header("Filesystem"));
     form.fields.push_back(choice(
         kSbFsScope, "Readable scope",
-        "what a command can READ. the workspace is always readable and "
-        "writable; this is everything else.",
+        "what a command can read outside the workspace (the workspace is "
+        "always readable and writable)",
         {"toolchain", "minimal", "host-readable"},
         static_cast<int>(cfg.fs_scope),
         {"/usr, /bin, /lib, /etc + ~/.cargo, ~/.npm and friends \xc2\xb7 what a "
@@ -359,37 +362,116 @@ form::Form build_sandbox_form(const sandbox_cfg::Config& cfg,
                  std::string{i18n::t("sandbox.help.deny_paths")},
                  cfg.deny_paths.size(), "path"));
 
+    // How deep to hunt for credential FILES by name (.env, id_rsa, *.pem).
+    // Next to Masked because it feeds the same mask list.
+    //
+    // A cost row, unusually: every level is more stat() calls on every spawn,
+    // and the sweep runs in the latency path of each shell command. Saying so
+    // is better than picking a number and hiding the trade.
+    form.fields.push_back(
+        number(kSbMaskDepth, std::string{i18n::t("sandbox.scan_depth")},
+               std::string{i18n::t("sandbox.help.scan_depth")},
+               static_cast<std::int64_t>(cfg.mask_scan_depth), 0, 8));
+    if (!claybin_live)
+        for (const auto id : {kSbFsScope, kSbReadPaths, kSbWritePaths, kSbDenyPaths,
+                              kSbMaskDepth})
+            lock_row(form, id, why_locked);
+
+    // ── Environment ──────────────────────────────────────────────────────
+    // What a command can learn about your machine without opening a file:
+    // the variables it inherits, and the host name.
+    form.fields.push_back(header("Environment"));
+    form.fields.push_back(choice(
+        kSbEnvScope, "Environment variables",
+        "which of your variables a command can see \xc2\xb7 a token exported in "
+        "your shell rc is reachable through here, not through a file",
+        {"toolchain", "essential", "host"},
+        static_cast<int>(cfg.env_scope),
+        {"basics + toolchains (CARGO_*, GOPATH) \xc2\xb7 tokens dropped",
+         "basics only \xc2\xb7 PATH, HOME, locale, temp \xc2\xb7 a build that reads "
+         "CARGO_HOME or JAVA_HOME may fail",
+         "all of them \xc2\xb7 exported tokens included"}));
+    form.fields.push_back(
+        list_row(kSbEnvKeep, "Custom variables",
+                 cfg.env_scope == sandbox_cfg::EnvScope::Host
+                     ? std::string{"unused while Environment variables is host "
+                                   "\xc2\xb7 every variable already passes"}
+                     : std::string{"extra names to pass through \xc2\xb7 e.g. "
+                                   "MKLROOT, ANDROID_HOME"},
+                 cfg.env_keep.size(), "name"));
+
+    // Hostname. NOT a containment control, and the help says so rather than
+    // letting it sit among the walls looking like one -- the guest cannot
+    // escalate either way. It is here because the real host name leaks into
+    // build output and test snapshots, which makes those non-reproducible.
+    form.fields.push_back(toggle(
+        kSbFakeHost, "Hide hostname",
+        "privacy and reproducibility, not a wall",
+        cfg.fake_hostname,
+        "on: commands see `sandbox` instead of your machine name",
+        "off: the real host name appears in build output and any snapshot "
+        "that records it"));
+    for (const auto id : {kSbEnvScope, kSbEnvKeep, kSbFakeHost})
+        if (!claybin_live) lock_row(form, id, why_locked);
+#if !MAYA_OS_LINUX
+    // A per-command host name needs a UTS namespace, which only Linux has.
+    // Elsewhere the switch would sit there doing nothing.
+    if (claybin_live)
+        lock_row(form, kSbFakeHost, "only Linux can give a command its own host name");
+#endif
+
     // ── Network ──────────────────────────────────────────────────────────
     form.fields.push_back(header("Network"));
+    // Per-port needs landlock abi 4 on Linux, seatbelt endpoint filters on
+    // macOS. A host without it can still do full and none, so the row stays
+    // live and `ports` is simply not offered -- locking the whole row hid two
+    // working choices to avoid one broken one. A config already on `ports`
+    // keeps the option so the row can show it; the hint and the footer's
+    // unenforceable list say it will not hold.
+    const bool offer_ports =
+        facts.per_port_net || cfg.net_mode == sandbox_cfg::NetMode::Ports;
+    const std::string ports_hint = facts.per_port_net
+        ? (landlock_abi >= 10
+               ? std::string{"only outgoing TCP and UDP to the ports below \xc2\xb7 "
+                             "list 53 or name lookup fails \xc2\xb7 no listening sockets"}
+               : landlock_abi > 0
+                   ? std::string{"only outgoing TCP to the ports below \xc2\xb7 UDP "
+                                 "(DNS too) is not filtered on this kernel"}
+                   : std::string{"only outgoing connections to the ports below \xc2\xb7 "
+                                 "no listening sockets"})
+        : landlock_abi > 0
+            ? "not enforceable here \xc2\xb7 needs landlock abi 4, host has " +
+                  std::to_string(landlock_abi)
+            : std::string{"not enforceable here \xc2\xb7 this host cannot filter "
+                          "network by port"};
+    std::vector<std::string> net_labels{"full", "none"};
+    std::vector<std::string> net_hints{
+        "through xibe's proxy \xc2\xb7 git push and npm install work, and so does "
+        "exfiltration \xc2\xb7 narrow it with Allowed hosts",
+        "no network at all \xc2\xb7 installs, fetches and pushes fail"};
+    if (offer_ports) {
+        net_labels.emplace_back("ports");
+        net_hints.push_back(ports_hint);
+    }
     form.fields.push_back(choice(
         kSbNetMode, "Access",
-        "whether a command can reach the network at all.",
-        {"full", "none", "ports"}, static_cast<int>(cfg.net_mode),
-        {"shares the host network \xc2\xb7 git push and npm install work, and so "
-         "does exfiltration",
-         "an empty network namespace \xc2\xb7 nothing can connect out",
-         "only outgoing TCP to the ports below \xc2\xb7 DNS and other UDP are "
-         "not filtered \xc2\xb7 no listening sockets \xc2\xb7 needs landlock abi 4+"}));
-    // Per-port needs landlock abi 4 on Linux, seatbelt endpoint filters on
-    // macOS. Without it, say so rather than accept a setting that does nothing.
+        "whether a command can reach the network, and how",
+        std::move(net_labels), static_cast<int>(cfg.net_mode),
+        std::move(net_hints)));
     if (!claybin_live)
         lock_row(form, kSbNetMode, why_locked);
-    else if (!facts.per_port_net)
-        lock_row(form, kSbNetMode,
-                 landlock_abi > 0
-                     ? "per-port needs landlock abi 4, host has " +
-                           std::to_string(landlock_abi)
-                     : std::string{"this host cannot filter network by port"});
 
     // Only where they mean something: ports under `ports`, hosts under
     // `full` and `ports`. Changing Access rebuilds the form, so a row
     // reappears the moment its mode is picked; the lists live in the config,
     // so hiding a row loses nothing.
-    if (cfg.net_mode == sandbox_cfg::NetMode::Ports)
+    if (cfg.net_mode == sandbox_cfg::NetMode::Ports) {
         form.fields.push_back(
             list_row(kSbPorts, std::string{i18n::t("sandbox.ports")},
                      std::string{i18n::t("sandbox.help.ports")},
                      cfg.allow_ports.size(), "port"));
+        if (!claybin_live) lock_row(form, kSbPorts, why_locked);
+    }
 
     // Allowed hosts: the name allowlist for Access = full, enforced by the
     // sandbox proxy. Shown under ports too, so a list carried over is visible.
@@ -404,17 +486,23 @@ form::Form build_sandbox_form(const sandbox_cfg::Config& cfg,
                 p.placeholder = "any public host \xc2\xb7 Enter to restrict";
                 return p;
             }();
+        // Under ports the list is carried, not enforced: the proxy that
+        // filters by name only runs under full. A live-looking row there would
+        // be an editable setting that does nothing, so it is a report.
         if (cfg.net_mode == sandbox_cfg::NetMode::Ports)
-            form.fields.back().help = "unused while Access is ports \xc2\xb7 set Access to full "
-                                      "to filter by name";
+            lock_row(form, kSbHosts, "names are filtered only while Access is full");
+        else if (!claybin_live)
+            lock_row(form, kSbHosts, why_locked);
     }
 
-    // ── Syscalls ─────────────────────────────────────────────────────────
-    form.fields.push_back(header("Syscalls"));
+    // ── Processes ────────────────────────────────────────────────────────
+    // What a running command may do to the kernel and to other processes:
+    // the syscall filter, memory protection, inherited handles and IPC.
+    form.fields.push_back(header("Processes"));
     form.fields.push_back(choice(
-        kSbSyscalls, "Filter",
-        "which syscalls a command may make. the filter also decides ptrace and "
-        "kill at runtime rather than killing the process.",
+        kSbSyscalls, "Syscall filter",
+        "which kernel calls a command may make \xc2\xb7 ptrace and kill are "
+        "decided at runtime instead of killing the process",
         {"off", "compiler", "strict"}, static_cast<int>(cfg.syscall_mode),
         {"no filter, and no ptrace/kill supervision either",
          "denies ptrace, mount, unshare, bpf and filters clone flags \xc2\xb7 "
@@ -439,50 +527,15 @@ form::Form build_sandbox_form(const sandbox_cfg::Config& cfg,
     // too (and Strict's MDWE), so a JVM can run without dropping the filter.
     if (!claybin_live) lock_row(form, kSbWxProtect, why_locked);
 
-    // ── Resources ─────────────────────────────────────────────────────
-    // All four are cgroup2 (with rlimit as a backstop for memory/procs), and
-    // xibe passes bwrap no cgroup at all. These were the rows the pane
-    // shipped UNGATED -- they rendered live under bwrap and enforced nothing,
-    // which is the exact failure this pane exists to prevent.
-    form.fields.push_back(header("Resources"));
-    form.fields.push_back(
-        number(kSbMemoryMb, std::string{i18n::t("sandbox.memory")},
-               std::string{i18n::t("sandbox.help.memory")},
-               static_cast<std::int64_t>(cfg.memory_mb), 0, 131072));
-    form.fields.push_back(
-        number(kSbMaxProcs, std::string{i18n::t("sandbox.procs")},
-               std::string{i18n::t("sandbox.help.procs")},
-               static_cast<std::int64_t>(cfg.max_procs), 0, 65536));
-    form.fields.push_back(
-        number(kSbCpuPercent, "CPU (%)", "0 = no cap \xc2\xb7 100 = one core",
-               static_cast<std::int64_t>(cfg.cpu_percent), 0, 1600));
-    form.fields.push_back(
-        number(kSbTmpMb, "/tmp size (MB)",
-               "a runaway build hits ENOSPC inside the sandbox "
-               "instead of filling host RAM",
-               static_cast<std::int64_t>(cfg.tmp_mb), 16, 65536));
-    form.fields.push_back(
-        number(kSbOpenFiles, "Open files",
-               "0 = no cap \xc2\xb7 a leak exhausts the host's file table "
-               "without ever forking, so Processes does not bound it",
-               static_cast<std::int64_t>(cfg.max_open_files), 0, 1048576));
-    form.fields.push_back(
-        number(kSbCpuSecs, "CPU seconds",
-               "0 = no cap \xc2\xb7 total compute, so a process that sleeps "
-               "forever is untouched",
-               static_cast<std::int64_t>(cfg.cpu_secs), 0, 86400));
-    form.fields.push_back(
-        number(kSbWallClock, "Wall clock (s)",
-               "0 = no cap \xc2\xb7 elapsed time, enforced by the sandbox \xc2\xb7 "
-               "still applies to a child that ignores SIGTERM",
-               static_cast<std::int64_t>(cfg.wall_clock_secs), 0, 86400));
-    if (!claybin_live)
-        for (const auto id : {kSbMemoryMb, kSbMaxProcs, kSbCpuPercent, kSbTmpMb,
-                              kSbOpenFiles, kSbCpuSecs, kSbWallClock})
-            lock_row(form, id, why_locked);
+    form.fields.push_back(toggle(
+        kSbCloseFds, "Close inherited files",
+        "an open file handed down from xibe is access the sandbox cannot take back",
+        cfg.close_inherited_fds,
+        "on: the command starts with only stdin, stdout and stderr",
+        "off: it inherits xibe's open files \xc2\xb7 a handle to a masked "
+        "file still reads it"));
+    if (!claybin_live) lock_row(form, kSbCloseFds, why_locked);
 
-    // ── Hardening ─────────────────────────────────────────────────────
-    form.fields.push_back(header("Hardening"));
     form.fields.push_back(toggle(
         kSbScopeIpc, "Scope IPC",
         "abstract unix sockets and cross-boundary signals \xc2\xb7 these ignore "
@@ -505,64 +558,68 @@ form::Form build_sandbox_form(const sandbox_cfg::Config& cfg,
             t->on = facts.ipc_scoped;
     }
 
-    form.fields.push_back(toggle(
-        kSbCloseFds, "Close inherited fds",
-        "an inherited descriptor is authority the sandbox cannot revoke",
-        cfg.close_inherited_fds,
-        "on: the command starts with only stdin/stdout/stderr",
-        "off: it inherits xibe's open files \xc2\xb7 a handle to a masked "
-        "file still reads it"));
-    if (!claybin_live) lock_row(form, kSbCloseFds, why_locked);
-
-    // Hostname. NOT a containment control, and the help says so rather than
-    // letting it sit among the walls looking like one -- the guest cannot
-    // escalate either way. It is here because the real host name leaks into
-    // build output and test snapshots, which makes those non-reproducible.
-    form.fields.push_back(toggle(
-        kSbFakeHost, "Report hostname as `sandbox`",
-        "not a wall \xc2\xb7 a privacy and reproducibility setting",
-        cfg.fake_hostname,
-        "on: builds and test snapshots see `sandbox` instead of your "
-        "machine name",
-        "off: the real host name appears in build output and any snapshot "
-        "that records it"));
-    if (!claybin_live) lock_row(form, kSbFakeHost, why_locked);
-
-    // Which of the user's environment variables a command sees. A wall against
-    // the tokens people export in their shell rc, which no file mask sees.
-    form.fields.push_back(choice(
-        kSbEnvScope, "Environment variables",
-        "which of your variables a command can see",
-        {"toolchain", "essential", "host"},
-        static_cast<int>(cfg.env_scope),
-        {"basics + toolchains (CARGO_*, GOPATH) \xc2\xb7 tokens dropped",
-         "basics only \xc2\xb7 PATH, HOME, locale, temp",
-         "all of them \xc2\xb7 exported tokens included"}));
-    if (!claybin_live) lock_row(form, kSbEnvScope, why_locked);
+    // ── Limits ───────────────────────────────────────────────────────────
+    // cgroup2 on Linux (rlimit as a backstop), job objects on Windows -- both
+    // bound the whole process tree. macOS has only per-process rlimits, so a
+    // build that forks ten compilers gets ten times the budget; the help says
+    // so rather than implying a tree-wide cap.
+#if MAYA_OS_APPLE
+    const std::string per_process{" \xc2\xb7 on macOS this applies per process, "
+                                  "not to the whole command"};
+#else
+    const std::string per_process;
+#endif
+    form.fields.push_back(header("Limits"));
     form.fields.push_back(
-        list_row(kSbEnvKeep, "Custom variables",
-                 "additional variable names \xc2\xb7 MKLROOT, ANDROID_HOME",
-                 cfg.env_keep.size(), "name"));
-    if (!claybin_live) lock_row(form, kSbEnvKeep, why_locked);
-
-    // How deep to hunt for credential FILES by name (.env, id_rsa, *.pem).
-    // Applies to both backends, because the sweep produces a path list and
-    // both know how to mask a path.
-    //
-    // A cost row, unusually: every level is more stat() calls on every spawn,
-    // and the sweep runs in the latency path of each shell command. Saying so
-    // is better than picking a number and hiding the trade.
+        number(kSbMemoryMb, std::string{i18n::t("sandbox.memory")},
+               std::string{i18n::t("sandbox.help.memory")} + per_process,
+               static_cast<std::int64_t>(cfg.memory_mb), 0, 131072));
     form.fields.push_back(
-        number(kSbMaskDepth, std::string{i18n::t("sandbox.scan_depth")},
-               std::string{i18n::t("sandbox.help.scan_depth")},
-               static_cast<std::int64_t>(cfg.mask_scan_depth), 0, 8));
+        number(kSbMaxProcs, std::string{i18n::t("sandbox.procs")},
+               std::string{i18n::t("sandbox.help.procs")} +
+#if MAYA_OS_APPLE
+                   " \xc2\xb7 on macOS this counts every process of your user",
+#else
+                   "",
+#endif
+               static_cast<std::int64_t>(cfg.max_procs), 0, 65536));
+    form.fields.push_back(
+        number(kSbCpuPercent, "CPU (% of one core)",
+               "0 = no cap \xc2\xb7 100 = one full core, 400 = four \xc2\xb7 a "
+               "tighter cap makes builds slower, not failed" + per_process,
+               static_cast<std::int64_t>(cfg.cpu_percent), 0, 1600));
+    form.fields.push_back(
+        number(kSbCpuSecs, "CPU time (seconds)",
+               "0 = no cap \xc2\xb7 total compute before the command is killed "
+               "\xc2\xb7 a process that sleeps uses none" + per_process,
+               static_cast<std::int64_t>(cfg.cpu_secs), 0, 86400));
+    form.fields.push_back(
+        number(kSbWallClock, "Time limit (seconds)",
+               "0 = no cap \xc2\xb7 elapsed time before the command is killed, "
+               "even one that ignores SIGTERM \xc2\xb7 too low kills long builds",
+               static_cast<std::int64_t>(cfg.wall_clock_secs), 0, 86400));
+    form.fields.push_back(
+        number(kSbOpenFiles, "Open files",
+               "0 = no cap \xc2\xb7 files a command may hold open at once \xc2\xb7 "
+               "too low and big builds fail with \"too many open files\"",
+               static_cast<std::int64_t>(cfg.max_open_files), 0, 1048576));
+    form.fields.push_back(
+        number(kSbTmpMb, "/tmp size (MB)",
+               "16 MB minimum, never unlimited \xc2\xb7 a runaway build fills "
+               "this instead of your RAM \xc2\xb7 too small and large builds fail "
+               "with \"no space left\"",
+               static_cast<std::int64_t>(cfg.tmp_mb), 16, 65536));
+    if (!claybin_live)
+        for (const auto id : {kSbMemoryMb, kSbMaxProcs, kSbCpuPercent, kSbTmpMb,
+                              kSbOpenFiles, kSbCpuSecs, kSbWallClock})
+            lock_row(form, id, why_locked);
 
     // The trust-handoff row goes LAST and under its own heading, because it is
     // not the same kind of control as the rest. Everything above confines the
     // process; this one governs what the agent may hand to the host to run
     // later -- the escape class in Pillar's July 2026 series, where the agent
     // never broke out and did not need to.
-    form.fields.push_back(header("Host Handoff"));
+    form.fields.push_back(header("Host handoff"));
     form.fields.push_back(choice(
         kSbHandoff, "Trusted files",
         "editor tasks, agent hooks, venv interpreters, shell init. the sandbox "
@@ -587,11 +644,11 @@ form::Form build_sandbox_form(const sandbox_cfg::Config& cfg,
         "on: fsmonitor, filters, sshCommand and credential helpers cannot be set",
         "off: the agent may point git at a program it runs on your next git command"));
     form.fields.push_back(toggle(
-        kSbGitPinDirs, "Pin git dirs",
-        "each .git is a mount point, so `mv .git` cannot carry the guards above off",
+        kSbGitPinDirs, "Pin .git folders",
+        "each .git stays where it is, so `mv .git` cannot carry the guards above off",
         cfg.git_pin_dirs,
-        "on: renaming or moving a git dir fails",
-        "off: a git dir can be moved out from under its read-only parts"));
+        "on: renaming or moving a .git folder fails",
+        "off: a .git folder can be moved out from under its read-only parts"));
     form.fields.push_back(toggle(
         kSbGitRepos, "Report new repositories",
         "a git dir created during a command, with a live hook or config targets",
@@ -915,7 +972,7 @@ SandboxListPane build_sandbox_list(std::string_view row_id, std::string title,
     const auto add_id = "e" + std::to_string(values.size());
     p.form.fields.push_back(list_add_row(add_id, kind));
 
-    p.form.title = p.title;
+    p.form.title = " " + p.title + " ";
     return p;
 }
 

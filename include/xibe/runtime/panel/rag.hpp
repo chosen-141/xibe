@@ -111,6 +111,11 @@ inline constexpr const char* kFieldTest      = "test";
 [[nodiscard]] rag::embed::EmbedConfig config_from_form(
     const rag::embed::EmbedConfig& base, const form::Form& f);
 
+// The pane's one-line state: the retrieval mode and what computes vectors.
+// Shared by build_form and the reducer's status refresh so they agree.
+[[nodiscard]] std::string subtitle_of(const rag::embed::EmbedConfig& c,
+                                      store::RagMode mode);
+
 // Read the mode row back.
 [[nodiscard]] store::RagMode mode_from_form(const form::Form& f,
                                             store::RagMode fallback);

@@ -1,8 +1,8 @@
-// rag_settings_view.cpp — the RAG mode picker overlay.
+// rag.cpp — the Retrieval pane (view).
 //
-// Three rows: On / First turn only / Off — how proactive (pre-turn) retrieval
-// behaves. The current mode is marked; Enter/Space selects. A deliberately
-// tiny pane: one decision, not a wall of toggles.
+// One form: when proactive retrieval runs, which embedder computes vectors
+// (and its endpoint or model file), then the retrieval pipeline knobs from
+// the settings registry. Pure adapter onto maya::Panel via form_config.
 
 #include "xibe/runtime/view/panels.hpp"
 
@@ -12,7 +12,6 @@
 #include "xibe/runtime/panel/rag.hpp"
 #include "panels_common.hpp"
 
-#include <maya/widget/xibe/panel.hpp>
 #include <maya/widget/xibe/panel.hpp>
 #include <maya/platform/io.hpp>
 

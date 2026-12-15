@@ -55,12 +55,55 @@ void add_all_registry_rows(form::Builder& b, const store::Settings& settings,
 
 } // namespace
 
+std::string subtitle_of(const eb::EmbedConfig& c, store::RagMode mode) {
+    // The pane answers two questions, so the summary names both: WHEN
+    // retrieval runs, and WHAT computes the vectors.
+    std::string s{store::to_string(mode)};
+    s += " \xc2\xb7 ";
+    if (c.backend == eb::Backend::Disabled) s += "keyword search only";
+    else if (c.backend == eb::Backend::Auto) s += "Auto embeddings \xc2\xb7 " + eb::describe(c);
+    else s += eb::describe(c);
+    return s;
+}
+
+namespace {
+
+// Rows whose value only matters under a sibling's setting are locked, with a
+// reason naming that sibling, rather than looking live and doing nothing.
+// read_rows skips locked rows, so the stored value survives until the
+// sibling makes it matter again. An env lock keeps its own (truer) reason.
+void lock_dependent_rows(form::Form& f, const store::RagConfig& rag) {
+    auto lock = [&](const char* id, const char* why) {
+        auto* row = f.find(id);
+        if (!row || row->locked) return;
+        row->locked = true;
+        row->locked_reason = why;
+    };
+    if (rag.fusion == "rrf") {
+        lock("rag.adaptive_fusion", "only used with Weighted blend fusion");
+    } else {
+        lock("rag.dense_weight", "only used with Rank fusion (RRF)");
+        lock("rag.bm25_weight",  "only used with Rank fusion (RRF)");
+    }
+    if (!rag.mmr)     lock("rag.mmr_lambda",          "Diversity (MMR) is off");
+    if (!rag.dedup)   lock("rag.dedup_threshold",     "Fold duplicates is off");
+    if (!rag.autocut) lock("rag.autocut_sensitivity", "Trim weak tail is off");
+}
+
+[[nodiscard]] form::Form finish(form::Builder& b, const store::Settings& settings) {
+    form::Form f = b.build();
+    lock_dependent_rows(f, settings.rag);
+    return f;
+}
+
+} // namespace
+
 form::Form build_form(const eb::EmbedConfig& c, store::RagMode mode,
                       const store::Settings& settings,
                       const xibe::settings::registry::EnvSnapshot& env,
                       bool advanced) {
     form::Builder b{" Retrieval "};
-    b.subtitle(eb::describe(c));
+    b.subtitle(subtitle_of(c, mode));
 
     // Row 0: WHEN retrieval runs. A genuine enum (three named policies), so a
     // dropdown is the right control. It used to be a whole separate overlay
@@ -73,9 +116,10 @@ form::Form build_form(const eb::EmbedConfig& c, store::RagMode mode,
             ids.emplace_back(store::to_string(mm));
             hints.emplace_back(store::describe(mm));
         }
-        b.choice(kFieldMode, "Proactive", std::move(labels), std::move(ids),
+        b.choice(kFieldMode, "When to retrieve", std::move(labels), std::move(ids),
                  store::to_string(mode),
-                 "when to retrieve context before a turn", std::move(hints));
+                 "when to look up relevant context before the model answers",
+                 std::move(hints));
     }
 
     // Row 1: WHAT computes the vectors. Presented as a dropdown with
@@ -90,7 +134,8 @@ form::Form build_form(const eb::EmbedConfig& c, store::RagMode mode,
         }
         b.choice(kFieldBackend, "Embeddings", std::move(labels), std::move(ids),
                  eb::id_of(c.backend),
-                 "what computes the embedding vectors", std::move(hints));
+                 "what turns text into vectors for meaning-based search",
+                 std::move(hints));
     }
 
     // Auto and Off need no endpoint and no model file — but a pane holding a
@@ -100,39 +145,47 @@ form::Form build_form(const eb::EmbedConfig& c, store::RagMode mode,
     // locked rather than hidden: a visible, explained row beats an empty pane.
     if (c.backend == eb::Backend::Auto) {
         b.text(kFieldModel, "Model", c.model,
-               "used when Auto finds a local Ollama");
-        b.text(kFieldHost, "Endpoint", c.host + ":" + std::to_string(c.port));
-        b.lock("auto-detected");
+               "used when Auto finds a local Ollama \xe2\x80\x94 e.g. nomic-embed-text");
+        b.text(kFieldHost, "Endpoint", c.host + ":" + std::to_string(c.port),
+               "where Auto looks for Ollama");
+        b.lock("Auto checks this local address \xe2\x80\x94 choose Ollama to change it");
         b.action(kFieldTest, "Test connection",
                  "check whether Auto can reach a local Ollama right now");
         add_all_registry_rows(b, settings, env, advanced);
-        return b.build();
+        return finish(b, settings);
     }
     if (c.backend == eb::Backend::Disabled) {
-        b.text(kFieldModel, "Retrieval", "keyword only (BM25)");
-        b.lock("embeddings off");
+        b.text(kFieldModel, "Search", "keyword only",
+               "matches exact words; no meaning-based search");
+        b.lock("embeddings are off \xe2\x80\x94 choose a backend above to turn them on");
         add_all_registry_rows(b, settings, env, advanced);
-        return b.build();
+        return finish(b, settings);
     }
 
     if (eb::needs_model_name(c.backend))
         b.text(kFieldModel, "Model", c.model,
-               "embedding model name as the endpoint knows it");
+               "embedding model name as the server knows it \xe2\x80\x94 e.g. nomic-embed-text");
 
     if (eb::needs_endpoint(c.backend)) {
-        b.text(kFieldHost, "Host", c.host, "hostname or IP (no scheme)");
-        b.number(kFieldPort, "Port", static_cast<std::int64_t>(c.port), 1, 65535);
+        b.text(kFieldHost, "Host", c.host,
+               "hostname or IP, no http:// \xe2\x80\x94 e.g. 127.0.0.1");
+        b.number(kFieldPort, "Port", static_cast<std::int64_t>(c.port), 1, 65535,
+                 c.backend == eb::Backend::Ollama ? "Ollama listens on 11434 by default"
+                 : c.backend == eb::Backend::LlamaCpp ? "llama.cpp server listens on 8080 by default"
+                 : "the server's TCP port (1-65535)");
     }
 
     if (c.backend == eb::Backend::OpenAI) {
-        b.toggle(kFieldTls, "HTTPS", c.tls, "use TLS for the endpoint");
-        b.text(kFieldPath, "Path", c.path, "request path; blank = /v1/embeddings");
+        b.toggle(kFieldTls, "HTTPS", c.tls, "connect over TLS (https://)");
+        b.text(kFieldPath, "Request path", c.path,
+               "URL path of the embeddings call; blank = /v1/embeddings");
         b.secret(kFieldApiKey, "API key", c.api_key,
                  "stored in the OS keystore, never in settings.json");
     }
 
     if (c.backend == eb::Backend::LlamaCpp)
-        b.text(kFieldPath, "Path", c.path, "request path; blank = /embedding");
+        b.text(kFieldPath, "Request path", c.path,
+               "URL path of the embeddings call; blank = /embedding");
 
     if (eb::needs_model_path(c.backend)) {
         // A Path field, not Text: the widget badges exists/missing while you
@@ -143,8 +196,8 @@ form::Form build_form(const eb::EmbedConfig& c, store::RagMode mode,
                    ? "absolute path to a .gguf embedding model"
                    : "absolute path to a .onnx model");
         if (c.backend == eb::Backend::Onnx)
-            b.path(kFieldTokenizer, "Tokenizer", c.tokenizer_path,
-                   "tokenizer.json path (blank = alongside the model)");
+            b.path(kFieldTokenizer, "Tokenizer file", c.tokenizer_path,
+                   "path to tokenizer.json; blank = next to the model file");
     }
 
     // The probe row. An Action, not a value: it is also the ONLY way `dim` is
@@ -154,7 +207,7 @@ form::Form build_form(const eb::EmbedConfig& c, store::RagMode mode,
              "embed a probe string and measure the vector");
 
     add_all_registry_rows(b, settings, env, advanced);
-    return b.build();
+    return finish(b, settings);
 }
 
 eb::EmbedConfig config_from_form(const eb::EmbedConfig& base, const form::Form& f) {

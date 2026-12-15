@@ -85,3 +85,54 @@ TEST_CASE("settings: Background jobs cycles react, note, silent and saves") {
     }
     CHECK(row_of(m).second.starts_with("react"));
 }
+
+TEST_CASE("settings: every value row reads 'value · what it does'") {
+    Model m;
+    for (const auto& r : se::items_for(m, se::Category::General)) {
+        if (r.control == se::Item::Control::None) continue;
+        INFO(r.primary);
+        const auto cut = r.secondary.find(" \xc2\xb7 ");
+        REQUIRE(cut != std::string::npos);
+        CHECK(cut > 0);
+        CHECK(cut <= 24);   // the value fits on the row beside the label
+        CHECK(r.secondary.size() > cut + 3);
+    }
+}
+
+TEST_CASE("settings: ←/→ step a cycle both ways and set a switch") {
+    Model m;
+    m = app::update(std::move(m), Msg{OpenSettingsList{se::Category::General}}).first;
+    const auto focus = [&](se::Action a) {
+        const auto rows = se::items_for(m, se::Category::General);
+        for (int i = 0; i < static_cast<int>(rows.size()); ++i)
+            if (rows[static_cast<std::size_t>(i)].action == a)
+                m.ui.panel.get<pn::SettingsList>()->index = i;
+    };
+    focus(se::Action::CycleToolProfile);
+    m.d.persisted.tool_profile = "auto";
+    m = app::update(std::move(m), Msg{SettingsListStep{1}}).first;
+    CHECK(m.d.persisted.tool_profile == "core");
+    m = app::update(std::move(m), Msg{SettingsListStep{-1}}).first;
+    CHECK(m.d.persisted.tool_profile == "auto");
+    m = app::update(std::move(m), Msg{SettingsListStep{-1}}).first;
+    CHECK(m.d.persisted.tool_profile == "full");   // wraps
+
+    focus(se::Action::CycleBackgroundNotify);
+    m = app::update(std::move(m), Msg{SettingsListStep{-1}}).first;
+    CHECK(m.d.persisted.background_notify == "off");
+
+    // A switch: → turns it on, again does nothing; ← turns it off.
+    focus(se::Action::ToggleCommitAttribution);
+    m.d.persisted.commit_attribution = false;
+    m = app::update(std::move(m), Msg{SettingsListStep{1}}).first;
+    CHECK(m.d.persisted.commit_attribution);
+    m = app::update(std::move(m), Msg{SettingsListStep{1}}).first;
+    CHECK(m.d.persisted.commit_attribution);
+    m = app::update(std::move(m), Msg{SettingsListStep{-1}}).first;
+    CHECK(!m.d.persisted.commit_attribution);
+
+    // A door ignores ←/→.
+    focus(se::Action::OpenPrefill);
+    m = app::update(std::move(m), Msg{SettingsListStep{1}}).first;
+    CHECK(m.ui.panel.is<pn::SettingsList>());
+}

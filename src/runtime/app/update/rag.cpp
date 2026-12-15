@@ -162,7 +162,7 @@ void refresh_status(rs::EmbedForm& f, bool advanced = false) {
             }, f.probe);
         }
 
-    f.form.subtitle = eb::describe(f.cfg);
+    f.form.subtitle = rs::subtitle_of(f.cfg, rs::mode_from_form(f.form, store::RagMode::On));
 
     // Validation is a VALUE: surface it inline rather than refusing silently
     // at save time. NOTE: the shared key grammar + the "unsaved" marker are
@@ -342,6 +342,13 @@ Cmd rag_settings_update(Model& m, msg::RagMsg rm) {
                 // on their own and never wait for an embedder that validates.
                 rs::apply_form_to_settings(f->form, m.d.persisted);
                 m.d.persisted.rag.configured = true;
+                // Rebuild: a parent toggle (Diversity, Fold duplicates,
+                // Fusion …) locks or unlocks the rows that depend on it.
+                if (auto* o = m.ui.panel.get<pn::Rag>()) {
+                    form::rebuild(f->form, rs::build_form(f->cfg, o->cursor, m.d.persisted,
+                                                          m.env.settings, o->advanced));
+                    refresh_status(*f, o->advanced);
+                }
                 const auto rag = m.d.persisted.rag;   // persist_settings may rewrite it
                 auto save = persist_settings(m);
                 return Cmd::batch(std::move(mode_save), std::move(save),

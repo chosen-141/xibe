@@ -374,12 +374,20 @@ TEST_CASE("web search form: free defaults add dial rows and no key row") {
     REQUIRE(at("web_search.primary") >= 0);
     CHECK(at("web_search.primary") < at("web_search.secondary"));
     CHECK(at("web_search.secondary") < at("web_search.fallback"));
-    // Brave Free offers freshness, under Primary.
-    CHECK(at("web_search.dial.brave-free.freshness") > at("web_search.primary"));
-    CHECK(at("web_search.dial.brave-free.freshness") < at("web_search.secondary"));
-    // DuckDuckGo Free offers two, under Secondary.
-    CHECK(at("web_search.dial.ddg-free.region") > at("web_search.secondary"));
-    CHECK(at("web_search.dial.ddg-free.safe") < at("web_search.fallback"));
+    // Each chosen service's dials follow the slots, under a header named for
+    // the service, in slot order: Brave Free's freshness, then DuckDuckGo's two.
+    CHECK(at("web_search.dial.brave-free.freshness") > at("web_search.fallback"));
+    CHECK(at("web_search.dial.ddg-free.region") > at("web_search.dial.brave-free.freshness"));
+    CHECK(at("web_search.dial.ddg-free.safe") > at("web_search.dial.brave-free.freshness"));
+    const auto hdr = [&](std::string_view label) {
+        for (std::size_t i = 0; i < f.fields.size(); ++i)
+            if (f.fields[i].is_header() && f.fields[i].label == label) return static_cast<int>(i);
+        return -1;
+    };
+    CHECK(hdr("Brave Free") >= 0);
+    CHECK(hdr("Brave Free") < at("web_search.dial.brave-free.freshness"));
+    CHECK(hdr("DuckDuckGo Free") > at("web_search.dial.brave-free.freshness"));
+    CHECK(hdr("DuckDuckGo Free") < at("web_search.dial.ddg-free.region"));
     // Nothing free asks for a key.
     for (const auto& id : ids) CHECK(id.rfind("web_search.key.", 0) != 0);
 }

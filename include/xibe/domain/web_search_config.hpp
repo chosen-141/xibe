@@ -81,6 +81,11 @@ inline constexpr std::string_view kOptionalServiceIds =
 // ISO 639-1, the languages the keyed services document support for.
 inline constexpr std::string_view kLanguages =
     "auto|en|de|fr|es|it|pt|nl|sv|da|fi|pl|cs|ru|uk|tr|ja|ko|zh|ar|he|hi";
+// What the Language dropdown shows, parallel to kLanguages.
+inline constexpr std::string_view kLanguageLabels =
+    "Auto (the service decides)|English|German|French|Spanish|Italian|Portuguese|Dutch"
+    "|Swedish|Danish|Finnish|Polish|Czech|Russian|Ukrainian|Turkish|Japanese|Korean"
+    "|Chinese|Arabic|Hebrew|Hindi";
 
 // The web_search switch. `Auto` is how xibe behaved before this pane
 // existed: the tool is advertised and the MODEL decides how many results to

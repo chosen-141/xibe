@@ -69,7 +69,7 @@ constexpr std::string_view kEnglish = R"JSON({
   "sandbox.ports":       { "text": "Allowed ports", "width_hint": 13 },
   "sandbox.hosts":       { "text": "Allowed hosts", "width_hint": 13 },
   "sandbox.memory":      { "text": "Memory (MB)",   "width_hint": 11 },
-  "sandbox.procs":       { "text": "Processes",     "width_hint": 9 },
+  "sandbox.procs":       { "text": "Max processes", "width_hint": 13 },
   "sandbox.scan_depth":  { "text": "Secret scan depth", "width_hint": 17 },
 
   "sandbox.help.read_paths":  { "text": "extra paths a command may read, beyond the scope above · for a dependency outside the workspace", "width_hint": 94 },
@@ -77,8 +77,8 @@ constexpr std::string_view kEnglish = R"JSON({
   "sandbox.help.deny_paths":  { "text": "carved out even inside the scope above · e.g. ~/.cargo/credentials. credential files are masked anyway.", "width_hint": 102 },
   "sandbox.help.ports":       { "text": "443 https · 80 http · 22 git-ssh · TCP only", "width_hint": 74 },
   "sandbox.help.hosts":       { "text": "empty = any public host · github.com exact · *.github.com subdomains only", "width_hint": 74 },
-  "sandbox.help.memory":      { "text": "0 = no cap", "width_hint": 10 },
-  "sandbox.help.procs":       { "text": "0 = no cap · stops fork bombs", "width_hint": 29 },
+  "sandbox.help.memory":      { "text": "0 = no cap · megabytes a command may use before it is killed · too low and linkers die mid-build", "width_hint": 96 },
+  "sandbox.help.procs":       { "text": "0 = no cap · processes and threads at once · stops fork bombs · too low and parallel builds fail", "width_hint": 95 },
   "sandbox.help.scan_depth":  { "text": "0 = workspace root only · 3 finds services/*/.env · each level costs stat() calls on every command", "width_hint": 97 },
 
   "common.on":     { "text": "on",     "width_hint": 2 },

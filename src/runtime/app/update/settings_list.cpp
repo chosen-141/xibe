@@ -39,6 +39,21 @@ namespace {
     m = std::move(next);
     return std::move(cmd);
 }
+
+// Background jobs: react -> note -> silent, wrapping. A setting, not a
+// domain: the tool layer reads it per notice.
+[[nodiscard]] Cmd step_background_notify(Model& m, bool back) {
+    auto& v = m.d.persisted.background_notify;
+    const int at = v == "message" ? 1 : v == "off" ? 2 : 0;
+    static constexpr const char* kOrder[] = {"turn", "message", "off"};
+    v = kOrder[(at + (back ? 2 : 1)) % 3];
+    auto save = save_record(m);
+    auto toast = set_status_toast(m,
+        v == "off"     ? "Background jobs: silent, the agent checks on them"
+      : v == "message" ? "Background jobs: a finished job posts a note"
+                       : "Background jobs: a finished job starts a turn");
+    return Cmd::batch(std::move(save), std::move(toast));
+}
 } // namespace
 
 
@@ -349,18 +364,8 @@ Cmd settings_list_update(Model& m, msg::SettingsListMsg sm) {
                 case se::Action::CycleToolProfile: {
                     return reenter(m, Msg{CycleToolProfile{}});
                 }
-                case se::Action::CycleBackgroundNotify: {
-                    // react -> note -> silent -> react. A setting, not a
-                    // domain: the tool layer reads it per notice.
-                    auto& v = m.d.persisted.background_notify;
-                    v = v == "off" ? "turn" : v == "message" ? "off" : "message";
-                    auto save = save_record(m);
-                    auto toast = set_status_toast(m,
-                        v == "off"     ? "Background jobs: silent, the agent checks on them"
-                      : v == "message" ? "Background jobs: a finished job posts a note"
-                                       : "Background jobs: a finished job starts a turn");
-                    return Cmd::batch(std::move(save), std::move(toast));
-                }
+                case se::Action::CycleBackgroundNotify:
+                    return step_background_notify(m, /*back=*/false);
                 // (There is deliberately NO Activate-arm for plugin removal.
                 // Removal is `d` → SettingsListRemove, which is TWO-step —
                 // arm, then confirm. An Enter-fired remove here would be a
@@ -458,6 +463,35 @@ Cmd settings_list_update(Model& m, msg::SettingsListMsg sm) {
                 case se::Action::None:
                 default:
                     return Cmd::none();
+            }
+        },
+        [&](SettingsListStep& e) -> Cmd {
+            auto* o = m.ui.panel.get<pn::SettingsList>();
+            if (!o || o->concern != se::Category::General || se::is_search(*o)) return Cmd::none();
+            const auto rows = se::items_for(m, o->concern);
+            if (o->index < 0 || o->index >= static_cast<int>(rows.size())) return Cmd::none();
+            const se::Item& row = rows[static_cast<std::size_t>(o->index)];
+            const bool back = e.dir < 0;
+            switch (row.control) {
+                case se::Item::Control::None:
+                    return Cmd::none();
+                case se::Item::Control::Switch:
+                    // → turns it on, ← off; already there, nothing happens.
+                    if (row.on == !back) return Cmd::none();
+                    return reenter(m, Msg{SettingsListActivate{}});
+                case se::Item::Control::Cycle:
+                    break;
+            }
+            if (!back) return reenter(m, Msg{SettingsListActivate{}});
+            switch (row.action) {
+                case se::Action::CycleProfile:     return reenter(m, Msg{CycleProfile{true}});
+                case se::Action::CycleCompactAt:   return reenter(m, Msg{CycleCompactAt{true}});
+                case se::Action::CycleToolLoading: return reenter(m, Msg{CycleToolLoading{true}});
+                case se::Action::CycleToolProfile: return reenter(m, Msg{CycleToolProfile{true}});
+                case se::Action::CycleBackgroundNotify: return step_background_notify(m, true);
+                default:
+                    // A two-way choice: back and on are the same step.
+                    return reenter(m, Msg{SettingsListActivate{}});
             }
         },
         [&](SettingsListExpand& e) -> Cmd {

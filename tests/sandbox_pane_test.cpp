@@ -3074,3 +3074,90 @@ TEST_CASE("sandbox render: the shipped catalogs fit every width") {
 
     REQUIRE(xibe::i18n::set_active(xibe::i18n::Lang::en));
 }
+
+// ── Layout: sections in the order a user reasons about them ──────────────────
+
+TEST_CASE("sandbox pane: sections run posture, files, env, network, processes, limits, handoff") {
+    sandbox_cfg::Config cfg;
+    cfg.configured = true;
+    cfg.backend = sandbox_cfg::LinuxBackend::Claybin;
+    const auto form = pn::build_sandbox_form(cfg, facts_for(cfg));
+    std::vector<std::string> headers;
+    for (const auto& f : form.fields)
+        if (f.is_header() && !f.label.empty()) headers.push_back(f.label);
+    const std::vector<std::string> want{"Posture", "Filesystem", "Environment",
+                                        "Network", "Processes", "Limits",
+                                        "Host handoff"};
+    CHECK(headers == want);
+
+    // Each row sits under the section that names it.
+    const auto under = [&](std::string_view id) {
+        std::string last;
+        for (const auto& f : form.fields) {
+            if (f.is_header()) last = f.label;
+            if (f.id == id) return last;
+        }
+        return std::string{"<missing>"};
+    };
+    CHECK(under(pn::kSbMaskDepth) == "Filesystem");
+    CHECK(under(pn::kSbFakeHost) == "Environment");
+    CHECK(under(pn::kSbSyscalls) == "Processes");
+    CHECK(under(pn::kSbCloseFds) == "Processes");
+    CHECK(under(pn::kSbScopeIpc) == "Processes");
+    CHECK(under(pn::kSbWallClock) == "Limits");
+    CHECK(under(pn::kSbTmpMb) == "Limits");
+    CHECK(under(pn::kSbGitGuarded) == "Host handoff");
+
+    // No row id appears twice.
+    std::vector<std::string> ids;
+    for (const auto& f : form.fields)
+        if (!f.is_header()) ids.push_back(f.id);
+    auto sorted = ids;
+    std::sort(sorted.begin(), sorted.end());
+    CHECK(std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end());
+}
+
+TEST_CASE("sandbox pane: no per-port kernel still lets Access pick full or none") {
+    // Locking the whole row hid two working choices to avoid one broken one.
+    sandbox_cfg::Config cfg;
+    cfg.configured = true;
+    cfg.backend = sandbox_cfg::LinuxBackend::Claybin;
+    cfg.net_mode = sandbox_cfg::NetMode::Full;
+    const auto form = pn::build_sandbox_form(cfg, facts_for(cfg, true, /*landlock_abi=*/3));
+    const int i = row_of(form, pn::kSbNetMode);
+    REQUIRE(i >= 0);
+    const auto& row = form.fields[static_cast<std::size_t>(i)];
+    CHECK_FALSE(row.locked);
+    const auto& c = std::get<form::field::Choice>(row.value);
+    const std::vector<std::string> want{"full", "none"};
+    CHECK(c.labels == want);
+    CHECK(c.hints.size() == c.labels.size());
+
+    // Readback keeps the stored value.
+    CHECK(pn::read_sandbox_form(form, cfg).net_mode == sandbox_cfg::NetMode::Full);
+
+    // A config already on ports keeps the option visible, and its hint says why
+    // it will not hold here.
+    cfg.net_mode = sandbox_cfg::NetMode::Ports;
+    const auto f2 = pn::build_sandbox_form(cfg, facts_for(cfg, true, 3));
+    const auto& c2 = std::get<form::field::Choice>(
+        f2.fields[static_cast<std::size_t>(row_of(f2, pn::kSbNetMode))].value);
+    CHECK(c2.id() == "ports");
+    CHECK(std::string{c2.hint_at(2)}.find("not enforceable") != std::string::npos);
+}
+
+TEST_CASE("sandbox pane: Allowed hosts is a locked report while Access is ports") {
+    sandbox_cfg::Config cfg;
+    cfg.configured = true;
+    cfg.backend = sandbox_cfg::LinuxBackend::Claybin;
+    cfg.net_mode = sandbox_cfg::NetMode::Ports;
+    cfg.allow_hosts = {"github.com"};
+    const auto form = pn::build_sandbox_form(cfg, facts_for(cfg));
+    const int i = row_of(form, pn::kSbHosts);
+    REQUIRE(i >= 0);
+    const auto& row = form.fields[static_cast<std::size_t>(i)];
+    CHECK(row.locked);
+    CHECK(row.locked_reason.find("Access is full") != std::string::npos);
+    // And the list survives readback.
+    CHECK(pn::read_sandbox_form(form, cfg).allow_hosts == cfg.allow_hosts);
+}

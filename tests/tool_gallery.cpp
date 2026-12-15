@@ -80,6 +80,8 @@
 #include <string_view>
 #include <vector>
 
+#include "xibe/i18n/startup.hpp"   // i18n::init: real labels in the fixtures
+
 using namespace xibe;
 using json = nlohmann::json;
 
@@ -1177,6 +1179,10 @@ int main(int argc, char** argv) {
     // the same frame every run (the UI snapshot test sets it).
     if (const char* f = std::getenv("FREEZE_CLOCK"); f && *f == '1')
         maya::testing::freeze_anim_clock(1000);
+    // Labels come from the i18n catalog. Without it every catalog-backed
+    // row renders its key ("appearance.prose_width"), so a fixture showed
+    // keys no user ever sees. English, whatever this machine's locale.
+    (void)xibe::i18n::init("en", "");
 
     // The Skills hub row and the skills-settings pane both name the EFFECTIVE
     // cap and where it came from, and XIBE_MAX_SKILLS beats the setting. A

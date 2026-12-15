@@ -73,11 +73,13 @@ namespace {
 
 form::Form skills_settings_form(const store::Settings& s) {
     form::Builder b{" Skills "};
-    b.subtitle("how many skills the model is shown \xc2\xb7 0 = all of them");
-    b.number("max_skills", "catalog cap",
+    b.subtitle("how many of your skills the model is offered \xc2\xb7 extras stay on disk, unseen");
+    b.number("max_skills", "Catalog cap",
              static_cast<std::int64_t>(s.max_skills.value_or(tools::skills::kMaxSkills)),
              0, static_cast<std::int64_t>(tools::skills::kMaxSkillCount),
              /*help=*/ effective_cap_help(tools::skills::current_cap(), s));
+    // 0 = unlimited is said here once: the help line is spent on the value in force.
+    b.origin("0 = no cap");
     return b.build();
 }
 
