@@ -6,10 +6,19 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
 
 ### Changed
 - **Releases no longer publish `agentty-<os>-<arch>` copies.** 0.9.80 is
-  the last release with them: a build from before the rename updates
-  itself to 0.9.80 and from there on as xibe. An agentty install that
-  misses that window can still move over with the installer or its
-  package manager. The `agentty` command alias stays.
+  the last release with them, and the one every agentty build updates to:
+  from there on it updates as xibe. The `agentty` command alias stays.
+
+### Fixed
+- **`agentty update` works again on builds from before the rename.**
+  They ask GitHub's API about the repo under its old name, and the API
+  answers a renamed repo with a redirect those builds don't follow, so
+  they printed `check failed: GitHub API HTTP 301`. The old addresses
+  (`agentty-org/agentty`, and `1ay1/agentty` for builds up to 0.9.28)
+  are now small repos that carry the 0.9.80 release, so `agentty update`
+  finds it, installs it, and continues from xibe-ai/xibe. Nothing to do
+  on your end. Old links to those two repos no longer redirect; the code
+  is at [xibe-ai/xibe](https://github.com/xibe-ai/xibe).
 
 ## [0.9.80] - 2026-12-15
 

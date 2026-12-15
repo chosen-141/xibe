@@ -892,10 +892,13 @@ jobs:
         run: |
           mkdir -p dist && cd dist
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*' --skip-existing || true
-          # No agentty-<os>-<arch> copies any more. v0.9.80 was the last release
-          # to carry them: a build from before the rename (<= 0.9.77) updates
-          # itself to the newest of the last 5 releases that has its asset name,
-          # which is v0.9.80, and from there on updates as xibe.
+          # No agentty-<os>-<arch> copies here any more. Builds from before
+          # the rename (<= 0.9.78) never look at this repo: they ask the API
+          # about agentty-org/agentty (or 1ay1/agentty, <= 0.9.28), which for
+          # a renamed repo is a 301 they don't follow. Those two names are
+          # bridge repos whose only release is v0.9.80 with the agentty-*
+          # binaries; old builds update to it and from there on as xibe.
+          # NEVER delete those repos -- that strands every agentty install.
           rm -f agentty-*
           # Never hash the checksum file itself into itself.
           rm -f SHA256SUMS
