@@ -685,7 +685,8 @@ std::string spill_if_large(std::string text, std::size_t limit, std::string_view
     out += "The result from " + std::string{route} + " is " + std::to_string(text.size() / 1024)
          + " KB, over this tool's " + std::to_string(limit / 1024) + " KB limit. ";
     out += saved ? "The full result is saved to: " + file.string()
-                       + "\nUse the read tool on that path with offset/limit for the rest.\n\n"
+                       + "\nUse the read tool on that path with offset/limit for the rest; "
+                         "don't re-run the call.\n\n"
                  : "It could not be saved, so only a preview follows.\n\n";
     out += "--- first " + std::to_string(head / 1024) + " KB ---\n" + text.substr(0, head)
          + "\n...\n--- last " + std::to_string(tail.size() / 1024 + 1) + " KB ---\n" + tail

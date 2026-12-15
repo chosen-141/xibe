@@ -9,7 +9,7 @@ namespace xibe::prefill::blocks {
 
 // <big-codebases>: repo_map first, then go direct.
 inline constexpr std::string_view kBigCodebases = R"md(<big-codebases>
-{?repo_map}  In a large or unfamiliar repository, call `@repo_map` FIRST — one budgeted call returns a PageRank-ranked skeleton (top files + definition signatures) that replaces a dozen exploratory read/grep rounds. Pass `focus` with your task's keywords to re-center the map, then go DIRECT: `@read` the specific file:line ranges the map surfaced instead of paging whole files.{:}  In a large or unfamiliar repository, map the layout first with cheap listings and searches, then go DIRECT: `@read` the specific file:line ranges they surfaced instead of paging whole files.{/}{?task} For multi-region investigations, fan out parallel `@task` explorers — each returns one condensed report instead of leaving raw exploration in your context.{/}
+  In a large or unfamiliar repo, {?repo_map}start with `@repo_map` (`focus` = your task's keywords) instead of a dozen exploratory reads{:}map the layout with cheap listings and searches first{/}, then `@read` the exact ranges it points to.{?task} For work spanning several areas, run parallel `@task` explorers; each returns one condensed report.{/}
 </big-codebases>
 )md";
 

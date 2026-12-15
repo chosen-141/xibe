@@ -274,20 +274,20 @@ constexpr bool unchanged(std::string_view marked, std::uint64_t hash) {
     return fnv1a(mn::render(mn::parse_checked(marked), kReachEverything)) == hash;
 }
 // proof: exhaustive - one assert per fixed section and identity line.
-static_assert(unchanged(blocks::kFileEditing, 0x73dcc5d9a712a75aull));
-static_assert(unchanged(blocks::kShell, 0xb31f3a338242e97full));
-static_assert(unchanged(blocks::kOutputFormatting, 0x8c3c9ccd9711e965ull));
-static_assert(unchanged(blocks::kToolBatching, 0xc3ca9d256214bed4ull));
-static_assert(unchanged(blocks::kSearchStrategy, 0x692f2587c166f9f5ull));
-static_assert(unchanged(blocks::kContextEconomy, 0xfd35289ba0d2f59bull));
-static_assert(unchanged(blocks::kBigCodebases, 0x34df8a0ede5aecb8ull));
-static_assert(unchanged(blocks::kInHouseLanguages, 0xa51047067849403bull));
+static_assert(unchanged(blocks::kFileEditing, 0x94640eb05f76bee2ull));
+static_assert(unchanged(blocks::kShell, 0xd275118928a3e45eull));
+static_assert(unchanged(blocks::kOutputFormatting, 0x66d5b9035602b2bbull));
+static_assert(unchanged(blocks::kToolBatching, 0x08007ea3f291e66dull));
+static_assert(unchanged(blocks::kSearchStrategy, 0x726b80c0420722f6ull));
+static_assert(unchanged(blocks::kContextEconomy, 0x188485ffa237f665ull));
+static_assert(unchanged(blocks::kBigCodebases, 0x00e1ca6bc05cdbaeull));
+static_assert(unchanged(blocks::kInHouseLanguages, 0xd3f28ac43b7a893aull));
 static_assert(unchanged(blocks::kConversationMemory, 0xd3596b4f345720fbull));
 static_assert(unchanged(blocks::kToolRules, 0x0864a00ba6fda30dull));
 static_assert(unchanged(blocks::kDoingWork, 0x3f5f30f20af1ae34ull));
 static_assert(unchanged(blocks::kOutputRules, 0x76fb7f5570131cd3ull));
-static_assert(unchanged(blocks::kMemoryTools, 0x1f741934bcb56ca8ull));
-static_assert(unchanged(blocks::kXibeIdentity, 0xcbbe5572f7ba42adull));
+static_assert(unchanged(blocks::kMemoryTools, 0x90b91ec2e6007862ull));
+static_assert(unchanged(blocks::kXibeIdentity, 0xd26bd9a7f76991f9ull));
 static_assert(unchanged(blocks::kCompactIdentity, 0x9cda0fb002cd183eull));
 
 // ── 4. M1b: what each preset reads ──
@@ -297,10 +297,9 @@ static_assert(unchanged(blocks::kCompactIdentity, 0x9cda0fb002cd183eull));
 // preset edit that changes it fails here and is a deliberate choice.
 struct PresetFallback { Profile profile; Section section; std::string_view off; };
 constexpr std::array kPresetFallbacks{
-    PresetFallback{Profile::Draft,  Section::Shell,            "find_definition"},
     PresetFallback{Profile::Refine, Section::ToolBatching,     "process_poll"},
-    PresetFallback{Profile::Refine, Section::ContextEconomy,   "web_fetch, remember"},
-    PresetFallback{Profile::Build,  Section::ContextEconomy,   "web_fetch, remember"},
+    PresetFallback{Profile::Refine, Section::ContextEconomy,   "remember"},
+    PresetFallback{Profile::Build,  Section::ContextEconomy,   "remember"},
     PresetFallback{Profile::Build,  Section::BigCodebases,     "task"},
     PresetFallback{Profile::Build,  Section::InHouseLanguages, "skill"},
 };

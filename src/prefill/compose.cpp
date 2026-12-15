@@ -192,19 +192,13 @@ struct ParsedBlocks {
 
     // The instruction, not just the facts. Without this the model knows it is
     // sandboxed and still retries, because nothing told it that retrying is
-    // the wrong move.
-    out += "    If a command fails with a permission or network error, that is "
-           "the sandbox, not a broken tool (a proxy/tunnel/403 error is the "
-           "sandbox's own proxy).\n"
-           "    Do NOT retry it unchanged and do NOT tell the user to check "
-           "their firewall. Work inside the workspace, or say plainly which "
-           "wall you hit and what you would need.\n"
-           "    Approval (and the Write profile running commands unasked) does "
-           "not widen the "
-           "sandbox. Never claim the machine lacks a capability the sandbox "
-           "may be hiding; say the sandbox is the likely cause and offer: run "
-           "it in your own terminal, add the folder in Settings > Sandbox "
-           "(applies after a restart), or restart with --sandbox off.\n";
+    // the wrong move. A denial's output carries the full annotation too, so
+    // this stays short.
+    out += "    A permission or network error is the sandbox, not a broken tool "
+           "(a proxy/403 error is its proxy). Do NOT retry it unchanged or "
+           "blame a firewall; approval doesn't widen it. Say which wall you hit "
+           "and offer: run it in your own terminal, add the folder in "
+           "Settings > Sandbox, or restart with --sandbox off.\n";
     return out;
 }
 

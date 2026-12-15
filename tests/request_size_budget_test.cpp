@@ -5,7 +5,8 @@
 // runs and `xibe prompt` prints, and holds its size under a ceiling:
 //
 //   eager tool schemas            <= 14,000 bytes
-//   system prompt + eager tools   <= 30,000 bytes
+//   system prompt                 <=  7,000 bytes
+//   system prompt + eager tools   <= 20,000 bytes
 //
 // Deferred tools ride with defer_loading and cost no prompt tokens, so they
 // are not counted. On failure the per-tool and per-section breakdown is
@@ -38,7 +39,8 @@ namespace tp = xibe::tools::plan;
 namespace {
 
 constexpr std::size_t kEagerToolBytes = 14'000;
-constexpr std::size_t kRequestBytes = 30'000;
+constexpr std::size_t kSystemBytes = 7'000;
+constexpr std::size_t kRequestBytes = 20'000;
 
 pf::Inputs bare() {
     pf::Inputs in = pf::gather(::xibe::IoAccess::grant(), pf::kAllSections);
@@ -90,13 +92,17 @@ TEST_CASE("request size: the default request for a capable model stays under bud
     for (const auto& t : r.tools)
         if (t.group == "native") CHECK_MESSAGE(t.deferred == !tp::is_core(t.name), t.name);
 
-    const bool ok = r.eager_tool_bytes <= kEagerToolBytes && r.prompt_bytes() <= kRequestBytes;
+    const bool ok = r.eager_tool_bytes <= kEagerToolBytes && r.system_bytes <= kSystemBytes
+                 && r.prompt_bytes() <= kRequestBytes;
     if (!ok) breakdown(r);
     const std::string tools_msg = "eager tool schemas " + std::to_string(r.eager_tool_bytes)
                                 + " > " + std::to_string(kEagerToolBytes) + " bytes";
+    const std::string system_msg = "system prompt " + std::to_string(r.system_bytes)
+                                 + " > " + std::to_string(kSystemBytes) + " bytes";
     const std::string total_msg = "system prompt + eager tools " + std::to_string(r.prompt_bytes())
                                 + " > " + std::to_string(kRequestBytes) + " bytes";
     CHECK_MESSAGE(r.eager_tool_bytes <= kEagerToolBytes, tools_msg);
+    CHECK_MESSAGE(r.system_bytes <= kSystemBytes, system_msg);
     CHECK_MESSAGE(r.prompt_bytes() <= kRequestBytes, total_msg);
 }
 

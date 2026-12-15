@@ -194,7 +194,7 @@ TEST_CASE("toolchain discovery: the prompt's words for a tool find it") {
         }
     }
     std::printf("toolchain discovery: %zu of %zu clauses find their tool\n", found_n, probes);
-    check(probes >= 13, "the probe covers the single-tool clauses");
+    check(probes >= 12, "the probe covers the single-tool clauses");
 }
 
 TEST_CASE("toolchain names: aliases resolve, never shadow, and select: is exact") {

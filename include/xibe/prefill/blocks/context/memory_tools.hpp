@@ -9,14 +9,11 @@ namespace xibe::prefill::blocks {
 
 // <memory-tools>: when to remember and forget facts.
 inline constexpr std::string_view kMemoryTools = R"md(<memory-tools>
-  - When the user asks you to remember something ("remember that…", "from now on…", "always do Z"), you MUST call `@remember`; prose is forgotten when the session ends. Facts reload into <learned-memory> every turn.
-  - scope: `project` (default, this codebase) or `user` (about the user, every project; first-person facts are routed there automatically). Near-duplicates are merged for you.
-  - pin=true for facts the user emphasised or that matter every turn (build command, hard conventions); tags group facts by topic; supersedes=<old-id> when the user corrects a fact.
-  - One short, self-contained sentence per fact.
-{?forget}  - To forget: `@forget` by record id (the `[id]` prefix in <learned-memory>) or a unique substring; dry_run=true first when the match may be broad.
-{/}{?wipe_memory}  - Clean slate: `@wipe_memory(scope="project")` once without confirm to preview, then confirm=true only after the user agrees; scope="user" needs explicit confirmation.
-{/}  - Don't remember things unasked, and never transient state or secrets.
-  - REFLECTIVE WRITE-BACK, the one exception: after finishing a non-trivial task, store AT MOST ONE durable, verified fact (scope=project, tagged) when a fresh session would otherwise waste ≥10 minutes rediscovering it.
+  - When asked to remember something ("remember…", "from now on…", "always…"), call `@remember`; prose is lost when the session ends. Facts reload into <learned-memory> every turn.
+  - One short, self-contained sentence per fact. scope `project` (default) or `user` (about the user; first-person facts go there). pin=true for emphasised or every-turn facts; tags group by topic; supersedes=<old-id> replaces a corrected fact.
+{?forget}  - `@forget` by `[id]` or a unique substring (dry_run=true when broad).
+{/}{?wipe_memory}  - `@wipe_memory` previews first; confirm=true only after the user agrees.
+{/}  - Don't remember unasked, transient state or secrets. One exception: after a non-trivial task, store at most ONE verified fact a fresh session would take 10+ minutes to rediscover.
 </memory-tools>
 )md";
 

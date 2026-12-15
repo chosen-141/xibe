@@ -16,6 +16,13 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
   tool profile to `full`. Want one more tool always there, or one fewer?
   `"tool_eager": ["git_diff", "-web_search"]` in settings (or
   `XIBE_TOOL_EAGER`); it pins MCP tools too.
+- **A shorter system prompt, same rules.** xibe's own instructions went
+  from 13 KB to 6 KB (a default request is now ~19 KB before your
+  AGENTS.md and memory). Nothing was dropped: advice that tools already
+  give at the moment it matters (the shell detour tips, the write-vs-edit
+  nudge, the saved-output notice, the sandbox denial note) is no longer
+  repeated up front. Every section still switches on and off in
+  Settings → Prefill, and `xibe prompt --full` shows exactly what is sent.
 - **`xibe prompt`** shows what one request carries before you type: the
   system prompt by section, every tool with its size and whether it's
   sent up front or on demand, and the total. `--json` for scripts,

@@ -265,14 +265,14 @@ TEST_CASE("compose: a fallback replaces a clause, a missing need drops the block
     const auto in = world();
     auto c = of(pf::Profile::Xibe);
     const auto full = pf::compose(c, in);
-    check(has(full, "fan out parallel `task` explorers"), "task on: the explorer clause");
+    check(has(full, "run parallel `task` explorers"), "task on: the explorer clause");
 
     c.reach.natives.set_tool("task", false);
     const auto no_task = pf::compose(c, in);
     check(has(no_task, "<big-codebases>") && !has(no_task, "`task`"), "task off: block kept, clause gone");
 
     c.reach.natives.set_tool("repo_map", false);
-    check(has(pf::compose(c, in), "map the layout first"), "repo_map off: its fallback reads instead");
+    check(has(pf::compose(c, in), "map the layout with cheap listings"), "repo_map off: its fallback reads instead");
 
     c.reach.natives.set_tool("edit", false);
     check(!has(pf::compose(c, in), "`edit`"), "edit off: no block names it");

@@ -474,6 +474,15 @@ int main() {
               "grep: zero-match output suggests next steps");
     }
     {
+        // GNU grep's `a\|b` is a literal pipe in ripgrep syntax; the hint
+        // says so, since the prompt no longer spells the idiom out.
+        auto r = run("grep", {{"pattern", "answer\\|other"}, {"path", root.string()}});
+        check(has(r, "No matches") && has(r, "`a|b`"),
+              "grep: \\| alternation gets the ripgrep-syntax hint");
+        auto plain = run("grep", {{"pattern", "zzz_absent_qwerty"}, {"path", root.string()}});
+        check(!has(plain, "`a|b`"), "grep: no alternation hint without \\|");
+    }
+    {
         auto r = run("glob", {{"pattern", "*.cpp"}, {"path", root.string()}});
         check(has(r, "code.cpp"), "glob: matches by extension");
     }
