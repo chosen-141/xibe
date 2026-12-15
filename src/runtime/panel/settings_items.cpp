@@ -195,6 +195,19 @@ std::vector<Item> general(const Model& m) {
         i.action = Action::CycleToolProfile;
         out.push_back(std::move(i));
     }
+    {
+        // What a background job that ends while you're idle does. During a
+        // turn its notice always rides the next tool result.
+        const auto& v = m.d.persisted.background_notify;
+        Item i;
+        i.primary   = "Background jobs";
+        i.secondary = v == "off"     ? "silent \xc2\xb7 the agent checks on them itself"
+                    : v == "message" ? "note \xc2\xb7 a finished job posts its result; you decide"
+                                     : "react \xc2\xb7 a finished job starts a turn so the agent follows up";
+        i.hint   = "Enter: cycle";
+        i.action = Action::CycleBackgroundNotify;
+        out.push_back(std::move(i));
+    }
     // Appearance. A pane, not rows: it is grouped and has its own theme
     // browser, neither of which this flat list can hold. The row shows the
     // theme in use so the commonest reason to open it is answered without

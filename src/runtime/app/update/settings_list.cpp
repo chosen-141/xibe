@@ -349,6 +349,18 @@ Cmd settings_list_update(Model& m, msg::SettingsListMsg sm) {
                 case se::Action::CycleToolProfile: {
                     return reenter(m, Msg{CycleToolProfile{}});
                 }
+                case se::Action::CycleBackgroundNotify: {
+                    // react -> note -> silent -> react. A setting, not a
+                    // domain: the tool layer reads it per notice.
+                    auto& v = m.d.persisted.background_notify;
+                    v = v == "off" ? "turn" : v == "message" ? "off" : "message";
+                    auto save = save_record(m);
+                    auto toast = set_status_toast(m,
+                        v == "off"     ? "Background jobs: silent, the agent checks on them"
+                      : v == "message" ? "Background jobs: a finished job posts a note"
+                                       : "Background jobs: a finished job starts a turn");
+                    return Cmd::batch(std::move(save), std::move(toast));
+                }
                 // (There is deliberately NO Activate-arm for plugin removal.
                 // Removal is `d` → SettingsListRemove, which is TWO-step —
                 // arm, then confirm. An Enter-fired remove here would be a

@@ -78,9 +78,24 @@ bool always_loaded(const ToolDef& t, const Limits& limits) {
 bool always_on(std::string_view name, const Limits& limits) {
     if (listed(limits.eager, name)) return true;
     if (removed(limits.eager, name)) return false;
+    return profile_sends(name, limits);
+}
+
+bool profile_sends(std::string_view name, const Limits& limits) {
     if (limits.lean) return is_lean_core(name);
     if (limits.core) return is_core(name);
     return true;
+}
+
+std::vector<std::string> with_placement(std::vector<std::string> eager, std::string_view name,
+                                        bool up_front, bool profile_default) {
+    std::erase_if(eager, [&](const std::string& e) {
+        return e == name || (e.size() == name.size() + 1 && e.front() == '-'
+                             && std::string_view{e}.substr(1) == name);
+    });
+    if (up_front != profile_default)
+        eager.push_back(up_front ? std::string{name} : "-" + std::string{name});
+    return eager;
 }
 
 void Loaded::touch(std::string_view name) {

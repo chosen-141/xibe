@@ -55,6 +55,7 @@ enum class Action : std::uint8_t {
     ToggleQuestions,           // General: let the agent ask clarifying questions
     CycleToolLoading,   // General: MCP tool loading auto / all / on demand (#98)
     CycleToolProfile,   // General: tool profile auto / lean / full
+    CycleBackgroundNotify,   // General: a finished job starts a turn / posts a note / says nothing
     // (No RemovePlugin: removal is the two-step `d` → SettingsListRemove
     // flow, never an Enter action — a one-press destructive Enter and a
     // two-step d coexisting was a trap. See the reducer's Activate arm.)

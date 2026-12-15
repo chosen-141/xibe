@@ -115,6 +115,18 @@ inline constexpr std::string_view kCore[] = {
 // that itself, since it knows a tool's origin.
 [[nodiscard]] bool always_on(std::string_view name, const Limits& limits);
 
+// Where a native rides when the user has said nothing about it: the
+// profile's choice, ignoring limits.eager.
+[[nodiscard]] bool profile_sends(std::string_view name, const Limits& limits);
+
+// `eager` with `name` placed up front or on demand. A placement that matches
+// the profile (`profile_default`) is stored as no entry at all, so the list
+// only ever holds the user's exceptions, and a later profile change still
+// moves every tool the user never touched.
+[[nodiscard]] std::vector<std::string> with_placement(std::vector<std::string> eager,
+                                                      std::string_view name, bool up_front,
+                                                      bool profile_default);
+
 // The tool profile setting (Settings → Tool profile, "tool_profile").
 enum class Profile : std::uint8_t {
     Auto,   // lean for local endpoints, weak or small models, small windows;

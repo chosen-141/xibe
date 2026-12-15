@@ -489,3 +489,23 @@ TEST_CASE("tool plan: eager pins a tool in any profile, -name removes a native")
         CHECK(w.contains(std::string{tp::kSearchToolName}));
     }
 }
+
+TEST_CASE("tool placement: the eager list holds only the user's exceptions") {
+    const tp::Limits core{.core = true};
+    CHECK(tp::profile_sends("read", core));
+    CHECK(!tp::profile_sends("git_diff", core));
+    CHECK(tp::profile_sends("git_diff", tp::Limits{}));   // full
+
+    // Moving a tool where the profile already has it writes nothing.
+    CHECK(tp::with_placement({}, "read", true, true).empty());
+    // Against the profile: a pin, or a removal.
+    CHECK(tp::with_placement({}, "git_diff", true, false) == std::vector<std::string>{"git_diff"});
+    CHECK(tp::with_placement({}, "read", false, true) == std::vector<std::string>{"-read"});
+    // A move replaces the old entry, and moving back clears it; others stay.
+    auto e = tp::with_placement({"mcp__gh__x", "-read"}, "read", true, true);
+    CHECK(e == std::vector<std::string>{"mcp__gh__x"});
+    e = tp::with_placement({"git_diff", "-git_diff"}, "git_diff", false, false);
+    CHECK(e.empty());
+    // An entry for another tool that shares a prefix is left alone.
+    CHECK(tp::with_placement({"-readx"}, "read", true, true) == std::vector<std::string>{"-readx"});
+}

@@ -14,6 +14,7 @@
 #include "xibe/runtime/msg.hpp"
 #include "xibe/runtime/panel/nav.hpp"
 #include "xibe/runtime/panel/settings/items.hpp"
+#include "xibe/tool/tool_plan.hpp"
 
 #include <string>
 
@@ -196,7 +197,9 @@ TEST_CASE("prefill pane: layout - spacer after Profile, compact rows grouped") {
 }
 
 TEST_CASE("prefill pane: the gauge is the tally of the measured budget") {
-    Model m = send(Model{}, Msg{OpenPrefill{}});
+    Model m0;
+    m0.d.persisted.tool_profile = "full";   // every tool up front: nothing deferred
+    Model m = send(std::move(m0), Msg{OpenPrefill{}});
     const auto gen = pane_of(m).gen;
     // A stale answer is dropped.
     m = send(std::move(m), Msg{PrefillMeasured{gen + 1, fixed_budget(), "missing", {}, {}}});
@@ -274,7 +277,9 @@ TEST_CASE("prefill pane: Esc closes it, and close_msg names it") {
 }
 
 TEST_CASE("prefill pane: Wire tools opens per-tool rows, Esc comes back") {
-    Model m = send(Model{}, Msg{OpenPrefill{}});
+    Model m0;
+    m0.d.persisted.tool_profile = "core";
+    Model m = send(std::move(m0), Msg{OpenPrefill{}});
     focus_row(m, "prefill.tools");
     m = send(std::move(m), key(form::keys::Intent::Activate));
     REQUIRE(pane_of(m).tools_view);
@@ -288,15 +293,31 @@ TEST_CASE("prefill pane: Wire tools opens per-tool rows, Esc comes back") {
     CHECK(pane_of(m).form.focused()->id
           == "prefill.tool." + std::string{pf::kToolTable.front().name});
 
-    // One tool off: saved, and the config is now custom.
+    // One tool off: saved, and the config is now custom. Rows are a three-way
+    // choice (up front / on demand / off); under core git_rebase is on demand.
     focus_row(m, "prefill.tool.git_rebase");
-    auto [m2, c] = app::update(std::move(m), key(form::keys::Intent::Activate));
+    CHECK(choice_id(m, "prefill.tool.git_rebase") == "demand");
+    auto [m2, c] = app::update(std::move(m), key(form::keys::Intent::AdjustUp));
+    CHECK(choice_id(m2, "prefill.tool.git_rebase") == "off");
     CHECK(!m2.d.persisted.prefill.tools.enabled("git_rebase"));
     CHECK(pf::detect_profile(m2.d.persisted.prefill) == pf::Profile::Custom);
     CHECK(fx::count<xibe::SaveSettings>(c) == 1);
-    // Switching it back on restores the preset: xibe again.
-    auto m3 = send(std::move(m2), key(form::keys::Intent::Activate));
+    // Back on: on demand, where core puts it, and the preset is xibe again.
+    auto m3 = send(std::move(m2), key(form::keys::Intent::AdjustDown));
+    CHECK(choice_id(m3, "prefill.tool.git_rebase") == "demand");
     CHECK(pf::detect_profile(m3.d.persisted.prefill) == pf::Profile::Xibe);
+    CHECK(m3.d.persisted.tool_eager.empty());
+    // Up front: a pin, said in the row's help; back to on demand clears it.
+    m3 = send(std::move(m3), key(form::keys::Intent::AdjustDown));
+    CHECK(choice_id(m3, "prefill.tool.git_rebase") == "up");
+    CHECK(m3.d.persisted.tool_eager == std::vector<std::string>{"git_rebase"});
+    CHECK(pane_of(m3).form.find("prefill.tool.git_rebase")->help.find("yours") != std::string::npos);
+    m3 = send(std::move(m3), key(form::keys::Intent::AdjustUp));
+    CHECK(m3.d.persisted.tool_eager.empty());
+    // A core tool moved on demand is a removal.
+    focus_row(m3, "prefill.tool.read");
+    m3 = send(std::move(m3), key(form::keys::Intent::AdjustUp));
+    CHECK(m3.d.persisted.tool_eager == std::vector<std::string>{"-read"});
 
     // Esc returns to the main rows, on the Wire tools row; a second Esc closes.
     m3 = send(std::move(m3), key(form::keys::Intent::Close));
@@ -305,6 +326,32 @@ TEST_CASE("prefill pane: Wire tools opens per-tool rows, Esc comes back") {
     CHECK(pane_of(m3).form.focused()->id == "prefill.tools");
     m3 = send(std::move(m3), key(form::keys::Intent::Close));
     CHECK(m3.ui.panel.get<pn::Prefill>() == nullptr);
+}
+
+TEST_CASE("prefill pane: the tool profile row moves every untouched tool") {
+    Model m0;
+    m0.d.persisted.tool_profile = "core";
+    Model m = send(std::move(m0), Msg{OpenPrefill{}});
+    CHECK(choice_id(m, "prefill.tool_profile") == "core");
+    std::size_t core = 0;
+    for (const auto& e : pf::kToolTable) core += xibe::tools::plan::is_core(e.name) ? 1u : 0u;
+    const auto help = [&](const Model& mm) { return pane_of(mm).form.find("prefill.tools")->help; };
+    CHECK(help(m).starts_with(std::to_string(core) + " up front \xc2\xb7 "));
+
+    // core -> lean: saved as the tool profile, not in the prefill config.
+    focus_row(m, "prefill.tool_profile");
+    auto [m2, c] = app::update(std::move(m), key(form::keys::Intent::AdjustUp));
+    CHECK(m2.d.persisted.tool_profile == "lean");
+    CHECK(pf::detect_profile(m2.d.persisted.prefill) == pf::Profile::Xibe);
+    CHECK(fx::count<xibe::SaveSettings>(c) == 1);
+    std::size_t lean = 0;
+    for (const auto& e : pf::kToolTable) lean += xibe::tools::plan::is_lean_core(e.name) ? 1u : 0u;
+    CHECK(help(m2).starts_with(std::to_string(lean) + " up front \xc2\xb7 "));
+
+    // full: nothing on demand.
+    m2 = send(std::move(m2), key(form::keys::Intent::AdjustUp));
+    CHECK(m2.d.persisted.tool_profile == "full");
+    CHECK(help(m2).find(" 0 on demand") != std::string::npos);
 }
 
 TEST_CASE("prefill: the local notice is shown once per model, never per turn") {

@@ -18,6 +18,8 @@
 #include "xibe/runtime/app/update/internal.hpp"
 #include "xibe/runtime/app/update.hpp"
 
+#include <algorithm>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -32,11 +34,15 @@
 #include "xibe/prefill/policy.hpp"
 #include "xibe/prefill/sections.hpp"   // section_note
 #include "xibe/runtime/view/helpers.hpp"   // context_window_label
+#include "xibe/tool/tool_loading.hpp"    // apply_profile, env_pins
+#include "xibe/tool/tool_plan.hpp"       // always_on, with_placement
 #include "xibe/util/capped_read.hpp"
 #include "xibe/scope/scope.hpp"         // content_hash
 
 namespace pn = xibe::ui::panel;
 namespace pf = xibe::prefill;
+namespace tp = xibe::tools::plan;
+namespace tl = xibe::tools::tool_loading;
 
 namespace xibe::app::detail {
 
@@ -55,6 +61,11 @@ constexpr std::string_view kToolPre      = "prefill.tool.";
 constexpr std::string_view kOtherRow     = "prefill.tool_other";
 constexpr std::string_view kApproveRow   = "prefill.identity_approve";
 constexpr std::string_view kLinePre      = "prefill.identity_line.";
+constexpr std::string_view kToolProfileRow = "prefill.tool_profile";
+// A built-in tool's three places, as stored in a row's choice ids.
+constexpr std::string_view kUpFront  = "up";
+constexpr std::string_view kOnDemand = "demand";
+constexpr std::string_view kOff      = "off";
 // Review lines are wrapped here, in code points: the panel would otherwise
 // cut a long line at its edge and hide the rest of it.
 constexpr std::size_t kReviewWidth = 64;
@@ -191,24 +202,90 @@ void format_row(form::Builder& f, const pf::Config& cfg, const pf::PrefillBudget
 
 } // namespace
 
+// Where each built-in tool rides, as this session resolves it: the saved
+// tool profile and pins (or their env pins) for the active provider and
+// model. Up front = sent on every request; on demand = tool_search loads it;
+// off = not in the prefill config at all.
+struct ToolPlacement {
+    tp::Profile profile = tp::Profile::Auto;   // as chosen
+    tp::Limits  lim;                           // resolved, with the user's pins
+    std::string profile_lock;                  // XIBE_TOOL_PROFILE
+    std::string eager_lock;                    // XIBE_TOOL_EAGER
+};
+
+ToolPlacement tool_placement(const Model& m) {
+    ToolPlacement p;
+    const auto& env = tl::env_pins();
+    p.profile = tp::profile_from(env.profile.empty() ? m.d.persisted.tool_profile : env.profile);
+    if (!env.profile.empty()) p.profile_lock = "pinned by XIBE_TOOL_PROFILE=" + env.profile;
+    tl::apply_profile(p.lim, p.profile, m.d.selection,
+                      static_cast<std::size_t>(std::max(0, resolved_context_max(m, active_provider_id(m)))),
+                      m.d.model_id.value);
+    if (!env.eager.empty()) {
+        p.lim.eager = tl::parse_eager(env.eager);
+        p.eager_lock = "pinned by XIBE_TOOL_EAGER=" + env.eager;
+    } else {
+        p.lim.eager = m.d.persisted.tool_eager;
+    }
+    return p;
+}
+
+namespace {
+
+[[nodiscard]] std::string_view resolved(const tp::Limits& l) noexcept {
+    return l.lean ? "lean" : l.core ? "core" : "full";
+}
+
+[[nodiscard]] std::string_view place_of(const pf::Config& cfg, std::size_t i, const tp::Limits& l) {
+    if (!cfg.tools.on[i]) return kOff;
+    return tp::always_on(pf::kToolTable[i].name, l) ? kUpFront : kOnDemand;
+}
+
+// Built-in tools by place, and what the up-front ones cost. On-demand tools
+// cost no prompt tokens until loaded, so the gauge leaves them out.
+struct PlaceCount { std::size_t up = 0, demand = 0, off = 0, up_tokens = 0, demand_tokens = 0; };
+[[nodiscard]] PlaceCount count_places(const pf::Config& cfg, const tp::Limits& l,
+                                      const pf::PrefillBudget* b) {
+    PlaceCount c;
+    for (std::size_t i = 0; i < pf::kToolTable.size(); ++i) {
+        const auto at = place_of(cfg, i, l);
+        const std::size_t tok = b ? b->tool_tokens[i] : 0;
+        if (at == kOff) ++c.off;
+        else if (at == kUpFront) { ++c.up; c.up_tokens += tok; }
+        else { ++c.demand; c.demand_tokens += tok; }
+    }
+    return c;
+}
+
+[[nodiscard]] std::string places_text(const PlaceCount& c) {
+    std::string s = std::to_string(c.up) + " up front \xc2\xb7 " + std::to_string(c.demand)
+                  + " on demand";
+    if (c.off) s += " \xc2\xb7 " + std::to_string(c.off) + " off";
+    return s;
+}
+
+} // namespace
+
 // The pane's form, from the config, the measured budget (if any) and the
 // identity status. Pure: the search index uses it with no budget.
 form::Form prefill_form(const pf::Config& cfg, const pn::Prefill* pane, int window,
-                        const pf::PrefillPin& pin) {
+                        const pf::PrefillPin& pin, const ToolPlacement& pl) {
     const auto* b = pane && pane->budget ? &*pane->budget : nullptr;
     form::Builder f{" Prefill "};
 
     if (b) {
         const auto t = pf::tally(*b, cfg);
-        std::string sub = tok(t.total_tokens());
+        const auto deferred = count_places(cfg, pl.lim, b).demand_tokens;
+        const auto total = t.total_tokens() - std::min(deferred, t.total_tokens());
+        std::string sub = tok(total);
         if (window > 0) {
-            const auto pct = t.total_tokens() * 100 / static_cast<std::size_t>(window);
-            sub += " \xc2\xb7 " + (pct == 0 && t.total_tokens() > 0 ? std::string{"<1"}
-                                                                    : std::to_string(pct))
+            const auto pct = total * 100 / static_cast<std::size_t>(window);
+            sub += " \xc2\xb7 " + (pct == 0 && total > 0 ? std::string{"<1"}
+                                                         : std::to_string(pct))
                  + "% of " + ui::context_window_label(window);
         }
         sub += " \xc2\xb7 text " + ktok(t.text_tokens()) + " \xc2\xb7 yours " + ktok(t.yours_tokens())
-             + " \xc2\xb7 tools " + ktok(t.tool_tokens);
+             + " \xc2\xb7 tools " + ktok(t.tool_tokens - std::min(deferred, t.tool_tokens));
         f.subtitle(std::move(sub));
     } else {
         f.subtitle("measuring this session's prefill\xe2\x80\xa6");
@@ -237,8 +314,11 @@ form::Form prefill_form(const pf::Config& cfg, const pn::Prefill* pane, int wind
         if (p == pf::Profile::Custom && current != pf::Profile::Custom) continue;
         ids.emplace_back(pf::to_string(p));
         std::string l{pf::to_string(p)};
-        if (b && p != pf::Profile::Custom)
-            l += "  " + ktok(pf::tally(*b, pf::apply_profile({}, p)).total_tokens());
+        if (b && p != pf::Profile::Custom) {
+            const auto preset = pf::apply_profile({}, p);
+            const auto all = pf::tally(*b, preset).total_tokens();
+            l += "  " + ktok(all - std::min(all, count_places(preset, pl.lim, b).demand_tokens));
+        }
         labels.push_back(std::move(l));
         hints.emplace_back(kHints[std::to_underlying(p)]);
     }
@@ -294,32 +374,48 @@ form::Form prefill_form(const pf::Config& cfg, const pn::Prefill* pane, int wind
     }
 
     f.header("Tools");
+    {
+        // Which built-in tools ride every request. The per-tool rows in Wire
+        // tools start from this and record only where you differ from it.
+        const std::string now{resolved(pl.lim)};
+        const std::string core_n = std::to_string(std::size(tp::kCore));
+        const std::string lean_n = std::to_string(std::size(tp::kLeanCore));
+        std::string help = pl.profile == tp::Profile::Auto
+            ? "auto picks " + now + " for this model \xc2\xb7 "
+            : std::string{};
+        help += "the rest load through tool_search when needed";
+        f.choice(std::string{kToolProfileRow}, "Tool profile", {"auto", "core", "lean", "full"}, {},
+                 tp::to_string(pl.profile), std::move(help),
+                 {"core for capable models, lean for small and local (" + now + " now)",
+                  core_n + " everyday tools up front",
+                  lean_n + " basics up front, for small models",
+                  "every built-in tool up front"});
+        if (!pl.profile_lock.empty()) f.lock(pl.profile_lock);
+    }
     f.toggle(std::string{kMcpRow}, "MCP tools", cfg.mcp,
              (b ? tok(b->mcp_tokens) + " at most \xc2\xb7 " : std::string{})
                  + "which ones: Settings \xe2\x86\x92 Plugins");
     locked();
-    std::size_t on = 0;
-    for (bool v : cfg.tools.on) on += v ? 1u : 0u;
-    std::string tools_help = std::to_string(on) + " / " + std::to_string(pf::kToolTable.size()) + " on";
-    if (b) tools_help += " \xc2\xb7 " + tok(pf::tally(*b, cfg).tool_tokens - (cfg.mcp ? b->mcp_tokens : 0));
+    const auto places = count_places(cfg, pl.lim, b);
+    std::string tools_help = places_text(places);
+    if (b) tools_help += " \xc2\xb7 " + tok(places.up_tokens) + " up front";
     f.action(std::string{kToolsRow}, "Wire tools", std::move(tools_help), "Enter: choose");
     locked();
 
     return f.build();
 }
 
-// The Wire tools view: a heading per group, then a switch per tool under it.
+// The Wire tools view: a heading per group, then one row per tool with its
+// place: up front, on demand, or off.
 form::Form prefill_tools_form(const pf::Config& cfg, const pn::Prefill* pane,
-                              const pf::PrefillPin& pin) {
+                              const pf::PrefillPin& pin, const ToolPlacement& pl) {
     const auto* b = pane && pane->budget ? &*pane->budget : nullptr;
     form::Builder f{" Prefill \xc2\xb7 Wire tools "};
-    std::size_t on = 0;
-    for (bool v : cfg.tools.on) on += v ? 1u : 0u;
-    std::string sub = std::to_string(on) + " / " + std::to_string(pf::kToolTable.size())
-                    + " built-in tools on";
-    if (b) sub += " \xc2\xb7 " + tok(pf::tally(*b, cfg).tool_tokens - (cfg.mcp ? b->mcp_tokens : 0));
-    sub += " \xc2\xb7 off = not advertised; tool_search can still load it"
-           " \xc2\xb7 prompt costs assume tool_search rides \xc2\xb7 Esc: back";
+    const auto places = count_places(cfg, pl.lim, b);
+    std::string sub = places_text(places);
+    if (b) sub += " \xc2\xb7 " + tok(places.up_tokens) + " up front";
+    sub += " \xc2\xb7 profile " + std::string{resolved(pl.lim)}
+         + " \xc2\xb7 \xe2\x86\x90\xe2\x86\x92 moves a tool \xc2\xb7 Esc: back";
     f.subtitle(std::move(sub));
     const std::string lock = pin.pinned
         ? "pinned by XIBE_PREFILL_PROFILE=" + std::string{pf::to_string(*pin.pinned)}
@@ -339,9 +435,24 @@ form::Form prefill_tools_form(const pf::Config& cfg, const pn::Prefill* pane,
         for (std::size_t i = 0; i < pf::kToolTable.size(); ++i) {
             const auto& e = pf::kToolTable[i];
             if (e.group != g) continue;
-            f.toggle(std::string{kToolPre} + std::string{e.name}, std::string{e.name},
-                     cfg.tools.on[i], b ? tok(b->tool_tokens[i]) : std::string{});
-            locked();
+            const auto at = place_of(cfg, i, pl.lim);
+            // Say when a row is your choice rather than the profile's, and
+            // what the profile would do: that is what a reset goes back to.
+            const bool def = tp::profile_sends(e.name, pl.lim);
+            std::string help = b ? tok(b->tool_tokens[i]) : std::string{};
+            if (at != kOff && (at == kUpFront) != def) {
+                if (!help.empty()) help += " \xc2\xb7 ";
+                help += std::string{"yours; "} + std::string{resolved(pl.lim)} + " has it "
+                      + (def ? "up front" : "on demand");
+            }
+            f.choice(std::string{kToolPre} + std::string{e.name}, std::string{e.name},
+                     {"up front", "on demand", "off"},
+                     {std::string{kUpFront}, std::string{kOnDemand}, std::string{kOff}}, at,
+                     std::move(help),
+                     {"sent on every request", "costs nothing until tool_search loads it",
+                      "never offered to the model"});
+            if (!lock.empty()) f.lock(lock);
+            else if (!pl.eager_lock.empty() && at != kOff) f.lock(pl.eager_lock);
         }
     }
     return f.build();
@@ -399,7 +510,8 @@ form::Form prefill_identity_form(const pn::Prefill& pane) {
 }
 
 form::Form prefill_form_for_search(const Model& m) {
-    return prefill_form(pf::effective_prefill(m.d.persisted.prefill), nullptr, 0, pf::prefill_pin());
+    return prefill_form(pf::effective_prefill(m.d.persisted.prefill), nullptr, 0, pf::prefill_pin(),
+                        tool_placement(m));
 }
 
 namespace {
@@ -410,9 +522,10 @@ namespace {
 
 void rebuild(const Model& m, pn::Prefill& o, std::string_view prefer = {}) {
     const auto cfg = pf::effective_prefill(m.d.persisted.prefill);
+    const auto pl = tool_placement(m);
     form::rebuild(o.form, o.identity_view ? prefill_identity_form(o)
-                        : o.tools_view    ? prefill_tools_form(cfg, &o, pf::prefill_pin())
-                                          : prefill_form(cfg, &o, window_of(m), pf::prefill_pin()),
+                        : o.tools_view    ? prefill_tools_form(cfg, &o, pf::prefill_pin(), pl)
+                                          : prefill_form(cfg, &o, window_of(m), pf::prefill_pin(), pl),
                   prefer);
 }
 
@@ -480,6 +593,42 @@ void rebuild(const Model& m, pn::Prefill& o, std::string_view prefer = {}) {
         if (s && t) { cfg.sections.set(*s, t->on); return true; }
     }
     return false;
+}
+
+} // namespace
+
+namespace {
+
+// The rows that write settings outside the prefill config: the tool profile
+// and each built-in tool's place. nullopt for any other row.
+[[nodiscard]] std::optional<Cmd> commit_tool_row(Model& m, const form::Field& f) {
+    const auto* c = std::get_if<form::field::Choice>(&f.value);
+    const std::string_view id{f.id};
+    if (!c) return std::nullopt;
+    if (id == kToolProfileRow) {
+        if (!tl::env_pins().profile.empty()) return Cmd::none();   // locked
+        const std::string next{tp::to_string(tp::profile_from(c->id()))};
+        if (next == m.d.persisted.tool_profile) return Cmd::none();
+        m.d.persisted.tool_profile = next;
+        return save_record(m);   // publish_derived tells the tool layer
+    }
+    if (!id.starts_with(kToolPre)) return std::nullopt;
+    const auto name = id.substr(kToolPre.size());
+    if (pf::tool_index(name) >= pf::kToolTable.size() || pf::prefill_pin().pinned) return Cmd::none();
+    const std::string_view at = c->id();
+    pf::Config cfg = m.d.persisted.prefill;
+    cfg.tools.set_tool(name, at != kOff);
+    auto eager = m.d.persisted.tool_eager;
+    if (tl::env_pins().eager.empty()) {
+        // Off forgets the tool's pin: turned back on, it starts where the
+        // profile puts it.
+        const bool def = tp::profile_sends(name, tool_placement(m).lim);
+        eager = tp::with_placement(std::move(eager), name, at == kOff ? def : at == kUpFront, def);
+    }
+    if (cfg == m.d.persisted.prefill && eager == m.d.persisted.tool_eager) return Cmd::none();
+    m.d.persisted.prefill = std::move(cfg);
+    m.d.persisted.tool_eager = std::move(eager);
+    return save_record(m);
 }
 
 } // namespace
@@ -572,6 +721,15 @@ Cmd prefill_update(Model& m, msg::PrefillMsg pm) {
 
             // Mid-edit keystrokes must leave the form alone (see web_search.cpp).
             if (applied.settled < 0) return Cmd::none();
+            {
+                const auto& row = o->form.fields[static_cast<std::size_t>(applied.settled)];
+                const std::string row_id = row.id;
+                if (auto c = commit_tool_row(m, row)) {
+                    rebuild(m, *o, row_id);
+                    o->form.dirty = false;   // just saved
+                    return std::move(*c);
+                }
+            }
             if (pf::prefill_pin().pinned) return Cmd::none();   // every row is locked
 
             const auto& row = o->form.fields[static_cast<std::size_t>(applied.settled)];

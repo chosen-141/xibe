@@ -64,3 +64,24 @@ TEST_CASE("settings search: \"retry\" finds and opens Keep retrying on errors") 
     REQUIRE(back);
     CHECK(back->query == "retry");
 }
+
+TEST_CASE("settings: Background jobs cycles react, note, silent and saves") {
+    Model m;
+    m = app::update(std::move(m), Msg{OpenSettingsList{se::Category::General}}).first;
+    const auto row_of = [](const Model& mm) {
+        const auto rows = se::items_for(mm, se::Category::General);
+        for (int i = 0; i < static_cast<int>(rows.size()); ++i)
+            if (rows[static_cast<std::size_t>(i)].action == se::Action::CycleBackgroundNotify)
+                return std::pair{i, rows[static_cast<std::size_t>(i)].secondary};
+        return std::pair{-1, std::string{}};
+    };
+    auto [idx, text] = row_of(m);
+    REQUIRE(idx >= 0);
+    CHECK(text.starts_with("react"));
+    for (const char* want : {"message", "off", "turn"}) {
+        m.ui.panel.get<pn::SettingsList>()->index = row_of(m).first;
+        m = app::update(std::move(m), Msg{SettingsListActivate{}}).first;
+        CHECK(m.d.persisted.background_notify == want);
+    }
+    CHECK(row_of(m).second.starts_with("react"));
+}

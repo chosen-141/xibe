@@ -45,6 +45,20 @@ void install_eager(std::vector<std::string> names);
 // core otherwise.
 [[nodiscard]] bool auto_lean(const provider::Selection& sel, std::size_t context_window,
                              std::string_view model);
+// Sets l.lean / l.core for profile `p` as this provider and model resolve it
+// (Auto asks auto_lean). limits_for uses it with the installed profile; the
+// Prefill pane with the saved one, so a row shows its new state at once.
+void apply_profile(plan::Limits& l, plan::Profile p, const provider::Selection& sel,
+                   std::size_t context_window, std::string_view model);
+
+// XIBE_TOOL_PROFILE and XIBE_TOOL_EAGER as launched (empty = unset), read
+// once: the Prefill pane shows them and locks the rows they decide, the way
+// prefill_pin() does for XIBE_PREFILL_PROFILE.
+struct EnvPins {
+    std::string profile;
+    std::string eager;
+};
+[[nodiscard]] const EnvPins& env_pins() noexcept;
 
 // The tool_search ToolDef. Searches the live catalog when called, within the
 // call's CallContext::search_scope when it has one.

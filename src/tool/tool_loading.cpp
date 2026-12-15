@@ -315,6 +315,30 @@ bool auto_lean(const provider::Selection& sel, std::size_t context_window,
     return false;
 }
 
+void apply_profile(plan::Limits& l, plan::Profile p, const provider::Selection& sel,
+                   std::size_t context_window, std::string_view model) {
+    l.lean = l.core = false;
+    switch (p) {
+        case plan::Profile::Full: break;
+        case plan::Profile::Core: l.core = true; break;
+        case plan::Profile::Lean: l.lean = true; break;
+        case plan::Profile::Auto:
+            l.lean = auto_lean(sel, context_window, model);
+            l.core = !l.lean;
+            break;
+    }
+}
+
+const EnvPins& env_pins() noexcept {
+    static const EnvPins pins = [] {
+        EnvPins p;
+        if (const char* v = std::getenv("XIBE_TOOL_PROFILE"); v && *v) p.profile = v;
+        if (const char* v = std::getenv("XIBE_TOOL_EAGER"); v && *v) p.eager = v;
+        return p;
+    }();
+    return pins;
+}
+
 const ToolDef& search_tool() {
     static const ToolDef def = [] {
         ToolDef d;
@@ -360,15 +384,7 @@ plan::Limits limits_for(const provider::Selection& sel, std::size_t context_wind
     // Small local models don't search for tools reliably; give them what
     // fits instead. The same family list that hides footgun tools from them.
     l.search_capable = model.empty() || !is_weak_model(model);
-    switch (current_profile()) {
-        case plan::Profile::Full: l.lean = false; break;
-        case plan::Profile::Core: l.core = true;  break;
-        case plan::Profile::Lean: l.lean = true;  break;
-        case plan::Profile::Auto:
-            l.lean = auto_lean(sel, context_window, model);
-            l.core = !l.lean;
-            break;
-    }
+    apply_profile(l, current_profile(), sel, context_window, model);
     l.eager = current_eager();
     if (sel.kind == provider::Kind::Anthropic) {
         // Anthropic takes deferred tools (up to 10,000) and expands

@@ -224,6 +224,10 @@ void print_text(const Report& r, bool full) {
     rows.push_back(rep::blank());
     rows.push_back(rep::entry("skills catalog", cost(r.skills_bytes) + " (inside the system prompt)", kGutter));
     rows.push_back(rep::entry("total before your message", cost(r.prompt_bytes()), kGutter));
+    rows.push_back(rep::blank());
+    rows.push_back(rep::words("change it in Settings \xe2\x86\x92 Prefill: prompt sections, the tool "
+                              "profile, and each tool up front, on demand or off "
+                              "(settings.json: prefill, tool_profile, tool_eager)"));
     rep::print(rep::doc(std::move(rows)));
     if (full) std::printf("\n----- system prompt -----\n%s\n", r.system_prompt.c_str());
 }

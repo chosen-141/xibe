@@ -16,6 +16,15 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
   tool profile to `full`. Want one more tool always there, or one fewer?
   `"tool_eager": ["git_diff", "-web_search"]` in settings (or
   `XIBE_TOOL_EAGER`); it pins MCP tools too.
+- **One place to shape every request.** Settings → Prefill now holds the
+  tool profile next to the prompt sections, and Wire tools gives every
+  built-in tool three places: up front, on demand, or off, with its
+  token cost; ←/→ moves it. Only the tools you move are saved
+  (`tool_eager`), so switching the profile later still moves the rest.
+  The gauge counts only what rides every request. A new General row,
+  **Background jobs**, picks what a job that ends while you're idle
+  does: start a turn, post its result, or stay silent. `xibe prompt`
+  ends by saying where each part is changed.
 - **A shorter system prompt, same rules.** xibe's own instructions went
   from 13 KB to 6 KB (a default request is now ~19 KB before your
   AGENTS.md and memory). Nothing was dropped: advice that tools already
