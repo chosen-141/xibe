@@ -33,6 +33,7 @@
 #include <cstdlib>   // std::getenv
 #include <mcp/tools/util/fs_helpers.hpp>
 #include "xibe/tool/util/sandbox.hpp"
+#include "xibe/tool/util/sandbox_netproxy.hpp"   // native_tool_refusal: web tools obey Network
 #include "xibe/tool/util/handoff_gate.hpp"
 #include <mcp/cap/capability.hpp>
 #include <mcp/cap/local.hpp>
@@ -238,6 +239,20 @@ struct XibeHttpClient final : mt::HttpClient {
                 out.status = 0;
                 out.error  = "blocked host (SSRF guard): " + p.host;
                 return out;
+            }
+            // The sandbox's network rows, the same answer a command gets.
+            // --sandbox off is the user opting out; a host that failed to
+            // sandbox still gets the gate (same rule as the handoff gate).
+            if (util::sandbox::requested_mode() != util::sandbox::Mode::Off) {
+                const auto cfg = util::sandbox::config_snapshot();
+                if (auto why = util::sandbox::netproxy::native_tool_refusal(
+                        static_cast<int>(cfg->net_mode), cfg->allow_ports, cfg->allow_hosts,
+                        p.host, static_cast<std::uint16_t>(p.port));
+                    !why.empty()) {
+                    out.status = 0;
+                    out.error  = std::move(why);
+                    return out;
+                }
             }
             std::string here = p.host + ":" + std::to_string(p.port);
             for (char& c : here) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -497,17 +512,21 @@ struct SandboxGrants {
         }
     };
     grant(cfg.read_paths, g.read);
+    // The Readable scope's own dirs (/usr, /etc's readable files, the $HOME
+    // toolchain dirs): `cat /usr/include/stdio.h` works in a command, so
+    // `read` must not answer "restart in a parent directory" for it. Only
+    // while the sandbox is on: off, there is no scope to mirror.
+    if (util::sandbox::requested_mode() != util::sandbox::Mode::Off)
+        for (const auto& r : util::sandbox::scope_read_roots(cfg)) {
+            std::error_code ec;
+            if (!fs::exists(r, ec)) continue;
+            auto c = canon(r);
+            if (c == c.root_path()) continue;
+            if (std::find(g.read.begin(), g.read.end(), c) == g.read.end())
+                g.read.push_back(std::move(c));
+        }
     grant(cfg.write_paths, g.write);
-    auto deny = [&](const std::string& abs) {
-        if (abs.empty()) return;
-        fs::path as_written = fs::path{abs}.lexically_normal();
-        fs::path c = canon(abs);
-        g.deny.push_back(as_written);
-        if (c != as_written) g.deny.push_back(std::move(c));
-    };
-    if (!home.empty())
-        for (const char* m : sandbox_cfg::kAlwaysMasked) deny(home + m);
-    for (const auto& raw : cfg.deny_paths) deny(sandbox_cfg::resolve_user_path(raw, ws, home));
+    g.deny = tools::util::handoff::mask_roots(cfg, ws, home);
     return g;
 }
 
@@ -520,6 +539,7 @@ struct SandboxGrants {
         std::string ws;
         bool filled = false;
         std::vector<std::string> read, write, deny;
+        sandbox_cfg::FsScope scope = sandbox_cfg::FsScope::Toolchain;
     };
     static maya::snapshot<Memo> memo;
     const auto cfg = util::sandbox::config_snapshot();
@@ -527,7 +547,8 @@ struct SandboxGrants {
         return std::vector<std::filesystem::path>(v.begin(), v.end());
     };
     if (const auto m = memo.load(); m->filled && m->ws == ws && m->read_in == cfg->read_paths
-        && m->write_in == cfg->write_paths && m->deny_in == cfg->deny_paths)
+        && m->write_in == cfg->write_paths && m->deny_in == cfg->deny_paths
+        && m->scope == cfg->fs_scope)
         return SandboxGrants{paths(m->read), paths(m->write), paths(m->deny)};
     const std::string home = ::xibe::util::home_dir_or_empty().string();
     auto g = sandbox_grants_for(*cfg, ws, home);
@@ -537,7 +558,7 @@ struct SandboxGrants {
         return out;
     };
     memo.store(Memo{cfg->read_paths, cfg->write_paths, cfg->deny_paths, ws, true,
-                    strings(g.read), strings(g.write), strings(g.deny)});
+                    strings(g.read), strings(g.write), strings(g.deny), cfg->fs_scope});
     return g;
 }
 }  // namespace
@@ -549,8 +570,9 @@ class GuardedToolState final : public mt::StateAccess {
             st_.with(cap, [](mt::ToolState& s, std::filesystem::path h) {
                 s.home = std::move(h);
                 // xibe's own way to widen the boundary, for the refusal text.
-                s.widen_hint = "Restart xibe in a parent directory or pass "
-                               "--workspace <dir> to widen the scope.";
+                s.widen_hint = "Add it under Settings \xe2\x80\xba Sandbox \xe2\x80\xba Also "
+                               "readable, or restart xibe in a parent directory (or with "
+                               "--workspace <dir>) to widen the scope.";
                 // The native read tools refuse what the sandbox masks for
                 // commands (.env, keys, tokens), like zed's private_files.
                 for (const char* n : sandbox_cfg::kAlwaysMaskedNames)
@@ -765,7 +787,8 @@ std::vector<ToolDef> build_mcp_tool_defs() {
         }
 
         std::string tool_name = spec.name;
-        def.execute = [provider, tool_name](const maya::unlocked& cap,
+        const bool writes_files = def.effects.has(Effect::WriteFs);
+        def.execute = [provider, tool_name, writes_files](const maya::unlocked& cap,
                                             const nlohmann::json& args_in,
                                             const CallContext& ctx) -> ExecResult {
             // Canonify alias keys HERE, at the dispatch boundary.
@@ -820,6 +843,20 @@ std::vector<ToolDef> build_mcp_tool_defs() {
                          fp != args.end() && fp->is_string())
                     rag::feedback::note_file_opened(cap, fp->get_ref<const std::string&>());
             }
+            // MASKS. What reads back empty to a command must not be one
+            // `read` away (#152's other half). GatedFiles enforces it on every
+            // read, write and walk; this is where the model gets the reason.
+            for (const char* key : {"path", "file_path", "source", "destination"}) {
+                auto it = args.find(key);
+                if (it == args.end() || !it->is_string() || it->get_ref<const std::string&>().empty())
+                    continue;
+                std::filesystem::path p{it->get_ref<const std::string&>()};
+                if (p.is_relative() && !p.string().starts_with("~")) p = util::project_root() / p;
+                const bool writing = writes_files && std::string_view{key} != "source";
+                if (auto v = tools::util::handoff::check_masked(p, tool_name, writing); !v.allowed)
+                    return std::unexpected(ToolError::denied(std::move(v.reason)));
+            }
+
             // TRUST HANDOFF GATE. Before the bytes land, not after.
             //
             // This is the enforcement half of the Sandbox pane's "Agent writes

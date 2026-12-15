@@ -153,6 +153,13 @@ void reset_config_for_test() noexcept;
 // is the posture claybin builds when nobody has tightened anything.
 [[nodiscard]] std::shared_ptr<const sandbox_cfg::Config> config_snapshot() noexcept;
 
+// The directories `cfg`'s Readable scope lets a command read outside the
+// workspace (system roots, /etc's readable files, and under toolchain the
+// $HOME toolchain dirs), for the native file tools, so `read` reaches what
+// `cat` does. host-readable answers the toolchain set: the native tools never
+// take `/`, whose only wall would be the mask list.
+[[nodiscard]] std::vector<std::string> scope_read_roots(const sandbox_cfg::Config& cfg);
+
 // Whether the ACTIVE backend can actually enforce the saved policy.
 //
 // Only claybin can. The policy's vocabulary -- a syscall profile, per-port

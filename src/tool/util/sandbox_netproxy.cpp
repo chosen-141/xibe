@@ -205,6 +205,26 @@ bool host_allowed(std::string_view host, const std::vector<std::string>& allow) 
     return false;
 }
 
+std::string native_tool_refusal(int net_mode, const std::vector<std::uint16_t>& allow_ports,
+                                const std::vector<std::string>& allow_hosts,
+                                std::string_view host, std::uint16_t port) {
+    const std::string where = std::string{host} + ":" + std::to_string(port);
+    switch (net_mode) {
+        case 1:   // None
+            return "refused: Settings \xe2\x80\xba Sandbox \xe2\x80\xba Network access is none, "
+                   "so xibe's web tools are off too (" + where + ")";
+        case 2:   // Ports
+            for (auto p : allow_ports)
+                if (p == port) return {};
+            return "refused: port " + std::to_string(port) + " is not in Settings \xe2\x80\xba "
+                   "Sandbox \xe2\x80\xba Allowed ports (" + where + ")";
+        default:  // Full
+            if (host_allowed(host, allow_hosts)) return {};
+            return "refused: " + std::string{host} + " is not in Settings \xe2\x80\xba Sandbox "
+                   "\xe2\x80\xba Allowed hosts";
+    }
+}
+
 }  // namespace xibe::tools::util::sandbox::netproxy
 
 // ── the parsers ─────────────────────────────────────────────────────────

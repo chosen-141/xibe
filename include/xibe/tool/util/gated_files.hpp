@@ -38,23 +38,34 @@ public:
     [[nodiscard]] fs::path cwd() const override { return disk_.cwd(); }
     [[nodiscard]] fs::path scratch_dir() const override { return disk_.scratch_dir(); }
     [[nodiscard]] std::optional<std::string> read(const fs::path& p) const override {
+        if (!handoff::check_masked(p, "read", false).allowed) return std::nullopt;
         return disk_.read(p);
     }
     [[nodiscard]] std::optional<std::string> read_prefix(const fs::path& p,
                                                          std::size_t n) const override {
+        if (!handoff::check_masked(p, "read", false).allowed) return std::nullopt;
         return disk_.read_prefix(p, n);
     }
     [[nodiscard]] std::string write_atomic(const fs::path& p, std::string_view content) override {
+        if (auto m = handoff::check_masked(p, "write", true); !m.allowed) return m.reason;
         if (auto v = handoff::check(p.string(), "write"); !v.allowed) return v.reason;
         return disk_.write_atomic(p, content);
     }
+    // Masked entries are left out of listings and walks, so every search
+    // and directory tool skips them without each having to know the rule.
     [[nodiscard]] std::vector<DirEntry> list(const fs::path& dir,
                                              std::error_code& ec) const override {
-        return disk_.list(dir, ec);
+        auto out = disk_.list(dir, ec);
+        std::erase_if(out, [](const DirEntry& e) { return handoff::masked_for_tools(e.path); });
+        return out;
     }
     bool walk(const fs::path& root,
               const std::function<WalkStep(const DirEntry&)>& visit) const override {
-        return disk_.walk(root, visit);
+        return disk_.walk(root, [&](const DirEntry& e) {
+            if (e.depth > 0 && handoff::masked_for_tools(e.path))
+                return e.directory ? WalkStep::skip_dir : WalkStep::next;
+            return visit(e);
+        });
     }
     bool create_directories(const fs::path& p, std::error_code& ec) override {
         return disk_.create_directories(p, ec);
@@ -68,15 +79,21 @@ public:
         return disk_.remove_all(p, ec);
     }
     void rename(const fs::path& from, const fs::path& to, std::error_code& ec) override {
-        if (!removable(from, ec) || !allowed(to, ec)) return;
+        if (!removable(from, ec) || !allowed(to, ec) || !unmasked(from, ec) || !unmasked(to, ec))
+            return;
         disk_.rename(from, to, ec);
     }
     void copy(const fs::path& from, const fs::path& to, std::error_code& ec) override {
-        if (!allowed(to, ec)) return;
+        if (!allowed(to, ec) || !unmasked(from, ec) || !unmasked(to, ec)) return;
         disk_.copy(from, to, ec);
     }
 
 private:
+    [[nodiscard]] static bool unmasked(const fs::path& p, std::error_code& ec) {
+        if (!handoff::masked_for_tools(p)) return true;
+        ec = std::make_error_code(std::errc::permission_denied);
+        return false;
+    }
     [[nodiscard]] static bool allowed(const fs::path& to, std::error_code& ec) {
         if (handoff::check(to.string(), "move").allowed) return true;
         ec = std::make_error_code(std::errc::permission_denied);

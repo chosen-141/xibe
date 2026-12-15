@@ -122,6 +122,12 @@ namespace sb = xibe::tools::util::sandbox;
 #elif MAYA_OS_LINUX
     f.per_port_net = f.landlock_abi >= 4;
     f.ipc_scoped = f.landlock_abi >= 6;
+    {
+        const auto h = sb::claybin_backend::preview_host();
+        f.cpu_quota = h.cgroups == ::clay::cgroup::Availability::delegated && h.cgroup_cpu;
+    }
+#elif MAYA_OS_WINDOWS
+    f.cpu_quota = f.claybin_available;   // job CPU rate control
 #endif
     f.sandbox_active = sb::is_active();
     f.mode_off = sb::requested_mode() == sb::Mode::Off;

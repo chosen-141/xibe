@@ -76,6 +76,28 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
   from there on it updates as xibe. The `agentty` command alias stays.
 
 ### Fixed
+- **Every Sandbox setting now does what it says.** A new check
+  (`sandbox_settings_check`) sets each row and runs a real command to see
+  the effect; it found three that didn't. **Time limit** was never
+  enforced; now a command is killed on time, even one that
+  ignores SIGTERM. **CPU (% of one core)** can't
+  work without the cgroup cpu controller, which most desktop sessions
+  don't delegate, so there it's greyed with the reason. **Also readable**
+  paths under `/tmp` (and the toolchain dirs of a `$HOME` under `/tmp`)
+  were hidden behind the sandbox's private `/tmp`. MCP servers and ACP
+  agents no longer inherit Time limit or CPU time, which would have
+  killed them partway through a session.
+- **xibe's own tools follow the sandbox like commands do.** Same shape
+  as #152: a setting one path honoured and another walked past.
+  `web_fetch` and `web_search` now obey Network (`none` turns them off,
+  `ports` and Allowed hosts narrow them, checked on every redirect), so
+  `airgapped` stops them as well as `curl`. `read`, `grep` and friends
+  reach what Readable scope opens to commands (`/usr`, the toolchain
+  folders), so `read /usr/include/stdio.h` no longer says to restart in
+  a parent directory; the refusal now points at Also readable. And the
+  other way round: a **Masked** path inside the project, or a `*.pem`
+  or nested `.env`, reads back empty to a command but `read`, `grep`,
+  `edit` and `write` still reached it. They now refuse or skip it.
 - **`agentty update` works again on builds from before the rename.**
   They ask GitHub's API about the repo under its old name, and the API
   answers a renamed repo with a redirect those builds don't follow, so

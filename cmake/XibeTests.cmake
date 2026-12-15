@@ -252,6 +252,25 @@ endif()
 target_compile_definitions(sandbox_live_check PRIVATE
     XIBE_MCP=0)
 
+# sandbox_settings_check: every Sandbox pane row, from the config it saves to
+# what a real command gets. Same build shape and reasons as above.
+#     cmake --build build --target sandbox_settings_check && ./build/sandbox_settings_check
+get_target_property(_xibe_live_srcs sandbox_live_check SOURCES)
+list(FILTER _xibe_live_srcs EXCLUDE REGEX "sandbox_live_check\\.cpp$")
+add_executable(sandbox_settings_check EXCLUDE_FROM_ALL
+    ${CMAKE_SOURCE_DIR}/tests/sandbox_settings_check.cpp ${_xibe_live_srcs})
+target_include_directories(sandbox_settings_check PRIVATE ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(sandbox_settings_check PRIVATE
+    claybin nlohmann_json::nlohmann_json Threads::Threads maya::app)
+if(TARGET mcp::tools)
+    target_link_libraries(sandbox_settings_check PRIVATE mcp::tools)
+endif()
+if(TARGET maya::app)
+    target_include_directories(sandbox_settings_check SYSTEM PRIVATE
+        $<TARGET_PROPERTY:maya::app,INTERFACE_INCLUDE_DIRECTORIES>)
+endif()
+target_compile_definitions(sandbox_settings_check PRIVATE XIBE_MCP=0)
+
 # tool_gallery: every tool card, rendered through the REAL view, on demand.
 #
 # Judging card design from screenshots means waiting for the right session to

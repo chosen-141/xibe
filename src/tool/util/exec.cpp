@@ -887,6 +887,13 @@ class JaalExec final : public mt::Exec {
             run.argv = std::move(*wrapped);
         }
 #endif
+        // Settings › Sandbox › Time limit rides on this run's own wall clock
+        // (TERM, a grace, KILL to the tree), only ever lowering it.
+        namespace sbx = xibe::tools::util::sandbox;
+        if (sbx::is_active())
+            if (const auto w = std::chrono::seconds{sbx::config_snapshot()->wall_clock_secs};
+                w.count() > 0 && (run.wall.count() == 0 || run.wall > w))
+                run.wall = w;
         return std::nullopt;
     }
 

@@ -801,6 +801,74 @@ int main() {
         fs::remove_all(extra, ec);
     }
 
+    // ── #152's other half: what the sandbox HIDES from commands stays hidden
+    // from the native tools too. A Masked path inside the workspace and the
+    // credential names (.env at any depth, *.pem) read back empty in a shell;
+    // `read`, `grep` and friends must not be the way around that. ─────────
+    {
+        namespace sb = tools::util::sandbox;
+        write_file(root / "vault" / "secret.txt", "MASKED_MARKER_vault\n");
+        write_file(root / "vault" / "data.json", "{\"k\": \"MASKED_MARKER_json\"}\n");
+        write_file(root / ".env", "MASKED_MARKER_env=1\n");
+        write_file(root / "svc" / "api" / ".env", "MASKED_MARKER_deep=1\n");
+        write_file(root / "certs" / "server.pem", "MASKED_MARKER_pem\n");
+        write_file(root / "svc" / "ok.txt", "VISIBLE_MARKER\n");
+
+        sb::reset_config_for_test();
+        sandbox_cfg::Config cfg;
+        cfg.configured = true;
+        cfg.deny_paths = {"vault"};
+        sb::set_config(cfg);
+
+        const fs::path secrets[] = {root / "vault" / "secret.txt", root / ".env",
+                                    root / "svc" / "api" / ".env",
+                                    root / "certs" / "server.pem"};
+        auto leaks = [&](const tools::ExecResult& r) {
+            return r.has_value() && r->text.find("MASKED_MARKER") != std::string::npos;
+        };
+        for (const auto& s : secrets) {
+            const auto rel = fs::relative(s, root).string();
+            check(!leaks(run("read", {{"path", s.string()}})), "masks: read hides " + rel);
+            check(!leaks(run("read_filter", {{"path", s.string()}, {"pattern", "MASKED"}})),
+                  "masks: read_filter hides " + rel);
+            check(!leaks(run("extract", {{"path", s.string()}, {"pattern", "MASKED\\w+"}})),
+                  "masks: extract hides " + rel);
+            auto e = run("edit", {{"path", s.string()}, {"old_text", "MASKED"}, {"new_text", "X"}});
+            check(!e.has_value(), "masks: edit refuses " + rel);
+            auto w = run("write", {{"path", s.string()}, {"content", "overwritten"}});
+            check(!w.has_value(), "masks: write refuses " + rel);
+        }
+        check(!leaks(run("json_query", {{"path", (root / "vault" / "data.json").string()}})),
+              "masks: json_query hides vault/data.json");
+        auto wn = run("write", {{"path", (root / "vault" / "new.txt").string()}, {"content", "x"}});
+        check(!wn.has_value() && !fs::exists(root / "vault" / "new.txt"),
+              "masks: write refuses a new file in a masked dir");
+        auto g = run("grep", {{"pattern", "MASKED_MARKER|VISIBLE_MARKER"}, {"path", root.string()}});
+        check(has(g, "VISIBLE_MARKER") && !leaks(g), "masks: a workspace grep skips every masked file");
+        auto ag = run("aggregate", {{"pattern", "MASKED_MARKER\\w*"}, {"by", "match"}, {"path", root.string()}});
+        check(!leaks(ag), "masks: aggregate skips every masked file");
+        auto ex = run("extract", {{"pattern", "MASKED_MARKER\\w*"}, {"path", root.string()}});
+        check(!leaks(ex), "masks: a workspace extract skips every masked file");
+
+#if !defined(_WIN32)
+        // The Readable scope, the other way round: what `cat` reaches, `read`
+        // reaches. /etc/hosts is in the scope; /etc/fstab (the rest of /etc)
+        // is not, for commands or for read.
+        if (fs::exists("/etc/hosts")) {
+            auto h = run("read", {{"path", "/etc/hosts"}});
+            check(h.has_value(), "scope: read reaches /etc/hosts, as cat does");
+        }
+        if (fs::exists("/etc/fstab")) {
+            auto f = run("read", {{"path", "/etc/fstab"}});
+            check(!f.has_value(), "scope: read refuses /etc/fstab, as the sandbox does");
+        }
+#endif
+
+        sb::reset_config_for_test();
+        for (const char* d : {"vault", "svc", "certs"}) fs::remove_all(root / d, ec);
+        fs::remove(root / ".env", ec);
+    }
+
     // ── todo (stateless shell) ────────────────────────────────────────────
     {
         json item = {{"content", "prove the tools"}, {"status", "in_progress"}};

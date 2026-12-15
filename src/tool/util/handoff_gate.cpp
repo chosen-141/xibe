@@ -30,6 +30,12 @@
 #include "xibe/util/logx.hpp"
 #include "xibe/util/user_root.hpp"
 
+// Declared by hand, not via fs_helpers.hpp, which reaches into mcp: the narrow
+// sandbox targets link this file against a stub (sandbox_config_race_stubs).
+namespace xibe::tools::util {
+[[nodiscard]] const std::filesystem::path& workspace_root();
+}
+
 namespace xibe::tools::util::handoff {
 
 namespace fs = std::filesystem;
@@ -393,6 +399,106 @@ Verdict check_git_command_with(std::string_view command_line, std::string_view t
 Verdict check_git_command(std::string_view command_line, std::string_view tool) {
     if (sandbox::requested_mode() == sandbox::Mode::Off) return {};
     return check_git_command_with(command_line, tool, *sandbox::config_snapshot());
+}
+
+// ── Masks, for xibe's own file tools ──────────────────────────────────────
+
+std::vector<fs::path> mask_roots(const sandbox_cfg::Config& cfg, const std::string& ws,
+                                 const std::string& home) {
+    std::vector<fs::path> out;
+    auto add = [&](const std::string& abs) {
+        if (abs.empty()) return;
+        const fs::path as_written = fs::path{abs}.lexically_normal();
+        std::error_code ec;
+        fs::path c = fs::weakly_canonical(as_written, ec);
+        out.push_back(as_written);
+        if (!ec && !c.empty() && c != as_written) out.push_back(std::move(c));
+    };
+    if (!home.empty())
+        for (const char* m : sandbox_cfg::kAlwaysMasked) add(home + m);
+    for (const auto& raw : cfg.deny_paths) add(sandbox_cfg::resolve_user_path(raw, ws, home));
+    return out;
+}
+
+namespace {
+
+// mask_roots() for the live config and workspace, memoised on what it is
+// computed from: a walk asks once per entry, and the config is sealed.
+struct MaskMemo {
+    std::vector<std::string> deny_in;
+    std::string ws, home;
+    std::vector<fs::path> roots;
+    bool filled = false;
+};
+
+maya::snapshot<MaskMemo>& mask_memo() {
+    static maya::snapshot<MaskMemo> m;
+    return m;
+}
+
+[[nodiscard]] auto live_mask_roots() {
+    const auto cfg = sandbox::config_snapshot();
+    const std::string ws = workspace_root().string();
+    const std::string home = ::xibe::util::home_dir_or_empty().string();
+    if (auto m = mask_memo().load();
+        m->filled && m->ws == ws && m->home == home && m->deny_in == cfg->deny_paths)
+        return m;
+    mask_memo().store(MaskMemo{cfg->deny_paths, ws, home, mask_roots(*cfg, ws, home), true});
+    return mask_memo().load();
+}
+
+[[nodiscard]] bool at_or_under(const fs::path& p, const fs::path& root) {
+    auto r = root.begin();
+    auto t = p.begin();
+    for (; r != root.end() && t != p.end(); ++r, ++t)
+        if (*r != *t) return false;
+    return r == root.end();
+}
+
+[[nodiscard]] bool under_mask_root(const fs::path& p) {
+    const auto m = live_mask_roots();
+    for (const auto& r : m->roots)
+        if (at_or_under(p, r)) return true;
+    return false;
+}
+
+[[nodiscard]] fs::path absolute_in_workspace(const fs::path& p) {
+    if (p.is_absolute()) return p.lexically_normal();
+    std::string s = p.string();
+    if (s == "~" || s.starts_with("~/")) {
+        const auto home = ::xibe::util::home_dir_or_empty();
+        if (!home.empty()) return (fs::path{home} / s.substr(s.size() > 1 ? 2 : 1)).lexically_normal();
+    }
+    return (workspace_root() / p).lexically_normal();
+}
+
+}  // namespace
+
+bool masked_for_tools(const fs::path& p) {
+    if (sandbox_cfg::is_masked_name(p.filename().string())) return true;
+    return under_mask_root(absolute_in_workspace(p));
+}
+
+Verdict check_masked(const fs::path& raw, std::string_view tool, bool writing) {
+    Verdict v;
+    const fs::path p = absolute_in_workspace(raw);
+    std::error_code ec;
+    const fs::path canon = fs::weakly_canonical(p, ec);
+    const bool under = under_mask_root(p) || (!ec && under_mask_root(canon));
+    bool named = sandbox_cfg::is_masked_name(p.filename().string())
+                 || (!ec && sandbox_cfg::is_masked_name(canon.filename().string()));
+    // A NEW credential file is the user's to create ("add FOO to .env"), as
+    // it is from a command: only an existing one holds a secret to protect.
+    if (writing && named && !fs::exists(fs::symlink_status(p, ec))) named = false;
+    if (!under && !named) return v;
+    v.allowed = false;
+    v.reason = std::string{tool} + " refused: '" + raw.string() + "' is masked "
+               + (named ? "(a credential file: .env, keys, tokens)"
+                        : "(Settings \xe2\x80\xba Sandbox \xe2\x80\xba Masked, or a credential "
+                          "path under your home)")
+               + ", so commands can't " + (writing ? "write" : "read")
+               + " it either. Ask the user for what you need instead.";
+    return v;
 }
 
 std::vector<sandbox_cfg::TrustHandoff> handoff_feed() {

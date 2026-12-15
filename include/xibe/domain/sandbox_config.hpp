@@ -615,6 +615,10 @@ struct Config {
 [[nodiscard]] std::string resolve_user_path(std::string_view path, std::string_view workspace,
                                             std::string_view home);
 
+// Is `basename` one of kAlwaysMaskedNames (exact, or a `*.pem` suffix rule)?
+// The one matcher: the workspace sweep and the native file tools both use it.
+[[nodiscard]] bool is_masked_name(std::string_view basename);
+
 // ── Postures ───────────────────────────────────────────────────
 
 // Write a posture's values over a config, preserving the parts that are the

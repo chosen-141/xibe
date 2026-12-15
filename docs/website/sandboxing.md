@@ -103,7 +103,7 @@ A mask always wins. Nothing else the sandbox mounts can make a masked path reada
 
 **Not there at all:** everything else in your home directory, such as other projects and documents.
 
-**The network:** with Network set to `full` (the default), a command reaches the internet only through xibe's proxy. The proxy refuses your machine's own services, your local network and cloud metadata addresses. So a command can't reach your router, a database on `localhost`, or a cloud credentials endpoint. xibe sets `https_proxy` and friends, so `curl`, `git`, `pip`, `npm`, Python and Node work as usual.
+**The network:** with Network set to `full` (the default), a command reaches the internet only through xibe's proxy. The proxy refuses your machine's own services, your local network and cloud metadata addresses. So a command can't reach your router, a database on `localhost`, or a cloud credentials endpoint. xibe sets `https_proxy` and friends, so `curl`, `git`, `pip`, `npm`, Python and Node work as usual. xibe's own `web_fetch` and `web_search` obey the same Network rows.
 
 ### Only the sites you name
 
@@ -171,12 +171,23 @@ Matching a name against a list can't catch everything. `toolchain` admits names 
 
 Need a folder outside your project to be readable? In **Settings → Sandbox**, the **Also readable** row opens a list editor with path completion. Type a few characters and [[Tab]] accepts. It completes folders and files.
 
-The lists cover xibe's own file tools as well as commands: `read`, `grep`, `glob` and `list_dir` reach **Also readable** paths, and `edit` and `write` reach **Also writable** ones. **Masked** paths and xibe's built-in credential masks (`~/.ssh`, `~/.aws` and the like) stay hidden from both. A search over a granted folder that contains a masked one is refused; search a narrower folder.
+The lists cover xibe's own file tools as well as commands: `read`, `grep`, `glob` and `list_dir` reach **Also readable** paths, and `edit` and `write` reach **Also writable** ones. They also reach what **Readable scope** opens to commands (system folders like `/usr` and, under `toolchain`, the toolchain folders in your home), so `read /usr/include/stdio.h` works wherever `cat` does. `host-readable` doesn't widen the file tools beyond that. **Masked** paths (inside your project too) and xibe's built-in credential masks (`~/.ssh`, `~/.aws`, `.env`, `*.pem` and the like) stay hidden from both: `read` refuses them, `grep`, `glob` and `list_dir` skip them, and `edit` and `write` won't change an existing one (creating a new `.env` is fine, as it is from a command). A search over a granted folder that contains a masked one is refused; search a narrower folder.
 
 - clear a line (or press [[Ctrl+X]]) to remove an entry
 - **Masked** hides something *inside* a folder you granted ("this whole folder, except that one file")
 - **Allowed ports** appears when Network is `ports`, **Allowed hosts** when it is `full` or `ports`; under `none` neither is shown. Your lists are kept while a row is hidden.
 - **Allowed hosts** limits the network to named sites (see [above](#only-the-sites-you-name)); you can paste URLs
+
+## Limits
+
+The **Limits** rows bound one command. `0` means no cap.
+
+- **Memory**, **Processes**, **Open files** and **CPU time** work on every host: through cgroup2 where your session delegates it, otherwise through per-process rlimits.
+- **CPU (% of one core)** slows a command down instead of killing it. It needs the cgroup cpu controller, which most desktop sessions don't delegate, so there the row is greyed with the reason.
+- **Time limit** kills a command after that many seconds, even one that ignores SIGTERM.
+- **/tmp size** caps the command's private `/tmp`.
+
+MCP servers and ACP agents run for the whole session, so Time limit and CPU time don't apply to them.
 
 ## Why changes need a restart
 

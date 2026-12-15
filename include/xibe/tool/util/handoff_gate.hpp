@@ -46,6 +46,7 @@
 // saying exactly what to do instead.
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -94,6 +95,29 @@ struct Verdict {
 [[nodiscard]] Verdict check_git_command(std::string_view command_line, std::string_view tool);
 [[nodiscard]] Verdict check_git_command_with(std::string_view command_line, std::string_view tool,
                                              const sandbox_cfg::Config& cfg);
+
+// ── Masks, for xibe's own file tools ──────────────────────────────────────
+//
+// A masked path reads back empty to a command: the user's Masked list, the
+// credential paths under $HOME (kAlwaysMasked) and the credential basenames
+// (.env, *.pem, id_rsa ...). Shell and `read` are two ways to the same file,
+// so the native tools must see the same masks (issue #152's other half).
+// Applies whether or not the sandbox is on, like the read/write grants.
+//
+// The deny roots: kAlwaysMasked under `home` and cfg.deny_paths resolved
+// against `workspace`, each as written AND canonicalised (a symlinked ~/.ssh).
+[[nodiscard]] std::vector<std::filesystem::path> mask_roots(const sandbox_cfg::Config& cfg,
+                                                            const std::string& workspace,
+                                                            const std::string& home);
+// For a walk or a listing: lexical, no disk access. True for a credential
+// basename or anything at or under a deny root of the live config.
+[[nodiscard]] bool masked_for_tools(const std::filesystem::path& p);
+// One path a tool is about to read (`writing` false) or write. Reading
+// resolves symlinks first. Writing refuses anything under a deny root and an
+// EXISTING credential file; creating a new `.env` is allowed, as it is to a
+// command. `tool` names the caller for the message.
+[[nodiscard]] Verdict check_masked(const std::filesystem::path& p, std::string_view tool,
+                                   bool writing);
 
 // Is `path` inside xibe's own per-user config (util::trust_roots():
 // ~/.xibe, the approval and credential stores wherever they were moved,

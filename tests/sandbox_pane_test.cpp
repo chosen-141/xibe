@@ -92,6 +92,7 @@ pn::HostFacts facts_for(const sandbox_cfg::Config& cfg,
     f.landlock_abi = landlock_abi;
     f.per_port_net = landlock_abi >= 4;
     f.ipc_scoped = landlock_abi >= 6;
+    f.cpu_quota = claybin_available;
     f.sandbox_active = true;
     f.running = cfg.backend;
     return f;
@@ -1796,6 +1797,34 @@ TEST_CASE("sandbox pane: a locked resource row keeps the config's value") {
     CHECK(back.max_open_files == 999);
     CHECK(back.cpu_secs == 60);
     CHECK(back.wall_clock_secs == 600);
+}
+
+TEST_CASE("sandbox pane: CPU share is locked where nothing can cap it") {
+    // A desktop session rarely delegates the cgroup cpu controller, and an
+    // rlimit cannot throttle a tree, so the row would be an edit that does
+    // nothing (measured: 10% let a busy loop use a full core). The other
+    // limits have rlimits behind them and stay live.
+    sandbox_cfg::Config cfg;
+    cfg.configured = true;
+    cfg.cpu_percent = 150;
+    auto facts = facts_for(cfg);
+    facts.cpu_quota = false;
+    const auto form = pn::build_sandbox_form(cfg, facts);
+    const int cpu = row_of(form, pn::kSbCpuPercent);
+    REQUIRE(cpu >= 0);
+    CHECK(form.fields[static_cast<std::size_t>(cpu)].locked);
+    CHECK_FALSE(form.fields[static_cast<std::size_t>(cpu)].locked_reason.empty());
+    for (const auto id : {pn::kSbMemoryMb, pn::kSbMaxProcs, pn::kSbTmpMb, pn::kSbOpenFiles,
+                          pn::kSbCpuSecs, pn::kSbWallClock}) {
+        const int i = row_of(form, id);
+        REQUIRE(i >= 0);
+        CHECK_FALSE(form.fields[static_cast<std::size_t>(i)].locked);
+    }
+    CHECK(pn::read_sandbox_form(form, cfg).cpu_percent == 150);
+
+    facts.cpu_quota = true;
+    const auto live = pn::build_sandbox_form(cfg, facts);
+    CHECK_FALSE(live.fields[static_cast<std::size_t>(row_of(live, pn::kSbCpuPercent))].locked);
 }
 
 TEST_CASE("sandbox pane: a toggle says what its CURRENT state does") {

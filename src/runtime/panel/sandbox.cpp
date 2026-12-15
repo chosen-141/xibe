@@ -345,8 +345,8 @@ form::Form build_sandbox_form(const sandbox_cfg::Config& cfg,
         "always readable and writable)",
         {"toolchain", "minimal", "host-readable"},
         static_cast<int>(cfg.fs_scope),
-        {"/usr, /bin, /lib, /etc + ~/.cargo, ~/.npm and friends \xc2\xb7 what a "
-         "build needs",
+        {"/usr, /bin, /lib, /etc + ~/.cargo/bin, ~/.nvm, ~/.local/bin and "
+         "friends \xc2\xb7 what a build needs",
          "system dirs only \xc2\xb7 no $HOME toolchains, so some builds break",
          "read on / \xc2\xb7 every secret outside the mask list is reachable"}));
     form.fields.push_back(
@@ -518,9 +518,8 @@ form::Form build_sandbox_form(const sandbox_cfg::Config& cfg,
                cfg.syscall_mode == sandbox_cfg::SyscallMode::Strict
                    ? "on: no writable+executable mapping, and no making a written "
                      "page executable later \xc2\xb7 breaks every JIT (node, any JVM)"
-                   : "on: a single writable+executable mapping is refused \xc2\xb7 "
-                     "writing a page and then making it executable still works \xc2\xb7 "
-                     "breaks JITs that ask for RWX (some node flags, any JVM)",
+                   : "on: an RWX mapping is refused, write-then-execute is not \xc2\xb7 "
+                     "known JITs (node, java, dotnet) get it lifted per command",
                "off: JITs work \xc2\xb7 a memory bug can map writable+executable "
                "memory directly"));
     // Live under every filter: turning it off lifts the profile's own RWX rule
@@ -586,7 +585,7 @@ form::Form build_sandbox_form(const sandbox_cfg::Config& cfg,
     form.fields.push_back(
         number(kSbCpuPercent, "CPU (% of one core)",
                "0 = no cap \xc2\xb7 100 = one full core, 400 = four \xc2\xb7 a "
-               "tighter cap makes builds slower, not failed" + per_process,
+               "tighter cap makes builds slower, not failed",
                static_cast<std::int64_t>(cfg.cpu_percent), 0, 1600));
     form.fields.push_back(
         number(kSbCpuSecs, "CPU time (seconds)",
@@ -613,6 +612,16 @@ form::Form build_sandbox_form(const sandbox_cfg::Config& cfg,
         for (const auto id : {kSbMemoryMb, kSbMaxProcs, kSbCpuPercent, kSbTmpMb,
                               kSbOpenFiles, kSbCpuSecs, kSbWallClock})
             lock_row(form, id, why_locked);
+    // A share cap needs the kernel to throttle the whole tree, which an
+    // rlimit cannot do, so without that there is nothing to enforce it.
+    else if (!facts.cpu_quota)
+        lock_row(form, kSbCpuPercent,
+#if MAYA_OS_APPLE
+                 "macOS cannot cap a command's CPU share"
+#else
+                 "needs the cgroup cpu controller, not delegated here"
+#endif
+        );
 
     // The trust-handoff row goes LAST and under its own heading, because it is
     // not the same kind of control as the rest. Everything above confines the
@@ -1088,7 +1097,10 @@ Preview preview_sandbox(const sandbox_cfg::Config& cfg) {
             d = std::move(d).syscall_profile(profiles::compiler_with_network());
             break;
         case sandbox_cfg::SyscallMode::Strict:
-            d = std::move(d).syscall_profile(profiles::with_filesystem());
+            // what the spawn path compiles (sandbox_claybin.cpp build_policy)
+            d = std::move(d).syscall_profile(cfg.net_mode == sandbox_cfg::NetMode::None
+                                                 ? profiles::compiler()
+                                                 : profiles::compiler_with_network());
             break;
     }
 

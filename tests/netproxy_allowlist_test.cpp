@@ -6,10 +6,34 @@
 
 #include "xibe/tool/util/sandbox_netproxy.hpp"
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
 namespace np = xibe::tools::util::sandbox::netproxy;
+
+TEST_CASE("netproxy: xibe's own web tools get the answer a command gets") {
+    // Airgapped's "nothing leaves" held for curl and not for web_fetch: the
+    // web tools dial from xibe's process, outside the sandbox's namespace.
+    const std::vector<std::uint16_t> ports{443};
+    const std::vector<std::string> none, hosts{"example.com", "*.github.com"};
+    constexpr int kFull = 0, kNone = 1, kPorts = 2;
+
+    CHECK(np::native_tool_refusal(kFull, ports, none, "anything.io", 443).empty());
+    CHECK(np::native_tool_refusal(kFull, ports, none, "anything.io", 8080).empty());
+
+    CHECK(np::native_tool_refusal(kFull, ports, hosts, "example.com", 443).empty());
+    CHECK(np::native_tool_refusal(kFull, ports, hosts, "api.github.com", 443).empty());
+    const auto off_list = np::native_tool_refusal(kFull, ports, hosts, "evil.io", 443);
+    CHECK(off_list.find("Allowed hosts") != std::string::npos);
+
+    const auto airgapped = np::native_tool_refusal(kNone, ports, none, "example.com", 443);
+    CHECK(airgapped.find("none") != std::string::npos);
+
+    CHECK(np::native_tool_refusal(kPorts, ports, none, "example.com", 443).empty());
+    const auto port = np::native_tool_refusal(kPorts, ports, none, "example.com", 8443);
+    CHECK(port.find("Allowed ports") != std::string::npos);
+}
 
 TEST_CASE("netproxy: an empty allowlist narrows nothing") {
     const std::vector<std::string> none;

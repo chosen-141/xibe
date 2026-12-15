@@ -333,12 +333,21 @@ namespace {
         std::error_code ec;
         return std::filesystem::exists(std::filesystem::symlink_status(s, ec));
     };
+    // Anything under /tmp is bound after the /tmp tmpfs below instead, or
+    // that mount would cover it: an Also readable `/tmp/cache`, or every
+    // toolchain dir of a $HOME under /tmp (common in CI containers), was
+    // silently not there.
+    const auto under_tmp = [](const std::string& s) {
+        return s == "/tmp" || s.starts_with("/tmp/");
+    };
+    std::vector<std::string> late_ro;
     for (const auto& f : p.etc_readable) if (present(f)) d = std::move(d).bind_try(f, f);
-    for (const auto& h : p.home_tool_dirs) if (present(h)) d = std::move(d).bind_try(h, h);
-    // Extra grants from the pane. read_paths are read-only; write_paths are
-    // separate because granting write is a different decision from granting
-    // read, and one combined list would make the dangerous one the easy one.
-    for (const auto& r : p.read_paths) if (present(r)) d = std::move(d).bind_try(r, r);
+    for (const auto* list : {&p.home_tool_dirs, &p.read_paths})
+        for (const auto& r : *list) {
+            if (!present(r)) continue;
+            if (under_tmp(r)) late_ro.push_back(r);
+            else d = std::move(d).bind_try(r, r);
+        }
     // write_paths are bound after the /tmp tmpfs below, like the workspace:
     // one under /tmp would otherwise be covered by it.
 
@@ -373,6 +382,11 @@ namespace {
     // it as a mount option, so a runaway build hits ENOSPC inside the sandbox
     // instead of filling the host's memory. bwrap cannot express this.
     d = std::move(d).tmpfs("/tmp", Bytes{p.tmp_bytes});
+    for (const auto& r : late_ro) {
+        d = std::move(d).bind_try(r, r);
+        for (const auto& m : p.masked)
+            if (m.starts_with(r)) d = std::move(d).mask(m);
+    }
     for (const auto& w : p.write_paths) {
         d = std::move(d).bind_try(w, w, false);
         // Same ordering rule as the workspace below: masks under a fresh

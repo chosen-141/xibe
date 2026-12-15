@@ -194,6 +194,10 @@ struct HostFacts {
     // landlock abi 6+. macOS: seatbelt scopes signals and has no abstract
     // sockets.
     bool ipc_scoped = false;
+    // Can the engine cap CPU share? Linux: a delegated cgroup with the cpu
+    // controller (a desktop session usually has neither). Windows: job CPU
+    // rate control. macOS: no.
+    bool cpu_quota = false;
 
     // What is enforcing RIGHT NOW. Sealed at startup and immutable for the
     // life of the process -- which is the whole reason it has to be separate

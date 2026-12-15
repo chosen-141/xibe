@@ -336,6 +336,8 @@ constexpr std::string_view kNeverWalk[] = {
     return false;
 }
 
+}  // namespace
+
 // Does this basename name a credential file?
 //
 // Two kinds of rule, told apart by an explicit marker:
@@ -353,7 +355,7 @@ constexpr std::string_view kNeverWalk[] = {
 // accident this list must not have -- a mask that appears from nowhere is as
 // confusing as one that goes missing, and nobody reviewing the list would see
 // it.
-[[nodiscard]] bool is_masked_name(std::string_view name) {
+bool is_masked_name(std::string_view name) {
     for (const char* n : kAlwaysMaskedNames) {
         std::string_view rule{n};
         if (rule.starts_with("*")) {
@@ -367,6 +369,8 @@ constexpr std::string_view kNeverWalk[] = {
     }
     return false;
 }
+
+namespace {
 
 // Walk `dir` to `depth_left` levels, appending every file whose basename is a
 // credential name.

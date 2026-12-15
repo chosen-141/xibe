@@ -172,6 +172,45 @@ TEST_CASE("sandbox settings: every numeric field keeps the value it was saved wi
     CHECK(back.max_procs == c.max_procs);
 }
 
+TEST_CASE("sandbox settings: every field off its default survives a restart") {
+    // The pane writes these one row at a time; a field the loader forgets
+    // comes back as its default, and the walls the user picked are not the
+    // walls that load. Each enum at a non-default value, each switch flipped,
+    // each list non-empty.
+    TmpHome home;
+    sb::Config c;
+    c.configured = true;
+    c.fs_scope = sb::FsScope::Minimal;
+    c.read_paths = {"~/ro"};
+    c.write_paths = {"/srv/cache"};
+    c.deny_paths = {"secrets/"};
+    c.net_mode = sb::NetMode::Ports;
+    c.allow_ports = {8443};
+    c.allow_hosts = {"example.com"};
+    c.syscall_mode = sb::SyscallMode::Strict;
+    c.wx_protect = false;
+    c.scope_ipc = false;
+    c.close_inherited_fds = false;
+    c.fake_hostname = true;
+    c.env_scope = sb::EnvScope::Essential;
+    c.env_keep = {"MKLROOT"};
+    c.handoff = sb::HandoffPolicy::Warn;
+    c.git_hooks_ro = c.git_config_ro = c.git_pin_dirs = c.git_report_repos = false;
+    c.git_guarded = {"git push"};
+    auto back = reload(c);
+    INFO("lost on reload:" << diff(c, back));
+    CHECK(back == c);
+
+    c.net_mode = sb::NetMode::None;
+    c.fs_scope = sb::FsScope::HostReadable;
+    c.syscall_mode = sb::SyscallMode::Off;
+    c.env_scope = sb::EnvScope::Host;
+    c.handoff = sb::HandoffPolicy::Allow;
+    back = reload(c);
+    INFO("lost on reload:" << diff(c, back));
+    CHECK(back == c);
+}
+
 TEST_CASE("sandbox presets: the user's own lists do not knock a preset to Custom") {
     // Paths, ports and hosts are deliberately NOT part of a posture (see
     // apply_posture). A user with an extra read path or an allowlist who

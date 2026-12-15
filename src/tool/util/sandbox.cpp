@@ -505,27 +505,10 @@ void relax_wx_for_jit(claybin_backend::Posture& p, std::string_view cmd) {
     return std::nullopt;
 }
 
-[[nodiscard]] claybin_backend::Posture build_claybin_posture(
-        const handoff::TrustedSnapshot* trusted = nullptr,
-        std::string_view workspace = {}) {
-    claybin_backend::Posture p;
-    const std::string ws = workspace.empty() ? workspace_root().string() : std::string{workspace};
-
-    // The user's saved policy, or the shipped default when they have never
-    // opened the pane. `configured` is what keeps an upgrade from changing
-    // anyone's boundary.
-    //
-    // ONE snapshot, held for the whole function. This runs on a tool worker
-    // thread while the reducer thread may be publishing a new policy, so
-    // re-reading the global per field could mix two policies into one
-    // sandbox -- read paths from the old one, syscall profile from the new.
-    // Holding the snapshot also means a save cannot change the boundary of a
-    // command that is already being built.
-    const auto snap = config_snapshot();
-    const auto& cfg = *snap;
-
-    // ── the read set, by scope ────────────────────────────────────────
-    //
+// The read set a Readable scope opens: system roots, /etc's readable files,
+// and under toolchain the $HOME toolchain dirs. Shared with scope_read_roots(),
+// so the native file tools read what commands read.
+void add_scope_reads(claybin_backend::Posture& p, const sandbox_cfg::Config& cfg) {
     // Minimal deliberately omits the home toolchain dirs: for a
     // self-contained repo, anything under the home directory is suspicious.
     // HostReadable is the convenient answer other agents take, named
@@ -583,8 +566,36 @@ void relax_wx_for_jit(claybin_backend::Posture& p, std::string_view cmd) {
         p.system_read_roots = {"/"};
         p.system_links.clear();
         p.etc_readable.clear();
+        // The private /tmp covers the host's, so a $HOME under it (CI
+        // containers) would drop out of "read on /". Grant it by name.
+        if (const char* home = std::getenv("HOME");
+            home && (std::string_view{home}.starts_with("/tmp/")))
+            p.read_paths.emplace_back(home);
     }
 #endif
+}
+
+[[nodiscard]] claybin_backend::Posture build_claybin_posture(
+        const handoff::TrustedSnapshot* trusted = nullptr,
+        std::string_view workspace = {}) {
+    claybin_backend::Posture p;
+    const std::string ws = workspace.empty() ? workspace_root().string() : std::string{workspace};
+
+    // The user's saved policy, or the shipped default when they have never
+    // opened the pane. `configured` is what keeps an upgrade from changing
+    // anyone's boundary.
+    //
+    // ONE snapshot, held for the whole function. This runs on a tool worker
+    // thread while the reducer thread may be publishing a new policy, so
+    // re-reading the global per field could mix two policies into one
+    // sandbox -- read paths from the old one, syscall profile from the new.
+    // Holding the snapshot also means a save cannot change the boundary of a
+    // command that is already being built.
+    const auto snap = config_snapshot();
+    const auto& cfg = *snap;
+
+    // ── the read set, by scope ────────────────────────────────────────
+    add_scope_reads(p, cfg);
     // Whatever the user added on top, made absolute (claybin ignores `~` and
     // relative paths).
     p.workspace = ws;
@@ -889,6 +900,19 @@ void relax_wx_for_jit(claybin_backend::Posture& p, std::string_view cmd) {
 }
 #endif  // MAYA_OS_LINUX || MAYA_OS_APPLE || MAYA_OS_WINDOWS
 
+// Settings › Sandbox › Time limit, as the runner's hard ceiling: an absolute
+// deadline from spawn, then TERM, a grace, KILL to the whole tree, so a
+// command that ignores SIGTERM still dies. claybin carries wall_clock in the
+// policy but enforces nothing with it; the runner is the one outside the box
+// still awake when the time is up. 0 keeps the runner's own derived ceiling
+// (20x idle, floor 10 min); a limit only ever lowers it.
+[[maybe_unused]] [[nodiscard]] static std::chrono::seconds time_limit_ceiling(
+        std::chrono::seconds idle) {
+    const std::chrono::seconds w{config_snapshot()->wall_clock_secs};
+    if (w.count() == 0) return std::chrono::seconds{0};
+    return std::min(w, std::max(idle * 20, std::chrono::seconds{600}));
+}
+
 // Back into the per-platform arm the posture builder interrupted.
 //
 // Linux takes the first branch (its run_wrapped), macOS the second, Windows
@@ -905,6 +929,7 @@ void relax_wx_for_jit(claybin_backend::Posture& p, std::string_view cmd) {
     SubprocessOptions opts;
     opts.max_bytes = max_bytes;
     opts.timeout = timeout;
+    opts.hard_timeout = time_limit_ceiling(timeout);
     opts.stdin_data = std::move(stdin_data);
     opts.split_stderr = split_stderr;
 
@@ -960,6 +985,7 @@ void relax_wx_for_jit(claybin_backend::Posture& p, std::string_view cmd) {
     SubprocessOptions opts;
     opts.max_bytes   = max_bytes;
     opts.timeout     = timeout;
+    opts.hard_timeout = time_limit_ceiling(timeout);
 
 #if MAYA_OS_LINUX || MAYA_OS_WINDOWS
     if (detected_backend() == Backend::Claybin) {
@@ -1098,6 +1124,7 @@ void relax_wx_for_jit(claybin_backend::Posture& p, std::string_view cmd) {
     SubprocessOptions opts;
     opts.max_bytes = max_bytes;
     opts.timeout = timeout;
+    opts.hard_timeout = time_limit_ceiling(timeout);
     opts.stdin_data = std::move(stdin_data);
     opts.split_stderr = split_stderr;
 
@@ -1144,6 +1171,7 @@ void relax_wx_for_jit(claybin_backend::Posture& p, std::string_view cmd) {
     opts.command = SubprocessOptions::Argv{std::move(argv)};
     opts.max_bytes = max_bytes;
     opts.timeout = timeout;
+    opts.hard_timeout = time_limit_ceiling(timeout);
     return Subprocess::run(std::move(opts));
 }
 
@@ -1167,7 +1195,8 @@ void relax_wx_for_jit(claybin_backend::Posture& p, std::string_view cmd) {
     SubprocessOptions opts;
     opts.command = SubprocessOptions::Shell{std::string{cmd}};
     opts.max_bytes = max_bytes;
-    opts.timeout   = timeout;
+    opts.timeout = timeout;
+    opts.hard_timeout = time_limit_ceiling(timeout);
     opts.stdin_data = std::move(stdin_data);
     opts.split_stderr = split_stderr;
 
@@ -1199,6 +1228,7 @@ void relax_wx_for_jit(claybin_backend::Posture& p, std::string_view cmd) {
     opts.command = SubprocessOptions::Argv{user_argv};
     opts.max_bytes = max_bytes;
     opts.timeout   = timeout;
+    opts.hard_timeout = time_limit_ceiling(timeout);
 
     if (detected_backend() == Backend::Claybin) {
         opts.spawner = [argv = user_argv](
@@ -2084,6 +2114,23 @@ claybin_backend::Posture claybin_posture_for_test() {
 #endif
 }
 
+std::vector<std::string> scope_read_roots(const sandbox_cfg::Config& cfg_in) {
+#if MAYA_OS_LINUX || MAYA_OS_APPLE || MAYA_OS_WINDOWS
+    auto cfg = cfg_in;
+    if (cfg.fs_scope == sandbox_cfg::FsScope::HostReadable)
+        cfg.fs_scope = sandbox_cfg::FsScope::Toolchain;
+    claybin_backend::Posture p;
+    add_scope_reads(p, cfg);
+    std::vector<std::string> out = std::move(p.system_read_roots);
+    for (auto* list : {&p.etc_readable, &p.home_tool_dirs})
+        for (auto& r : *list) out.push_back(std::move(r));
+    return out;
+#else
+    (void)cfg_in;
+    return {};
+#endif
+}
+
 namespace {
 
 // An ACP agent's own state under $HOME: where it keeps its sign-in, settings
@@ -2145,6 +2192,11 @@ claybin_backend::Posture posture_for(Role role, const std::vector<std::string>& 
         case Role::McpServer:
         case Role::Agent:
         case Role::RagPeer: {
+            // A server lives for the session, so the per-command clocks
+            // (Time limit, CPU time) would kill it partway through: they
+            // bound one command, not a process that is meant to stay up.
+            p.wall_clock_secs = 0;
+            p.cpu_secs = 0;
             // The program a server IS must be readable, wherever it lives: a
             // configured `python3 /opt/tools/my_server.py` or
             // `node ~/src/mcp/index.js` sits outside the workspace and the

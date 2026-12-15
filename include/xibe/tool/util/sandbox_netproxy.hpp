@@ -72,6 +72,19 @@ namespace xibe::tools::util::sandbox::netproxy {
 [[nodiscard]] bool host_allowed(std::string_view host,
                                 const std::vector<std::string>& allow) noexcept;
 
+// Why one of xibe's OWN network tools (web_fetch, web_search, checked on
+// every hop) may not dial host:port under the sandbox's network policy;
+// empty = allowed. The same answer a sandboxed command gets: Access `none`
+// refuses everything, `ports` only the listed ports, `full` with Allowed
+// hosts only those names. Otherwise Airgapped's "nothing can send your code
+// anywhere" held for `curl` and not for web_fetch (the #152 shape: a setting
+// one path honoured and the other walked past). `net_mode` is
+// sandbox_cfg::NetMode as an int, so this header needs no config type.
+[[nodiscard]] std::string native_tool_refusal(int net_mode,
+                                              const std::vector<std::uint16_t>& allow_ports,
+                                              const std::vector<std::string>& allow_hosts,
+                                              std::string_view host, std::uint16_t port);
+
 // Canonicalise one allowlist entry as a user typed it, or say why it is not
 // one. The settings editor and the proxy both go through this, so a list the
 // pane accepted is exactly the list that is enforced.
