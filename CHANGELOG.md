@@ -4,6 +4,17 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
 
 ## [Unreleased]
 
+### Fixed
+- **Upgrading from agentty no longer signs you out.** 0.9.79 couldn't open
+  the credentials agentty had saved: the at-rest encryption key is derived
+  from the product name, and the rename changed it. So it said "not
+  signed in", and saved API keys and web-search and embeddings keys read
+  as missing. Files saved by agentty open again and are re-saved under
+  xibe the next time they change. Web-search and embeddings keys kept in
+  the system keyring under the old name are found again too. If 0.9.79
+  made you sign in again, nothing is lost: your new sign-in is kept.
+- The installer's PATH hint printed a literal `\$PATH`.
+
 ## [0.9.79] - 2026-12-14
 
 ### Changed
