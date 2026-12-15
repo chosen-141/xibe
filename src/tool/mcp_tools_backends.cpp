@@ -2159,6 +2159,7 @@ public:
         constexpr int kMaxStreamRetries = 3;
         int stream_failures = 0;
         int cutoffs = 0;   // consecutive output-limit cut-offs (recovered, max 2)
+        bool routed_fallback = false;   // the router's pick 404'd; now on the parent model
         bool cutoff_window_full = false;   // the last cut-off was the context window
         // Wall-clock ceiling for the WHOLE run, independent of turns.
         //
@@ -2479,6 +2480,23 @@ public:
                     log += "\n  \xe2\x9a\xa0 cut off at the output limit 3\xc3\x97 \xe2\x80\x94 stopping";
                     live.emit(log);
                     break;   // the tools-off final report below still runs
+                }
+                // The ROUTER picked a cheaper model (nobody named one) and the
+                // provider doesn't serve it: the catalogue can list a model the
+                // account no longer has (the bundled claude-sonnet-4-5 404'd
+                // every explorer). Finish on the parent model, which is known
+                // to work, instead of failing the delegation.
+                if (stats && stats->model_override.empty() && !routed_fallback
+                    && stream_result.http_status == 404
+                    && !ctx.cancelled()
+                    && xibe::wire_model_id(stats->model) != xibe::wire_model_id(cfg.model)) {
+                    routed_fallback = true;
+                    log += "\n  \xe2\x86\xbb " + stats->model + " isn't available here \xe2\x80\x94 using "
+                         + xibe::wire_model_id(cfg.model);
+                    live.emit(log);
+                    stats->model_override = xibe::wire_model_id(cfg.model);
+                    last_error.clear();
+                    continue;
                 }
                 if (!retryable || error_class == provider::ErrorClass::Cancelled
                     || ctx.cancelled()) {
@@ -2855,6 +2873,15 @@ public:
         const bool ended_without_prose = thread.messages.empty()
             || thread.messages.back().role != Role::Assistant
             || thread.messages.back().text.empty();
+        // The model ended the run itself: its last turn is prose with no tool
+        // calls, and it wasn't told to wrap up first. Taken before the forced
+        // report below rewrites the thread. A run that does this ON its last
+        // allowed turn finished; it did not run out (`xibe run --max-turns 1
+        // "say ok"` answered and exited 1). Prose written after the "almost
+        // out of turn budget" nudge is the budget talking, not a finish.
+        const bool natural_finish = !ended_without_prose
+            && thread.messages.back().tool_calls.empty()
+            && !wrapup_nudged;
         // A cut-off that ended the run (the third in a row) left last_error
         // set to it; any OTHER last_error is the provider failing, where one
         // more request would fail the same way.
@@ -2926,12 +2953,12 @@ public:
         // and the UI rendered a green ✓ DONE over a self-declared failure.
         // Observed exactly that. Treat hitting the cap as a reportable
         // condition in its own right.
-        const bool budget_exhausted = turns >= max_turns || deadline_hit;
+        const bool budget_exhausted = (turns >= max_turns && !natural_finish) || deadline_hit;
         if (stats) {
             const bool clean_finish = !report.empty() && !salvaged_stale;
             stats->turns            = turns;
-            stats->deadline_hit     = deadline_hit && !clean_finish;
-            stats->budget_exhausted = turns >= max_turns && !clean_finish;
+            stats->deadline_hit     = deadline_hit && !natural_finish;
+            stats->budget_exhausted = turns >= max_turns && !natural_finish;
             stats->doomed           = doomed;
             stats->doom_kind        = static_cast<int>(doom_why);
             stats->doom_detail      = doom_detail;

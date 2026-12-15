@@ -990,16 +990,20 @@ TEST_CASE("bundled catalog is the single provider floor") {
     using xibe::catalog::bundled;
 
     const auto anth = bundled("anthropic");
-    bool fable = false, fable_1m = false, opus = false;
+    bool fable = false, fable_1m = false, opus = false, retired = false;
     for (const auto& mi : anth) {
-        if (mi.id.value == "claude-fable-5")     fable = true;
-        if (mi.id.value == "claude-fable-5[1m]") fable_1m = true;
-        if (mi.id.value == "claude-opus-4-5")    opus = true;
+        if (mi.id.value == "claude-fable-5-2")     fable = true;
+        if (mi.id.value == "claude-fable-5-2[1m]") fable_1m = true;
+        if (mi.id.value == "claude-opus-5-5")      opus = true;
+        // Retired ids 404; the subagent router picks from this list.
+        if (mi.id.value.starts_with("claude-sonnet-4-5")
+            || mi.id.value.starts_with("claude-opus-4-5")) retired = true;
         CHECK(mi.provider == "anthropic");
     }
     CHECK(fable);        // the flagship the fused picker was missing
     CHECK(fable_1m);     // add_1m_variants companion
     CHECK(opus);
+    CHECK(!retired);
 
     // Other providers resolve through the SAME function (no separate tables).
     CHECK(!bundled("xai").empty());

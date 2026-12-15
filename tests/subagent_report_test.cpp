@@ -94,11 +94,12 @@ TaskOut run_task(const std::string& prompt, const tools::CallContext& ctx = {}) 
 using Script = std::function<void(int turn, const provider::Request&,
                                   const provider::EventSink&)>;
 
-void install_scripted_stream(Script script, bool with_auth = true) {
+void install_scripted_stream(Script script, bool with_auth = true,
+                             std::string model = "test-model") {
     auto counter = std::make_shared<std::atomic<int>>(0);
     tools::subagent::Config cfg;
     if (with_auth) cfg.auth = auth::ApiKeyHeader{"sk-test-not-real"};
-    cfg.model = "test-model";
+    cfg.model = std::move(model);
     cfg.stream = [counter, script](const maya::unlocked&, provider::Request req,
                                    provider::EventSink sink) {
         int turn = counter->fetch_add(1);
@@ -670,6 +671,49 @@ int main() {
         check(std::chrono::steady_clock::now() - began
                   < std::chrono::milliseconds(500),
               "G: permanent error returns without retry backoff");
+    }
+
+    // ── G2. A routed model the provider doesn't serve falls back. ────────
+    // The explorer is routed DOWN to a cheaper catalogue model. When that
+    // model 404s (a retired id the bundled list still carried: every
+    // explorer died on `HTTP 404: model: claude-sonnet-4-5`), the run must
+    // finish on the parent model instead of failing the delegation.
+    {
+        auto routed_hits = std::make_shared<std::atomic<int>>(0);
+        auto parent_hits = std::make_shared<std::atomic<int>>(0);
+        install_scripted_stream([routed_hits, parent_hits](int, const provider::Request& req,
+                                                           const provider::EventSink& sink) {
+            if (req.model == "claude-sonnet-4-5") {
+                routed_hits->fetch_add(1);
+                StreamError e{.message = "model: claude-sonnet-4-5"};
+                e.http_status = 404;
+                sink(Msg{msg::StreamMsg{std::move(e)}});
+                return;
+            }
+            if (req.model == "claude-opus-5-5") parent_hits->fetch_add(1);
+            emit_text(sink, "ANSWERED_ON_" + req.model);
+            emit_finish(sink);
+        }, /*with_auth=*/true, "claude-opus-5-5");
+        ModelInfo cheap;
+        cheap.id = ModelId{"claude-sonnet-4-5"};
+        cheap.context_window = 200000;
+        ModelInfo parent;
+        parent.id = ModelId{"claude-opus-5-5"};
+        parent.context_window = 200000;
+        tools::subagent::set_candidates(::xibe::IoAccess::grant(), {parent, cheap});
+
+        const auto td = tool::DynamicDispatch::resolve("task");
+        json args;
+        args["prompt"] = "map the auth module";
+        args["agent_type"] = "explorer";
+        auto r = tool::DynamicDispatch::execute_with(agtest::cap(), td, "task", args, {});
+        const std::string text = r ? r->text : r.error().detail;
+        check(routed_hits->load() == 1,
+              "G2: the router's pick was tried once (" + std::to_string(routed_hits->load()) + ")");
+        check(r && parent_hits->load() >= 1 && has(text, "ANSWERED_ON_claude-opus-5-5"),
+              "G2: a 404 on the routed model finishes on the parent model");
+        check(!has(text, "HTTP 404") && !has(text, "model: claude-sonnet-4-5\n"),
+              "G2: the delegation does not fail on the missing model");
     }
 
     // ── H. Multiple interleaved calls retain their own argument streams. ──

@@ -19,6 +19,15 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
   finds it, installs it, and continues from xibe-ai/xibe. Nothing to do
   on your end. Old links to those two repos no longer redirect; the code
   is at [xibe-ai/xibe](https://github.com/xibe-ai/xibe).
+- **Explorer and reviewer subagents failed with `HTTP 404: model:
+  claude-sonnet-4-5`.** They run on a cheaper model than yours, picked
+  from a bundled Anthropic list that still named retired models. The list
+  is now the current lineup (Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5),
+  and a subagent whose cheaper model the provider doesn't serve finishes
+  on your model instead of failing.
+- `xibe run --max-turns N` reported a task that finished on its last
+  allowed turn as failed ("the agent said it did not finish the task",
+  exit 1). A run that really runs out now says "hit the turn limit".
 
 ## [0.9.80] - 2026-12-15
 

@@ -67,12 +67,14 @@ inline void add_1m_variants(std::vector<ModelInfo>& v) {
     std::vector<ModelInfo> v;
 
     if (provider_id == "anthropic") {
-        // Flagship lane (Fable/Mythos 5) sits above Opus; 4.5 line is the GA
-        // floor. add_1m_variants() below supplies the `[1m]` companions.
-        v = { mk("claude-fable-5",  "Claude Fable 5",  200000, true),
-              mk("claude-opus-4-5",   "Claude Opus 4.5",   200000, true),
-              mk("claude-sonnet-4-5", "Claude Sonnet 4.5", 200000, true),
-              mk("claude-haiku-4-5",  "Claude Haiku 4.5",  200000, false) };
+        // Flagship lane (Fable 5.x) sits above Opus. Keep this to models the
+        // API still serves: the cheap-model router picks from it, and a
+        // retired id here (claude-sonnet-4-5) made every explorer 404.
+        // add_1m_variants() below supplies the `[1m]` companions.
+        v = { mk("claude-fable-5-2",  "Claude Fable 5.2",  200000, true),
+              mk("claude-opus-5-5",   "Claude Opus 5.5",   200000, true),
+              mk("claude-sonnet-5-5", "Claude Sonnet 5.5", 200000, true),
+              mk("claude-haiku-5-5",  "Claude Haiku 5.5",  200000, false) };
         add_1m_variants(v);
     } else if (provider_id == "chatgpt") {
         // Only slugs a Codex-enabled ChatGPT account accepts on /responses.
