@@ -324,7 +324,7 @@ int main() {
         // BROWSER, not the form.
         m = app::update(std::move(m), Msg{AppearancePickTheme{}}).first;
         const auto* opened = m.ui.panel.get<pn::Appearance>();
-        CHECK(opened && opened->pane.picking,
+        CHECK(opened && opened->pane.picking(),
               "Enter did not open the browser");
         const int form_cursor_before = opened ? opened->pane.form.cursor : -1;
 

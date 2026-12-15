@@ -789,7 +789,8 @@ std::optional<Msg> on_plugin_edit(const FormFocus& f, const KeyEvent& ev) {
     return on_form(f, ev, [](form::keys::Action a) { return Msg{PluginEditKey{a}}; });
 }
 
-// Appearance. A form pane, plus one modal child: the theme browser.
+// Appearance. A form pane, plus one modal child at a time: the theme browser
+// or the thinking-animation browser (same keys, same messages).
 //
 // The browser is a filtering LIST, so it gets the shared nav grammar rather
 // than a hand-rolled switch — that is the whole point of NavSpec, and it is
@@ -1464,7 +1465,7 @@ std::optional<Msg> on_key(const Model& m, const KeyEvent& ev) {
         plugin_form_snap = focus_of(o->form);
     if (const auto* o = m.ui.panel.get<ui::panel::Appearance>()) {
         appearance_form_snap = focus_of(o->pane.form);
-        appearance_picking   = o->pane.picking;
+        appearance_picking   = o->pane.picking();
     }
     if (const auto* o = m.ui.panel.get<ui::panel::Sandbox>())
         sandbox_form_snap = focus_of(o->pane.form);

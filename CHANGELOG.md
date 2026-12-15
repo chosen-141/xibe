@@ -23,7 +23,10 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
   a hint each ("Weighted blend", "English", "Images and text" instead of
   `convex`, `en`, `osc5522`), folders and files get path completion,
   rows that do nothing in the current mode are locked with the reason,
-  and every pane groups its rows under sentence-case sections. Fixes: the
+  and every pane groups its rows under sentence-case sections. Thinking
+  animation opens a list that plays each style as you move through it
+  (38 is too many for a dropdown, and you judge one by watching it).
+  Fixes: the
   plugin editor no longer drops a server's arguments when you save, and
   the Sandbox row no longer squeezes its own name to "San…".
 - **One place to shape every request.** Settings → Prefill now holds the

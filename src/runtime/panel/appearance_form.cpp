@@ -279,19 +279,15 @@ form::Form build_appearance_form(const up::Prefs& p, const up::Detected& d) {
     }
     {
         // The row above the composer while the model works. Under Motion,
-        // next to Animation, because it IS an animation: Layout held it
-        // only because it shares Shape's shape (a maya-owned name table).
-        // Ids are the style names (maya look/thinking.hpp), as for Shape.
-        std::vector<std::string> alabels, aids, ahints;
-        for (const auto& t : maya::look::kThinkings) {
-            alabels.emplace_back(t.name);
-            aids.emplace_back(t.name);
-            ahints.emplace_back(t.blurb);
-        }
-        const std::string acur{maya::look::kThinkings[maya::look::thinking_index(p.activity)].name};
-        b.choice(std::string{kApActivity}, "Thinking animation", std::move(alabels), std::move(aids),
-                 acur, "what shows above the composer while the model works",
-                 std::move(ahints));
+        // next to Animation, because it IS an animation.
+        //
+        // A Pick, not a Choice: 38 styles is far past the eight rows a
+        // dropdown shows, and a dropdown of names cannot show what a style
+        // LOOKS like. Enter opens a browser that plays the highlighted one
+        // live (update/appearance.cpp), the same hand-off the theme row uses.
+        const auto& cur = maya::look::kThinkings[maya::look::thinking_index(p.activity)];
+        b.pick(std::string{kApActivity}, "Thinking animation", std::string{cur.name},
+               "what shows above the composer while the model works \xc2\xb7 Enter to watch each");
     }
     {
         static constexpr std::array kScroll = {
@@ -435,6 +431,49 @@ ui::FilterFn<std::string> theme_filter() {
             if (!q.empty()) {
                 fold(name, folded);
                 if (!subseq(folded, q)) continue;
+            }
+            out.push_back(i);
+        }
+        return out;
+    };
+}
+
+ui::SnapshotSource<std::string> thinking_source() {
+    static const util::Snapshot<std::vector<std::string>> names = [] {
+        std::vector<std::string> out;
+        out.reserve(maya::look::kThinkingCount);
+        for (const auto& t : maya::look::kThinkings) out.emplace_back(t.name);
+        return util::make_snapshot(std::move(out));
+    }();
+    return ui::SnapshotSource<std::string>{
+        .ready = [] { return true; },
+        .fetch = [] { return names; },
+    };
+}
+
+ui::FilterFn<std::string> thinking_filter() {
+    return [](const std::vector<std::string>& entries, std::string_view query) {
+        std::string q;
+        for (char c : query)
+            q.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+        auto subseq = [](std::string_view hay, std::string_view needle) {
+            std::size_t k = 0;
+            for (char c : hay)
+                if (k < needle.size() && c == needle[k]) ++k;
+            return k == needle.size();
+        };
+        std::vector<std::size_t> out;
+        out.reserve(entries.size());
+        std::string blurb;
+        for (std::size_t i = 0; i < entries.size(); ++i) {
+            if (!q.empty()) {
+                // Names are lowercase ASCII; blurbs are prose, so fold them.
+                const auto& t = maya::look::kThinkings[maya::look::thinking_index(entries[i])];
+                blurb.clear();
+                for (char c : t.blurb)
+                    blurb.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+                if (!subseq(entries[i], q) && blurb.find(q) == std::string::npos)
+                    continue;
             }
             out.push_back(i);
         }

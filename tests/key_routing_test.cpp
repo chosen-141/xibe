@@ -88,7 +88,7 @@ TEST_CASE("routing: the first arrow after Enter reaches the theme browser") {
     m = app::update(std::move(m), Msg{AppearancePickTheme{}}).first;
     const auto* opened = m.ui.panel.get<pn::Appearance>();
     REQUIRE(opened != nullptr);
-    CHECK(opened->pane.picking, "Enter did not open the browser");
+    CHECK(opened->pane.picking(), "Enter did not open the browser");
 
     const int idx_before    = opened->pane.picker.picker.index();
     const int cursor_before = opened->pane.form.cursor;
@@ -115,7 +115,7 @@ TEST_CASE("routing: Escape leaves the browser and the next key hits the form") {
     m = app::update(std::move(m), Msg{OpenAppearance{}}).first;
     m = app::update(std::move(m), Msg{AppearancePickTheme{}}).first;
     REQUIRE(m.ui.panel.get<pn::Appearance>() != nullptr);
-    CHECK(m.ui.panel.get<pn::Appearance>()->pane.picking);
+    CHECK(m.ui.panel.get<pn::Appearance>()->pane.picking());
 
     // Esc closes the browser — the same transition in reverse. The next key
     // must reach the FORM, not a browser that is no longer up.
@@ -123,7 +123,7 @@ TEST_CASE("routing: Escape leaves the browser and the next key hits the form") {
           "Escape produced no message");
     const auto* closed = m.ui.panel.get<pn::Appearance>();
     REQUIRE(closed != nullptr);
-    CHECK(!closed->pane.picking, "Escape did not close the browser");
+    CHECK(!closed->pane.picking(), "Escape did not close the browser");
 
     const int idx_before    = closed->pane.picker.picker.index();
     const int cursor_before = closed->pane.form.cursor;

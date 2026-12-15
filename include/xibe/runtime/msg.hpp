@@ -1006,14 +1006,16 @@ struct OpenAppearance { std::string focus; };  // focus: row id, as OpenSmartMod
 struct CloseAppearance {};
 struct AppearanceKey { form::keys::Action action; };
 struct AppearancePaste { std::string text; };
-// The theme browser, floating over the pane. Its own messages because it is
-// a real picker (57 schemes and growing, fuzzy-searched) rather than a
-// dropdown — see form.hpp's Pick-vs-Choice rule.
+// The browsers floating over the pane (themes, thinking animations). Their
+// own messages because each is a real picker (57 schemes, 38 animations,
+// fuzzy-searched, previewed live) rather than a dropdown — see form.hpp's
+// Pick-vs-Choice rule. Move/Query/Commit/Cancel act on whichever is open.
 struct AppearancePickTheme {};        // open the browser on the Theme row
+struct AppearancePickThinking {};     // open it on the Thinking animation row
 struct AppearanceThemeMove { int delta = 0; };
 struct AppearanceThemeQuery { std::string text; };   // "" = backspace one
-struct AppearanceThemeCommit {};      // Enter: keep the highlighted scheme
-struct AppearanceThemeCancel {};      // Esc: restore the theme we came in on
+struct AppearanceThemeCommit {};      // Enter: keep the highlighted entry
+struct AppearanceThemeCancel {};      // Esc: restore what we came in on
 
 // ── Sandbox pane ─────────────────────────────────────────
 // What a command may touch: filesystem scope, network, syscall profile,
@@ -1785,6 +1787,7 @@ using PluginEditMsg = std::variant<
 // ── Appearance (theme / density / motion) ─────────────
 using AppearanceMsg = std::variant<
     OpenAppearance, CloseAppearance, AppearanceKey, AppearancePaste, AppearancePickTheme,
+    AppearancePickThinking,
     AppearanceThemeMove, AppearanceThemeQuery, AppearanceThemeCommit,
     AppearanceThemeCancel>;
 

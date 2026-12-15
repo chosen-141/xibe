@@ -211,9 +211,9 @@ TEST_CASE("appearance: scrollback choices map to the level shown") {
 TEST_CASE("appearance: the theme row hands off to a browser, not a dropdown") {
     install_stub_deps();
     Model m = opened();
-    CHECK(!pane(m).pane.picking);
+    CHECK(!pane(m).pane.picking());
     m = press(std::move(m), ui::panel::kApTheme, form::keys::Action{form::keys::Intent::Activate});
-    CHECK(pane(m).pane.picking);
+    CHECK(pane(m).pane.picking());
 }
 
 TEST_CASE("appearance: moving in the browser previews the theme live") {
@@ -240,7 +240,7 @@ TEST_CASE("appearance: moving in the browser previews the theme live") {
     }
     CHECK(m.d.ui().theme.empty());
     CHECK(g_saved.ui.theme.empty());
-    CHECK(!pane(m).pane.picking);
+    CHECK(!pane(m).pane.picking());
 }
 
 TEST_CASE("appearance: Enter in the browser keeps what you are looking at") {
@@ -260,7 +260,54 @@ TEST_CASE("appearance: Enter in the browser keeps what you are looking at") {
     }
     CHECK(m.d.ui().theme == previewing);
     CHECK(g_saved.ui.theme == previewing);
-    CHECK(!pane(m).pane.picking);
+    CHECK(!pane(m).pane.picking());
+}
+
+// 38 styles, judged by watching them: a browser with a live preview, not a
+// dropdown that scrolls past its eight rows with names only.
+TEST_CASE("appearance: the thinking animation row opens a previewing browser") {
+    install_stub_deps();
+    Model m = opened();
+    CHECK(m.d.ui().activity.empty());           // random by default
+    m = press(std::move(m), ui::panel::kApActivity,
+              form::keys::Action{form::keys::Intent::Activate});
+    CHECK(pane(m).pane.browsing == ui::panel::AppearancePane::Browsing::Thinking);
+
+    // Moving plays the style it lands on; Esc puts back what was in force.
+    {
+        auto [n, fxc] = app::update(std::move(m), Msg{AppearanceThemeMove{+1}});
+        apply_fx(fxc);
+        m = std::move(n);
+    }
+    CHECK(m.d.ui().activity == maya::look::kThinkings[1].name);
+    CHECK(m.d.ui().theme.empty());              // the theme is untouched
+    {
+        auto [n, fxc] = app::update(std::move(m), Msg{AppearanceThemeCancel{}});
+        apply_fx(fxc);
+        m = std::move(n);
+    }
+    CHECK(m.d.ui().activity.empty());
+    CHECK(!pane(m).pane.picking());
+
+    // Typing filters by name or description; Enter keeps and saves it.
+    m = press(std::move(m), ui::panel::kApActivity,
+              form::keys::Action{form::keys::Intent::Activate});
+    for (const char* c : {"m", "a", "n", "d", "e", "l"}) {   // "mandel" → fractal
+        auto [n, fxc] = app::update(std::move(m), Msg{AppearanceThemeQuery{c}});
+        apply_fx(fxc);
+        m = std::move(n);
+    }
+    {
+        auto [n, fxc] = app::update(std::move(m), Msg{AppearanceThemeCommit{}});
+        apply_fx(fxc);
+        m = std::move(n);
+    }
+    CHECK(m.d.ui().activity == "fractal");
+    CHECK(g_saved.ui.activity == "fractal");
+    CHECK(!pane(m).pane.picking());
+    const auto* row = pane(m).pane.form.focused();
+    REQUIRE(row != nullptr);
+    CHECK(row->is_pick());
 }
 
 TEST_CASE("appearance: typing filters and previews the top match") {

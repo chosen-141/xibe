@@ -15,7 +15,13 @@
 // they cycle with ←/→ and open a short dropdown on Enter. Themes are 57 and
 // grow whenever the generator is re-run, so they are a Pick that hands off to
 // a real searchable picker — the same rule Smart Mode follows for models.
+//
+// The thinking animation is a Pick for the same two reasons: 38 styles is
+// far past the eight rows a dropdown shows, and a style is judged by WATCHING
+// it. Its browser draws the highlighted animation live, so you compare them
+// without waiting for the model to think.
 
+#include <cstdint>
 #include <string>
 #include <vector>
 #include <string_view>
@@ -32,9 +38,9 @@ namespace xibe::ui::panel {
 // the read site: a typo in one of two matching strings is a silently dead
 // setting, and the compiler cannot see it.
 inline constexpr std::string_view kApTheme      = "theme";
-// The UI language. A Pick rather than a Choice: twenty-one entries (twenty
-// languages plus Auto) is past the point form.hpp says belongs in a
-// dropdown, and the same reasoning that made Scheme a picker applies.
+// The UI language. A dropdown Choice: you know which one you want before you
+// open the row, so there is nothing to browse or preview (see
+// appearance_form.cpp).
 inline constexpr std::string_view kApLang       = "lang";
 inline constexpr std::string_view kApTier       = "tier";
 inline constexpr std::string_view kApPolarity   = "polarity";
@@ -66,6 +72,12 @@ inline constexpr std::string_view kApTimestamps = "timestamps";
 // list and the cursor cannot disagree about what "row 4" means.
 [[nodiscard]] ui::FilterFn<std::string> theme_filter();
 
+// The thinking animations, by name, in maya's table order (random first).
+[[nodiscard]] ui::SnapshotSource<std::string> thinking_source();
+// Subsequence over the name, or substring over the one-line description, so
+// "rain" and "stars" both find what they describe.
+[[nodiscard]] ui::FilterFn<std::string> thinking_filter();
+
 // The pane's state. Named `AppearancePane` rather than `Appearance` because
 // the panel SLOT type in slot.hpp is what the rest of the runtime says when
 // it means "the Appearance overlay" — that one inherits this and adds the
@@ -84,43 +96,59 @@ struct AppearancePane {
     // nothing. The picker owns query, cursor AND the derived viewport
     // together (see visible()/visible_entries()), so there is no second
     // field to leave behind.
-    struct ThemePicker {
-        ThemePicker() : picker(theme_source(), theme_filter()) {}
+    //
+    // One shape serves both browsers (themes, thinking animations): a
+    // filtered list of names plus what to put back on Esc.
+    struct NameBrowser {
+        NameBrowser(ui::SnapshotSource<std::string> src, ui::FilterFn<std::string> filter)
+            : picker(std::move(src), std::move(filter)) {}
 
         ui::FilteredPicker<std::string> picker;
 
-        // The theme in use when the browser opened. Moving the highlight
-        // APPLIES a scheme (the list is its own preview), so Esc needs
-        // somewhere to put back — without this, cancelling would leave you
-        // wearing the last thing you merely looked at. Never drawn, so it is
-        // exempt from the frame hash.
+        // The value in force when the browser opened. Moving the highlight
+        // APPLIES it (the list is its own preview), so Esc needs somewhere
+        // to put back — without this, cancelling would leave you wearing
+        // the last thing you merely looked at. Never drawn, so it is exempt
+        // from the frame hash.
         std::string restore;
     };
-    bool        picking = false;
-    ThemePicker picker;
+
+    // Which browser floats over the pane. One enum, not a bool per browser:
+    // two bools would make "both open" representable.
+    enum class Browsing : std::uint8_t { None, Theme, Thinking };
+    Browsing    browsing = Browsing::None;
+    NameBrowser picker{theme_source(), theme_filter()};       // themes
+    NameBrowser anim{thinking_source(), thinking_filter()};   // thinking animations
+
+    [[nodiscard]] bool picking() const noexcept { return browsing != Browsing::None; }
+    // The open browser, or nullptr.
+    [[nodiscard]] NameBrowser* open_browser() noexcept {
+        return browsing == Browsing::Theme ? &picker
+             : browsing == Browsing::Thinking ? &anim : nullptr;
+    }
 };
 
 // The picker owns every visible axis (query + cursor); `restore` is the Esc
 // undo stash and never reaches the screen.
-inline auto visual_parts(const AppearancePane::ThemePicker& p) {
+inline auto visual_parts(const AppearancePane::NameBrowser& p) {
     return std::make_tuple(visual::ref(p.picker), visual::exempt);
 }
 
 }  // namespace xibe::ui::panel
 
 namespace xibe::visual {
-// The reviewed claim. ThemePicker has a user-provided constructor (it seeds
+// The reviewed claim. NameBrowser has a user-provided constructor (it seeds
 // the FilteredPicker with its source + filter), so the brace-arity probe
 // reads 0 and the structural proof cannot check this one itself. Both members
 // are accounted for above: `picker` is the visible state, `restore` is the
 // Esc undo stash that is never drawn.
 template <>
 inline constexpr bool
-    trusted_parts<ui::panel::AppearancePane::ThemePicker> = true;
+    trusted_parts<ui::panel::AppearancePane::NameBrowser> = true;
 }  // namespace xibe::visual
 
 namespace xibe::ui::panel {
-static_assert(visual::parts_cover_all<AppearancePane::ThemePicker>);
+static_assert(visual::parts_cover_all<AppearancePane::NameBrowser>);
 
 // Build the pane's rows from the prefs and what the terminal reported. Pure.
 [[nodiscard]] form::Form build_appearance_form(const ui_prefs::Prefs& p,

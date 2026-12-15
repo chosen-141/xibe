@@ -111,11 +111,11 @@ void exercise(const std::string pane, Msg open, const FormOf& form_of,
                 return g && g->choosing();
             }();
             bool sub_open = false;
-            if (auto* a = m.ui.panel.get<pn::Appearance>()) sub_open = a->pane.picking;
+            if (auto* a = m.ui.panel.get<pn::Appearance>()) sub_open = a->pane.picking();
             CHECK_MESSAGE((moved || sub_open), pane << " / " << id << ": Enter on a pick did nothing");
             for (int i = 0; i < 3 && pn::top(m) != kind; ++i)
                 m = press(std::move(m), sk(maya::SpecialKey::Escape));
-            if (auto* a = m.ui.panel.get<pn::Appearance>(); a && a->pane.picking)
+            if (auto* a = m.ui.panel.get<pn::Appearance>(); a && a->pane.picking())
                 m = press(std::move(m), sk(maya::SpecialKey::Escape));
             REQUIRE_MESSAGE(pn::top(m) == kind, pane << " / " << id << ": Esc did not come back");
             ++checked;

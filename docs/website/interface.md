@@ -149,7 +149,7 @@ Both lay out in the same rows, so switching never moves the screen. In fill, a r
 
 ### Thinking animation
 
-While the model works and nothing has arrived yet, one row above the composer says so. **Thinking animation** picks what that row looks like. Hover a name below to watch it, recorded from the real xibe.
+While the model works and nothing has arrived yet, one row above the composer says so. **Thinking animation** picks what that row looks like; its list in Appearance plays each style as you move through it. Hover a name below to watch it, recorded from the real xibe.
 
 | Style | What moves |
 |---|---|

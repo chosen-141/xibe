@@ -307,20 +307,6 @@ namespace {
         // above the scrollback seam.
         return false;
     }
-    else if (f.id == pn::kApActivity) {
-        if (const auto* c = std::get_if<form::field::Choice>(&f.value)) {
-            const int i = c->normalized(c->index);
-            p.activity = (i >= 0 && i < static_cast<int>(c->ids.size()))
-                             ? c->ids[static_cast<std::size_t>(i)] : std::string{};
-            if (p.activity == maya::look::kThinkings[0].name) p.activity.clear();   // default writes nothing
-        }
-        maya::look::set_thinking(p.activity);
-        // No rebuild: the thinking row is drawn fresh every frame and never
-        // reaches scrollback, so publishing is all it takes. Returning true
-        // here re-rendered settled content mid-turn and wiped the turn that
-        // was in flight.
-        return false;
-    }
     else if (f.id == pn::kApMotion)     p.motion      = static_cast<up::Motion>(idx());
     else if (f.id == pn::kApScrollback) {
         // Listed Auto-first, which isn't enum order: map by id, as kApLang does.
@@ -359,6 +345,27 @@ namespace {
     return sel ? *sel : std::string{};
 }
 
+// Apply a thinking animation by name. Empty or the default (random) is
+// stored as empty, so the default writes nothing. No rebuild: the thinking
+// row is drawn fresh every frame and never reaches scrollback, so publishing
+// is all it takes — re-rendering settled content mid-turn wiped the turn in
+// flight.
+void set_activity(Model& m, std::string_view name) {
+    auto& p = m.d.ui();
+    p.activity = name == maya::look::kThinkings[0].name ? std::string{} : std::string{name};
+    maya::look::set_thinking(p.activity);
+}
+
+// Move the thinking browser's highlight and play what it lands on. The
+// browser's footer draws the style in force, so applying IS the preview.
+void move_thinking(Model& m, int delta) {
+    auto* o = m.ui.panel.get<pn::Appearance>();
+    if (!o) return;
+    o->pane.anim.picker.move_wrapping(delta);
+    if (const std::string* sel = o->pane.anim.picker.selected()) set_activity(m, *sel);
+    reproject(m);
+}
+
 // Move the browser's highlight and LIVE-APPLY what it lands on. The applying
 // is the point: a picker that only previews on commit makes you take the
 // scheme to find out what it looks like.
@@ -377,6 +384,10 @@ namespace {
 void move_highlight(Model& m, int delta) {
     auto* o = m.ui.panel.get<pn::Appearance>();
     if (!o) return;
+    if (o->pane.browsing == pn::AppearancePane::Browsing::Thinking) {
+        move_thinking(m, delta);
+        return;
+    }
     // The picker wraps and clamps against its OWN filtered count, so the
     // reducer never derives list geometry. That is what keeps the cursor and
     // the rendered window from drifting apart — there is only one of them.
@@ -427,7 +438,7 @@ Cmd appearance_update(Model& m, msg::AppearanceMsg am) {
 
         [&](AppearancePaste& e) -> Cmd {
             // Lands in the focused row like typing; commits when the edit ends.
-            if (auto* o = m.ui.panel.get<pn::Appearance>(); o && !o->pane.picking)
+            if (auto* o = m.ui.panel.get<pn::Appearance>(); o && !o->pane.picking())
                 (void)form::paste_into_focused(o->pane.form, e.text);
             return Cmd::none();
         },
@@ -436,17 +447,21 @@ Cmd appearance_update(Model& m, msg::AppearanceMsg am) {
             if (!o) return Cmd::none();
 
             // The browser owns the keyboard while it is up.
-            if (o->pane.picking) return Cmd::none();
+            if (o->pane.picking()) return Cmd::none();
 
             const auto applied = form::keys::apply(o->pane.form, e.action);
 
             if (applied.close)
                 return appearance_update(m, msg::AppearanceMsg{CloseAppearance{}});
 
-            // A Pick row asked for its picker. Only one row is a Pick, so
-            // the hand-off needs no dispatch.
-            if (applied.hand_off)
+            // A Pick row asked for its browser: the theme or the thinking
+            // animation, by which row is focused.
+            if (applied.hand_off) {
+                const auto* row = o->pane.form.focused();
+                if (row && row->id == pn::kApActivity)
+                    return appearance_update(m, msg::AppearanceMsg{AppearancePickThinking{}});
                 return appearance_update(m, msg::AppearanceMsg{AppearancePickTheme{}});
+            }
 
             // Read the focused row back and write through once the value
             // settles: an in-place change (←/→, dropdown, toggle) or the end
@@ -474,7 +489,7 @@ Cmd appearance_update(Model& m, msg::AppearanceMsg am) {
         [&](AppearancePickTheme&) -> Cmd {
             auto* o = m.ui.panel.get<pn::Appearance>();
             if (!o) return Cmd::none();
-            o->pane.picking      = true;
+            o->pane.browsing     = pn::AppearancePane::Browsing::Theme;
             o->pane.picker.picker.clear_query();
             // Open ON the theme in use, so the first thing the list shows is
             // where you already are — arrowing from there is a comparison
@@ -499,6 +514,25 @@ Cmd appearance_update(Model& m, msg::AppearanceMsg am) {
             return Cmd::none();
         },
 
+        // The thinking-animation browser. Same shape as the theme browser:
+        // opens on the style in force, every move plays the highlighted one,
+        // Enter keeps it, Esc puts back what you came in with.
+        [&](AppearancePickThinking&) -> Cmd {
+            auto* o = m.ui.panel.get<pn::Appearance>();
+            if (!o) return Cmd::none();
+            o->pane.browsing = pn::AppearancePane::Browsing::Thinking;
+            auto& pk = o->pane.anim.picker;
+            pk.clear_query();
+            const std::string_view cur =
+                maya::look::kThinkings[maya::look::thinking_index(m.d.ui().activity)].name;
+            const auto& src = pk.entries();
+            const auto& idx = pk.filtered();
+            for (std::size_t i = 0; i < idx.size(); ++i)
+                if (src[idx[i]] == cur) { pk.jump_to(static_cast<int>(i)); break; }
+            o->pane.anim.restore = m.d.ui().activity;
+            return Cmd::none();
+        },
+
         [&](AppearanceThemeMove& e) -> Cmd {
             move_highlight(m, e.delta);
             return Cmd::none();
@@ -507,6 +541,14 @@ Cmd appearance_update(Model& m, msg::AppearanceMsg am) {
         [&](AppearanceThemeQuery& e) -> Cmd {
             auto* o = m.ui.panel.get<pn::Appearance>();
             if (!o) return Cmd::none();
+            if (o->pane.browsing == pn::AppearancePane::Browsing::Thinking) {
+                auto& pk = o->pane.anim.picker;
+                if (e.text.empty()) pk.backspace();
+                else                pk.type(e.text);
+                if (const std::string* sel = pk.selected()) set_activity(m, *sel);
+                reproject(m);
+                return Cmd::none();
+            }
             if (e.text.empty()) o->pane.picker.picker.backspace();
             else                o->pane.picker.picker.type(e.text);
             // The picker resets its own cursor on every query edit — one
@@ -524,10 +566,19 @@ Cmd appearance_update(Model& m, msg::AppearanceMsg am) {
         [&](AppearanceThemeCommit&) -> Cmd {
             auto* o = m.ui.panel.get<pn::Appearance>();
             if (!o) return Cmd::none();
+            if (o->pane.browsing == pn::AppearancePane::Browsing::Thinking) {
+                // Already applied by the highlight; Enter makes it durable.
+                if (const std::string* sel = o->pane.anim.picker.selected())
+                    set_activity(m, *sel);
+                o->pane.browsing = pn::AppearancePane::Browsing::None;
+                auto save = persist(m);
+                reproject(m);
+                return save;
+            }
             // The theme is already applied (the highlight applied it); Enter
             // only ends the browse and makes it durable.
             m.d.ui().theme = highlighted_theme(*o);
-            o->pane.picking = false;
+            o->pane.browsing = pn::AppearancePane::Browsing::None;
             // The full restyle, once, on the way out. Browsing already
             // re-styled on each move (the list is its own preview), so this
             // is the settle: it puts the sealed transcript under whichever
@@ -541,11 +592,17 @@ Cmd appearance_update(Model& m, msg::AppearanceMsg am) {
         [&](AppearanceThemeCancel&) -> Cmd {
             auto* o = m.ui.panel.get<pn::Appearance>();
             if (!o) return Cmd::none();
+            if (o->pane.browsing == pn::AppearancePane::Browsing::Thinking) {
+                set_activity(m, o->pane.anim.restore);
+                o->pane.browsing = pn::AppearancePane::Browsing::None;
+                reproject(m);
+                return Cmd::none();
+            }
             // A true cancel: put back the theme we opened on, including on
             // disk — the live previews may have persisted nothing, but the
             // model must not keep the last one we merely looked at.
             m.d.ui().theme = o->pane.picker.restore;
-            o->pane.picking = false;
+            o->pane.browsing = pn::AppearancePane::Browsing::None;
             // Full restyle on the way out, as with Commit: the frozen prefix
             // may be carrying a previewed scheme's colours and has to be put
             // back under the restored one.
