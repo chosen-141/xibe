@@ -16,6 +16,7 @@
 #include "xibe/runtime/panel/form.hpp"
 #include "xibe/runtime/panel/nav.hpp"
 #include "xibe/runtime/panel/rag.hpp"
+#include "xibe/runtime/panel/smart_form.hpp"
 #include "xibe/runtime/panel/settings/categories.hpp"
 #include "xibe/runtime/panel/settings/items.hpp"
 #include "xibe/runtime/panel/step.hpp"
@@ -1225,11 +1226,42 @@ TEST_CASE("settings rows: every Sandbox row takes input") {
 }
 
 TEST_CASE("settings rows: every Smart Mode row takes input") {
+    // Starts off: the walk's first row is the switch, which turns routing on
+    // and unlocks the rest (locked-while-off is pinned below).
     exercise("Smart Mode", Msg{OpenSmartMode{}},
              [](Model& m) -> form::Form* {
                  auto* o = m.ui.panel.get<pn::SmartMode>();
                  return o ? &o->form : nullptr;
              });
+}
+
+TEST_CASE("settings rows: Smart Mode off locks what only routing reads") {
+    install_stub_deps();
+    Model m = app::update(Model{}, Msg{OpenSmartMode{"smart.deep_margin"}}).first;
+    auto* o = m.ui.panel.get<pn::SmartMode>();
+    REQUIRE(o != nullptr);
+    int policy_rows = 0;
+    for (const auto& f : o->form.fields) {
+        if (f.is_header()) continue;
+        if (f.id == smart_form::kFieldEnabled) { CHECK(!f.locked); continue; }
+        CHECK_MESSAGE(f.locked, f.id << " is editable while Smart Mode is off");
+        CHECK_MESSAGE(f.locked_reason.find("Smart Mode is off") != std::string::npos, f.id);
+        if (f.id.starts_with("smart.")) ++policy_rows;
+    }
+    CHECK(policy_rows >= 5);
+
+    // On, with the main turn not routed: only the floor stays locked.
+    Model on;
+    on.d.smart.enabled = true;
+    on.d.smart.route_main_turn = false;
+    on = app::update(std::move(on), Msg{OpenSmartMode{}}).first;
+    const auto* floor = on.ui.panel.get<pn::SmartMode>()->form.find("smart.main_turn_floor");
+    REQUIRE(floor != nullptr);
+    CHECK(floor->locked);
+    CHECK(floor->locked_reason.find("not routed") != std::string::npos);
+    const auto* route = on.ui.panel.get<pn::SmartMode>()->form.find("smart.route_main_turn");
+    REQUIRE(route != nullptr);
+    CHECK(!route->locked);
 }
 
 TEST_CASE("settings rows: every RAG row takes input") {

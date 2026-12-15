@@ -244,6 +244,7 @@ TEST_CASE("settings fields: typing a Smart Mode number keeps the edit, commits o
     // Each digit used to rebuild the form, which ended the edit after one key.
     install_stub_deps();
     Model m;
+    m.d.smart.enabled = true;   // the policy rows are locked while routing is off
     m = app::update(std::move(m), Msg{OpenSmartMode{}}).first;
     m = app::update(std::move(m), Msg{SmartModeAdvanced{}}).first;
     auto* o = m.ui.panel.get<pn::SmartMode>();

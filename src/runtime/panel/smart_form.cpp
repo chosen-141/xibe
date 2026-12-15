@@ -43,7 +43,9 @@ form::Form build_form(const Inputs& in) {
     // hidden: a pane whose contents appear and vanish is disorienting, and the
     // rows are exactly what explains what the switch above would DO.
     const bool live = in.enabled;
-    constexpr const char* kOffReason = "Smart Mode is off — turn it on above to route by role";
+    // Short on purpose: it repeats on every row, the switch right above says
+    // how to change it, and a long reason squeezed the row labels.
+    constexpr const char* kOffReason = "Smart Mode is off";
 
     add_slot(b, kFieldStrategic, "Strategic", in.strategic,
              "planning, architecture, hard debugging");
@@ -78,7 +80,22 @@ form::Form build_form(const Inputs& in) {
     // form_config (SSOT). ^E toggles the advanced rows (pane state).
     b.note(in.advanced ? "^E  hide advanced" : "^E  advanced");
 
-    return b.build();
+    // The policy rows only steer routing, so while routing is off they are
+    // locked for the same reason as the slots, and the floor only matters
+    // while the main turn is routed at all. An env lock keeps its own
+    // (truer) reason.
+    form::Form f = b.build();
+    auto lock = [&](std::string_view id, const char* why) {
+        auto* row = f.find(id);
+        if (!row || row->locked) return;
+        row->locked = true;
+        row->locked_reason = why;
+    };
+    for (auto& row : f.fields)
+        if (!live && row.id.starts_with("smart.")) lock(row.id, kOffReason);
+    if (!in.smart.route_main_turn)
+        lock("smart.main_turn_floor", "main turn not routed");
+    return f;
 }
 
 std::optional<smart::ModelRole> role_of_field(std::string_view id) noexcept {

@@ -341,7 +341,7 @@ form::Form prefill_form(const pf::Config& cfg, const pn::Prefill* pane, int wind
         f.action(std::string{kIdentityFile}, "IDENTITY.md",
                  ok ? std::string{"in use"}
                     : "not in use: " + st + " \xc2\xb7 the xibe line is sent instead",
-                 ok ? "verified" : (st == "not approved" ? "Enter: review & approve" : st));
+                 ok ? "verified" : (st == "not approved" ? "press Enter to review" : st));
     }
 
     for (const auto& g : kGroups) {
@@ -399,7 +399,7 @@ form::Form prefill_form(const pf::Config& cfg, const pn::Prefill* pane, int wind
     const auto places = count_places(cfg, pl.lim, b);
     std::string tools_help = places_text(places);
     if (b) tools_help += " \xc2\xb7 " + tok(places.up_tokens) + " up front";
-    f.action(std::string{kToolsRow}, "Wire tools", std::move(tools_help), "Enter: choose");
+    f.action(std::string{kToolsRow}, "Wire tools", std::move(tools_help));
     locked();
 
     return f.build();
@@ -505,7 +505,7 @@ form::Form prefill_identity_form(const pn::Prefill& pane) {
     }
     f.header("Approve");
     f.action(std::string{kApproveRow}, "Approve these exact bytes",
-             "any later edit needs approving again", "Enter: approve");
+             "any later edit needs approving again");
     return f.build();
 }
 
