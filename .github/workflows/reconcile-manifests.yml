@@ -40,6 +40,7 @@ on:
 
 permissions:
   contents: write
+  actions: read   # meta looks for a release run still in progress
 
 env:
   GH_TOKEN: ${{ github.token }}
@@ -51,6 +52,9 @@ jobs:
     outputs:
       version: ${{ steps.m.outputs.version }}
       tag: ${{ steps.m.outputs.tag }}
+      brew: ${{ steps.r.outputs.brew }}
+      scoop: ${{ steps.r.outputs.scoop }}
+      aur: ${{ steps.r.outputs.aur }}
     steps:
       - uses: actions/checkout@v5
       - id: m
@@ -77,12 +81,59 @@ jobs:
           echo "version=$TV" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG"     >> "$GITHUB_OUTPUT"
           echo "reconciling $TAG (version $TV)"
+      - id: r
+        name: Is the release complete?
+        env:
+          TAG: ${{ steps.m.outputs.tag }}
+        run: |
+          # A release goes "latest" as soon as it is published, but its
+          # binaries upload over the next hour or two, and a failed leg can
+          # leave one missing until it is re-run. Reconciling then fails on
+          # assets that are merely not there YET (v0.9.80: the schedule fired
+          # mid-build, then attempt 1 ended without macos-arm64). That red X
+          # duplicates the release run's own and fixes nothing, so:
+          #   * a release run for this tag still going -> skip everything;
+          #     its completion fires this workflow again.
+          #   * otherwise skip just the manifests whose binaries are missing
+          #   from SHA256SUMS, with a warning; re-running the release's failed
+          #   legs re-triggers this. A manual dispatch still fails on them.
+          # Hash drift is checked by each job and always fails.
+          busy=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow release.yml \
+                   --branch "$TAG" --limit 20 --json status \
+                   --jq '[.[] | select(.status != "completed")] | length')
+          if [ "${busy:-0}" -gt 0 ]; then
+            echo "::notice::release run for $TAG still in progress; reconcile runs again when it completes"
+            printf 'brew=false\nscoop=false\naur=false\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          SUMS=$(mktemp)
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS \
+            --output "$SUMS" --clobber 2>/dev/null || : > "$SUMS"
+          failed=0
+          check() {  # <output> <asset>...
+            out=$1; shift; miss=""
+            for a in "$@"; do
+              awk -v f="$a" '$2 == f { ok = 1 } END { exit !ok }' "$SUMS" || miss="$miss $a"
+            done
+            if [ -z "$miss" ]; then echo "$out=true" >> "$GITHUB_OUTPUT"; return; fi
+            echo "$out=false" >> "$GITHUB_OUTPUT"
+            if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+              echo "::error::$TAG is missing$miss; can't reconcile $out"; failed=1
+            else
+              echo "::warning::$TAG is missing$miss; skipping $out until the release's failed legs are re-run"
+            fi
+          }
+          check brew  xibe-linux-x86_64 xibe-linux-aarch64 xibe-macos-x86_64 xibe-macos-arm64
+          check scoop xibe-windows-x86_64.exe
+          check aur   xibe-linux-x86_64 xibe-linux-aarch64
+          exit $failed
 
   # Shared helper is inlined per job (composite actions would need a checkout of
   # this repo in each; the duplication is tiny and keeps each job self-contained).
   homebrew:
     name: reconcile homebrew tap
     needs: meta
+    if: needs.meta.outputs.brew == 'true'
     runs-on: ubuntu-latest
     env:
       V: ${{ needs.meta.outputs.version }}
@@ -132,6 +183,7 @@ jobs:
   scoop:
     name: reconcile scoop bucket
     needs: meta
+    if: needs.meta.outputs.scoop == 'true'
     runs-on: ubuntu-latest
     env:
       V: ${{ needs.meta.outputs.version }}
@@ -164,6 +216,7 @@ jobs:
   aur:
     name: reconcile AUR
     needs: meta
+    if: needs.meta.outputs.aur == 'true'
     runs-on: ubuntu-latest
     env:
       V: ${{ needs.meta.outputs.version }}
