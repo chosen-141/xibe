@@ -4,6 +4,13 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
 
 ## [Unreleased]
 
+### Changed
+- **Releases no longer publish `agentty-<os>-<arch>` copies.** 0.9.80 is
+  the last release with them: a build from before the rename updates
+  itself to 0.9.80 and from there on as xibe. An agentty install that
+  misses that window can still move over with the installer or its
+  package manager. The `agentty` command alias stays.
+
 ## [0.9.80] - 2026-12-15
 
 ### Fixed
