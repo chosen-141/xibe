@@ -4,6 +4,8 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
 
 ## [Unreleased]
 
+## [0.9.80] - 2026-12-15
+
 ### Fixed
 - **Upgrading from agentty no longer signs you out.** 0.9.79 couldn't open
   the credentials agentty had saved: the at-rest encryption key is derived
