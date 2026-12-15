@@ -10,14 +10,14 @@ This page lists the settings xibe reads: the settings file, environment variable
 
 ## Settings file
 
-Your settings live in `~/.xibe/settings.json` (under `$XIBE_HOME` if you set it). xibe writes it whenever you change something in the app, so the next launch picks up where you left off. Most of them are in [[Ctrl+K]] → [Settings](clip:settings), one searchable list. The settings people change most, and where to change them:
+Your settings live in `~/.xibe/settings.json` (under `$XIBE_HOME` if you set it). xibe writes it whenever you change something in the app, so the next launch picks up where you left off. Most of them are in [[Ctrl+K]] → [Settings](clip:settings), one searchable list. A ◉/○ row is on or off and a `‹ value ›` row steps through a few values: ←/→ change either in place. A greyed row says why it can't change (set by an environment variable, or unused in the current mode). The settings people change most, and where to change them:
 
 | Setting | Change it with |
 |---|---|
 | Provider and model (`--provider`, `-m`/`--model`) | [[Ctrl+P]] / [[Ctrl+/]] |
 | Reasoning effort, favourite models | the model picker ([[Ctrl+/]]) |
 | Permission profile | [[S-Tab]] |
-| Compaction depth | [[Ctrl+K]] → *Compaction depth* (see [Providers](/docs/providers#1m-context-models) for when to raise it on a 1M-context model) |
+| When to auto-compact (`"compact_at"`) | [[Ctrl+K]] → Settings → **Auto-compact** (see [Providers](/docs/providers#1m-context-models) for when to raise it on a 1M-context model) |
 | Appearance (theme, colours, density, shape, thinking animation…) | [[Ctrl+K]] → **Appearance** ([details](/docs/interface#appearance), [every animation](/docs/interface#thinking-animation)) |
 | Smart Mode toggles | [[Ctrl+S]] |
 | Tool profile (`"tool_profile"`: auto, core, lean, full) | [[Ctrl+K]] → Settings → **Prefill** → Tool profile (also a row in General), or `XIBE_TOOL_PROFILE` for one run ([details](/docs/tools#tool-profiles-what-rides-every-request)) |

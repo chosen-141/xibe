@@ -565,6 +565,26 @@ TEST_CASE("settings: the cap row's help names the value in force and its source"
     CHECK(from_env.find("128") == std::string::npos);
 }
 
+// The env var wins, so an edit in the pane could not move the number: the
+// row is locked and says why, as every registry row does under its variable.
+TEST_CASE("settings: XIBE_MAX_SKILLS locks the cap row") {
+    install_stub_deps();
+    EnvCapRestore env;
+    const auto row = [] {
+        Model m = app::update(Model{}, Msg{OpenSkillsSettings{}}).first;
+        const auto* o = m.ui.panel.get<pn::SkillsSettings>();
+        REQUIRE(o != nullptr);
+        const auto* f = o->form.find("max_skills");
+        REQUIRE(f != nullptr);
+        return *f;
+    };
+    CHECK(!row().locked);
+    set_cap_env("500");
+    const auto pinned = row();
+    CHECK(pinned.locked);
+    CHECK(pinned.locked_reason.find("XIBE_MAX_SKILLS") != std::string::npos);
+}
+
 TEST_CASE("settings: the General list has a Skills door that names the gap") {
     // The sibling of the Paste / Prefill / Web Search door tests. The cap text
     // is the whole point of this row, so it is asserted in the two states that

@@ -341,18 +341,33 @@ Element settings_list_panel(const Model& m) {
     } else {
         cfg.footer.push_back(ui::pane::Gap{});
         // Action hint for the focused row, then keys (+ `a add`).
+        //
+        // The ↵ glyph already says Enter, so an "Enter: " prefix in the
+        // row's hint is dropped rather than printed as "↵ Enter: open".
+        // A row with no action (a docs pointer, a command's scope) gets its
+        // hint as plain help: a ↵ there promised a key that does nothing.
         std::string act_hint;
-        if (o->index >= 0 && o->index < static_cast<int>(rows.size()))
-            act_hint = rows[static_cast<std::size_t>(o->index)].hint;
-        if (!act_hint.empty())
+        bool actionable = false;
+        if (o->index >= 0 && o->index < static_cast<int>(rows.size())) {
+            const auto& r = rows[static_cast<std::size_t>(o->index)];
+            act_hint   = r.hint;
+            actionable = r.action != se::Action::None;
+        }
+        if (constexpr std::string_view kEnter = "Enter: "; act_hint.starts_with(kEnter))
+            act_hint.erase(0, kEnter.size());
+        if (!act_hint.empty() && actionable)
             cfg.footer.push_back(ui::pane::KeyAction{.key = ui::mark::enter, .action = act_hint, .prominent = true});
+        else if (!act_hint.empty())
+            cfg.footer.push_back(ui::pane::Help{act_hint});
 
         // The shared key_hints idiom (hints.hpp), not hand-built runs —
         // every other picker's footer goes through it, and the drift this
         // file had (its own spacing, its own hue choices) is exactly what
         // the helper exists to prevent. Conditional verbs stay conditional.
-        std::vector<Hint> keys{{ui::mark::updown, "move", 5},
-                               {ui::mark::enter, "act", 5}};
+        // ↵ is listed only when the line above doesn't already name it.
+        std::vector<Hint> keys{{ui::mark::updown, "move", 5}};
+        if (!(actionable && !act_hint.empty()))
+            keys.push_back({ui::mark::enter, "act", 5});
         if (o->concern == se::Category::General) {
             const bool value_row = o->index >= 0 && o->index < static_cast<int>(rows.size())
                 && rows[static_cast<std::size_t>(o->index)].control != se::Item::Control::None

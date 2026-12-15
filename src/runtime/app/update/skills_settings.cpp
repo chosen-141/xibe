@@ -74,10 +74,18 @@ namespace {
 form::Form skills_settings_form(const store::Settings& s) {
     form::Builder b{" Skills "};
     b.subtitle("how many of your skills the model is offered \xc2\xb7 extras stay on disk, unseen");
+    const auto eff = tools::skills::current_cap();
     b.number("max_skills", "Catalog cap",
              static_cast<std::int64_t>(s.max_skills.value_or(tools::skills::kMaxSkills)),
              0, static_cast<std::int64_t>(tools::skills::kMaxSkillCount),
-             /*help=*/ effective_cap_help(tools::skills::current_cap(), s));
+             /*help=*/ effective_cap_help(eff, s));
+    if (eff.source == tools::skills::CapSource::Env) {
+        // The env var wins, so an edit here would change nothing: same
+        // lock every registry row gets when its variable is set.
+        b.origin("env: XIBE_MAX_SKILLS");
+        b.lock("env: XIBE_MAX_SKILLS");
+        return b.build();
+    }
     // 0 = unlimited is said here once: the help line is spent on the value in force.
     b.origin("0 = no cap");
     return b.build();
