@@ -77,6 +77,10 @@ streaming_tick_period(const Model::Env& env) noexcept;
 // the next keypress) and by extension the Tick arm via animation_demand.
 [[nodiscard]] bool reveal_draining(const Model& m) noexcept;
 
+// A running subagent is on screen (#156): the ^D panel's rows, or the
+// agent you went inside (its status chip spins and counts up).
+[[nodiscard]] bool agents_animating(const Model& m) noexcept;
+
 // Something time-based is animating and the Tick clock must run: an
 // active turn, a loading spinner, live/undrained reveal state, or a
 // deferred settle waiting on the reveal to finish. The union feeding

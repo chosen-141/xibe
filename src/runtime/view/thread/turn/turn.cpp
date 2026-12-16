@@ -1526,10 +1526,16 @@ SpeakerStyle speaker_style_for(Role role, const Model& m, const Message* msg) {
         return {role_brand, ui::mark::caret, "You"};                  // ❯
     }
     // Prefer the turn's own provenance; fall back to the live selection for
-    // turns that predate the field (or ran with Smart Mode off).
+    // turns that predate the field (or ran with Smart Mode off). Inside an
+    // agent the fallback is the agent's model, never the main picker's.
+    const std::string* fallback = &m.d.model_id.value;
+    if (viewing_agent(m))
+        if (const auto* a = panel::agents::find(m.d.agents, m.ui.agent_view->id);
+            a && !a->model.empty())
+            fallback = &a->model;
     const std::string& id = (msg && !msg->served_model.empty())
                                 ? msg->served_model.value
-                                : m.d.model_id.value;
+                                : *fallback;
 
     // ONE decode, from the domain SSOT (domain/model_name.hpp). This used to
     // be an if-chain over is_opus/is_sonnet/is_haiku plus a hand-rolled
@@ -1941,8 +1947,9 @@ void append_assistant_body_slots(maya::Turn::Config& cfg,
 // sent it, so the view drops the header; the message itself keeps it.
 std::string strip_relay_headers(std::string s) {
     static constexpr std::string_view kHeads[] = {
-        "[Message from the user, sent while you work.",
-        "[Message from the agent that gave you this task, sent while you work.",
+        tools::agent_jobs::kUserNoteHead,
+        tools::agent_jobs::kUserFollowUpHead,
+        tools::agent_jobs::kAgentNoteHead,
     };
     for (const auto head : kHeads) {
         std::size_t at = 0;
@@ -2079,7 +2086,8 @@ maya::Turn::Config turn_config(const Message& msg, std::size_t msg_idx,
     // started it, not from you: say who. Only your own messages (relayed
     // with their header) keep your name.
     if (msg.role == Role::User && ui::viewing_agent(m)
-        && msg.text.find("[Message from the user, sent while you work.") == std::string::npos) {
+        && msg.text.find(tools::agent_jobs::kUserNoteHead) == std::string::npos
+        && msg.text.find(tools::agent_jobs::kUserFollowUpHead) == std::string::npos) {
         const auto& v = *m.ui.agent_view;
         std::string from = "xibe";
         if (!v.path.empty())
@@ -2185,7 +2193,11 @@ maya::Turn::Config turn_config(const Message& msg, std::size_t msg_idx,
                 const std::string_view raw_told = body.substr(0, r);
                 for (std::size_t at = 0; at < raw_told.size();) {
                     const auto e = raw_told.find('\n', at);
-                    const auto line = raw_told.substr(at, e == std::string_view::npos ? e : e - at);
+                    auto line = raw_told.substr(at, e == std::string_view::npos ? e : e - at);
+                    // Written for the model about "the user"; the reader is them.
+                    if (line == "The user messaged it while it ran:") line = "You told it while it ran:";
+                    else if (line == "The user went inside it after it finished and asked:")
+                        line = "You followed up:";
                     if (!line.empty()) {
                         if (!told.empty()) told += '\n';
                         told += line;

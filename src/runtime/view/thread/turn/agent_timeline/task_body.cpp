@@ -237,11 +237,13 @@ bool task_body(const ToolUse& tc, maya::ToolBodyPreview::Config& out) {
     // model ("don't poll…"); the user gets what it means for them instead.
     if (!tc.is_failed()) {
         std::string said;
+        // Past tense: the card is sealed into scrollback and must stay true
+        // after the run ends.
         if (raw.starts_with("Started sa-"))
-            said = "Working in the background. Its report will arrive in this "
+            said = "Started in the background; its report arrives in this "
                    "thread. ^D to go inside it.";
         else if (raw.starts_with("The user moved sa-"))
-            said = "Moved to the background. Its report will arrive in this "
+            said = "Moved to the background; its report arrives in this "
                    "thread. ^D to go inside it.";
         else if (raw.starts_with("Sent to sa-"))
             said = "Delivered before its next step: " + safe_arg(tc.args, "prompt");

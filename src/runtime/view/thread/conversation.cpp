@@ -92,6 +92,17 @@ maya::Element hidden_messages_row(std::size_t n) {
         .accent = muted, .secondary = text_secondary, .muted = muted});
 }
 
+// The agent's transcript hasn't arrived yet (the first frame after going
+// inside): one quiet row, never the welcome screen.
+maya::Element opening_agent_row() {
+    return maya::Conversation::section_break({
+        .glyph = ui::mark::more,                     // ⋯
+        .label = "opening its conversation",
+        .from  = {},
+        .cache_tag = {"xibe.agent.opening.v1", ""},
+        .accent = muted, .secondary = text_secondary, .muted = muted});
+}
+
 // Build the live-tail Elements. One Turn per speaker-run: a User
 // message is its own Turn; a run of consecutive Assistant messages
 // (one logical agent turn, possibly split across N sub-turns by
@@ -440,10 +451,12 @@ void build_queued_previews(const Model& m,
 
 // Locate the live ToolUse a pending_permission is targeting. Walks
 // the unfrozen tail (the only place a tool can still be pre-terminal).
+// Always the main thread's: a pending permission is the main turn's, even
+// while the user is inside a subagent.
 const ToolUse* find_pending_tool(const Model& m) {
     if (!m.d.pending_permission) return nullptr;
     const auto& pp_id = m.d.pending_permission->id;
-    const auto& msgs  = shown(m).messages;
+    const auto& msgs  = m.d.current.messages;
     for (std::size_t i = m.ui.frozen_through; i < msgs.size(); ++i) {
         for (const auto& tc : msgs[i].tool_calls) {
             if (tc.id == pp_id) return &tc;
@@ -463,6 +476,21 @@ std::optional<maya::Element> build_permission_row(const Model& m) {
     if (!tc) return std::nullopt;
     return maya::Permission{inline_permission_config(
         *m.d.pending_permission, *tc)}.build();
+}
+
+// The cards that wait on the user: permission, git review, question, in
+// the same place below the live tail.
+void push_decision_cards(const Model& m, std::vector<maya::Element>& out) {
+    if (m.d.pending_permission) {
+        if (auto e = build_permission_row(m))
+            out.push_back(std::move(*e));
+    }
+    if (const auto& gr = m.d.pending_git_review)
+        out.push_back(git_review_card(gr->command, gr->paths));
+    if (m.d.pending_question)
+        out.push_back(question_card(
+            m.d.pending_question->state,
+            !m.ui.composer.text.empty() || !m.ui.composer.attachments.empty()));
 }
 
 } // namespace
@@ -500,38 +528,23 @@ maya::Conversation::Config conversation_config(const Model& m) {
         for (std::size_t i = 0; i < from; ++i)
             if (msgs[i].role == Role::User) ++running_turn;
         if (from > 0) cfg.live_tail.push_back(hidden_messages_row(from));
+        if (msgs.empty()) cfg.live_tail.push_back(opening_agent_row());
         build_live_tail(m, from, running_turn, cfg.live_tail);
         std::vector<ComposerState::QueuedMessage> queued;
         queued.reserve(m.ui.agent_view->queued.size());
         for (const auto& q : m.ui.agent_view->queued)
             queued.push_back({.text = q, .attachments = {}});
         build_queued_previews(m, queued, running_turn, cfg.live_tail);
-        // The permission, git review and question cards are the main
-        // turn's; they stay with the main conversation.
+        // A pending decision blocks the keys wherever you are, so its card
+        // shows here too: never a prompt you can't see.
+        push_decision_cards(m, cfg.live_tail);
         cfg.in_flight = std::nullopt;
         return cfg;
     }
     int running_turn = m.ui.frozen_turn + 1;
     build_live_tail(m, m.ui.frozen_through, running_turn, cfg.live_tail);
     build_queued_previews(m, m.ui.composer.queued, running_turn, cfg.live_tail);
-
-    // Pending permission floats as its own live_tail row below the
-    // active assistant Turn (agent_session pattern). Keeps the
-    // assistant panel height stable when the prompt appears/disappears,
-    // and gives the card the same outer border treatment as in
-    // agent_session.
-    if (m.d.pending_permission) {
-        if (auto e = build_permission_row(m))
-            cfg.live_tail.push_back(std::move(*e));
-    }
-    // A shell result held for the git review, in the same place.
-    if (const auto& gr = m.d.pending_git_review)
-        cfg.live_tail.push_back(git_review_card(gr->command, gr->paths));
-    // A question the agent is waiting on, in the same place.
-    if (m.d.pending_question)
-        cfg.live_tail.push_back(question_card(
-            m.d.pending_question->state,
-            !m.ui.composer.text.empty() || !m.ui.composer.attachments.empty()));
+    push_decision_cards(m, cfg.live_tail);
 
     // Shape probe: every conversation_config invocation's frozen/live_tail
     // sizes plus a rough live-tail content sketch. XIBE_LOG=perf=trace

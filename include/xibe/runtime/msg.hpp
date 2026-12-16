@@ -927,6 +927,8 @@ struct OpenAgentView { std::string id; };
 struct CloseAgentView {};
 // The agent on screen's transcript changed ("agents/view/<id>" stream).
 struct AgentTranscript { std::string id; tools::agent_jobs::Transcript t; };
+// The user wrote to a finished agent and it couldn't be carried on.
+struct AgentResumeFailed { std::string id; std::string why; };
 struct CloseTodoModal {};
 
 // ── Smart Mode overlay ───────────────────────────────────────────────────
@@ -1767,7 +1769,7 @@ using TodoMsg = std::variant<
 
 using AgentsMsg = std::variant<
     OpenAgents, CloseAgents, AgentsMove, AgentsSend, AgentsStop, AgentsBackground, AgentsChanged,
-    OpenAgentView, CloseAgentView, AgentTranscript>;
+    OpenAgentView, CloseAgentView, AgentTranscript, AgentResumeFailed>;
 
 using LoginMsg = std::variant<
     OpenLogin, CloseLogin, LoginBack, SignOut,

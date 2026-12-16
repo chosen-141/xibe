@@ -75,6 +75,8 @@ struct Feed {
     std::vector<std::string> said;     // its newest prose lines
 };
 
+std::string plain_line(std::string_view line);
+
 Feed parse_feed(std::string_view feed) {
     Feed f;
     const auto nl = feed.find('\n');
@@ -103,9 +105,35 @@ Feed parse_feed(std::string_view feed) {
         }
         constexpr std::size_t kSaidRows = 3;
         const std::size_t from = lines.size() > kSaidRows ? lines.size() - kSaidRows : 0;
-        for (std::size_t i = from; i < lines.size(); ++i) f.said.emplace_back(lines[i]);
+        for (std::size_t i = from; i < lines.size(); ++i) f.said.push_back(plain_line(lines[i]));
     }
     return f;
+}
+
+// One line of markdown as the plain text a one-row preview can show: no
+// emphasis or code marks, a bullet for a list item, no heading hashes.
+std::string plain_line(std::string_view line) {
+    std::size_t lead = line.find_first_not_of(' ');
+    if (lead == std::string_view::npos) return {};
+    std::string out(line.substr(0, lead));
+    line.remove_prefix(lead);
+    if (line.starts_with("- ") || line.starts_with("* ")) {
+        out += std::string{mark::bullet} + " ";
+        line.remove_prefix(2);
+    } else {
+        std::size_t h = 0;
+        while (h < line.size() && line[h] == '#') ++h;
+        if (h > 0 && h < line.size() && line[h] == ' ') line.remove_prefix(h + 1);
+    }
+    for (std::size_t i = 0; i < line.size(); ++i) {
+        if (line[i] == '`') continue;
+        if ((line[i] == '*' || line[i] == '_') && i + 1 < line.size() && line[i + 1] == line[i]) {
+            ++i;
+            continue;
+        }
+        out += line[i];
+    }
+    return out;
 }
 
 // The first lines of a finished run's report.
@@ -122,7 +150,7 @@ std::vector<std::string> report_head(std::string_view r, std::size_t rows) {
         const auto line = r.substr(at, e == std::string_view::npos ? e : e - at);
         if (line.find_first_not_of(" \t") != std::string_view::npos
             && !line.starts_with("session_id:"))
-            out.emplace_back(line);
+            out.push_back(plain_line(line));
         if (e == std::string_view::npos) break;
         at = e + 1;
     }
@@ -235,9 +263,11 @@ void agent_detail(std::vector<Element>& out, const Info& a, std::chrono::steady_
             : pane::Status{std::string{mark::stop} + " stopped", " after " + took, K::Quiet});
         for (const auto& line : report_head(a.report, 4))
             out.push_back(pane::ChildOutput{.text = line, .failed = a.state == State::Failed});
-        out.push_back(pane::Help{a.parent.empty() && a.background
-            ? "Its report went to the conversation."
-            : "Its report went back to the agent that started it."});
+        std::string where = a.parent.empty() && a.background ? "Its report went to the conversation."
+                          : a.parent.empty()                 ? "Its report went back to xibe."
+                          : "Its report went back to the agent that started it.";
+        if (a.resumable) where += " Go inside to carry it on.";
+        out.push_back(pane::Help{std::move(where)});
     }
 
     // What it was told while it worked, newest last.

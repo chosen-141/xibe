@@ -8,9 +8,10 @@ namespace xibe::tools::agent_jobs {
 namespace {
 
 struct Entry {
-    Info                 info;
-    std::stop_source     stop;
-    std::vector<Message> transcript;
+    Info                  info;
+    std::stop_source      stop;
+    std::vector<Message>  transcript;
+    std::optional<Origin> origin;   // set_origin: the user may carry it on
 };
 
 struct Registry {
@@ -84,7 +85,7 @@ std::stop_token begin(const maya::unlocked& cap, Info info) {
         for (auto& n : notes) n.read = true;
         auto transcript = std::move(e.transcript);
         const auto trev = e.info.transcript_rev;
-        e      = Entry{};
+        e      = Entry{};   // its origin too: the runner sets it again
         e.transcript = std::move(transcript);
         info.transcript_rev = trev;
         e.info = std::move(info);
@@ -209,6 +210,24 @@ bool move_to_background(const maya::unlocked& cap, const std::string& id) {
     }, id);
 }
 
+void set_origin(const maya::unlocked& cap, const std::string& id, Origin origin) {
+    reg().with(cap, [](Registry& r, std::string id, Origin o) {
+        auto it = r.by_id.find(id);
+        if (it == r.by_id.end()) return;
+        it->second.origin = std::move(o);
+        it->second.info.resumable = true;
+        touch(r, it->second);
+    }, id, std::move(origin));
+}
+
+std::optional<Origin> origin(const maya::unlocked& cap, const std::string& id) {
+    return reg().read(cap, [](const Registry& r, std::string id) -> std::optional<Origin> {
+        auto it = r.by_id.find(id);
+        if (it == r.by_id.end()) return std::nullopt;
+        return it->second.origin;
+    }, id);
+}
+
 std::vector<Info> list(const maya::unlocked& cap) {
     return reg().read(cap, [](const Registry& r) {
         std::vector<Info> out;
@@ -262,10 +281,9 @@ std::string format_notes(const std::vector<Note>& notes) {
     for (const auto& n : notes) {
         if (!out.empty()) out += "\n\n";
         out += n.from == From::User
-            ? "[Message from the user, sent while you work. Take it into account "
+            ? std::string{kUserNoteHead} + " Take it into account "
               "from here on; it may change what you should do.]\n"
-            : "[Message from the agent that gave you this task, sent while you "
-              "work. Take it into account from here on.]\n";
+            : std::string{kAgentNoteHead} + " Take it into account from here on.]\n";
         out += n.text;
     }
     return out;

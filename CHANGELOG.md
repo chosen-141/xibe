@@ -8,9 +8,12 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
 - **Subagents are xibe inside xibe (#156).** [[Ctrl+D]] lists every
   subagent this session started, as a tree, with what each is doing right
   now. [[Enter]] goes inside one: the screen shows its conversation with the
-  same cards as the main thread, the status bar shows where you are
-  (`xibe › explorer · Map the auth flow`), and the composer talks to it. It
-  reads your message before its next step. [[Esc]] steps back out.
+  same cards as the main thread, the composer shows where you are
+  (`xibe › explorer · Map the auth flow`), the status bar shows its state,
+  and the composer talks to it. It reads your message before its next
+  step; write to one that has finished and it carries on in the
+  background, its new report arriving like any other. Approval prompts
+  still show while you're inside. [[Esc]] steps back out.
   Subagents can also run in the background: ask for that and the agent
   starts one with `task(background: true)`, keeps talking with you, and
   reads its report when it lands as an **Agent report**. In [[Ctrl+D]],

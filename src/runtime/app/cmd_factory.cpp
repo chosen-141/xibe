@@ -3767,6 +3767,14 @@ Cmd agent_to_background(std::string id) {
     }, std::move(id));
 }
 
+Cmd agent_resume(std::string id, std::string text) {
+    return Cmd::task([](const maya::unlocked& cap, maya::Sink<Msg> out, std::stop_token,
+                        std::string id, std::string text) {
+        auto why = tools::agent_jobs::resume_by_user(cap, id, std::move(text));
+        if (!why.empty()) out.send(Msg{AgentResumeFailed{std::move(id), std::move(why)}});
+    }, std::move(id), std::move(text));
+}
+
 namespace {
 // Run the locked refresh and turn it into the Msg. After it, re-check that
 // the store still carries the token we got: an account switch can replace

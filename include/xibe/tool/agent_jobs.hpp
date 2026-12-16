@@ -70,6 +70,21 @@ struct Info {
     std::string report;       // the task result once it ended
     std::uint64_t rev = 0;    // bumps on every change to this entry
     std::uint64_t transcript_rev = 0;   // bumps when its transcript changes
+    // Once it has finished, the user can write to it from inside its view
+    // and it carries on in the background: set for runs the main
+    // conversation started (set_origin).
+    bool resumable = false;
+};
+
+// Where a run's report goes and what it may touch: what a continuation
+// started by the user (not by a tool call) needs to run like the original.
+struct Origin {
+    std::string              reader;
+    std::string              conversation;
+    std::string              workspace;
+    std::string              project;
+    std::vector<std::string> extra_roots;
+    std::vector<std::string> commit_trailers;
 };
 
 // A run's conversation so far, for drawing it like the main one. Kept apart
@@ -111,6 +126,11 @@ void set_transcript(const maya::unlocked& cap, const std::string& id, std::vecto
 [[nodiscard]] std::vector<Note> take_unread(const maya::unlocked& cap, const std::string& id);
 [[nodiscard]] bool has_unread(const maya::unlocked& cap, const std::string& id);
 void finish(const maya::unlocked& cap, const std::string& id, State state, std::string report);
+// Remember where a main-conversation run came from, so the user can carry
+// it on after it ends (a `task` call with its session_id, made by the host
+// in this context). Survives finish(); begin() of the same id clears it.
+void set_origin(const maya::unlocked& cap, const std::string& id, Origin origin);
+[[nodiscard]] std::optional<Origin> origin(const maya::unlocked& cap, const std::string& id);
 
 // ── Everyone else ───────────────────────────────────────────────────────
 enum class Sent : std::uint8_t { Ok, Ended, Unknown };
@@ -120,6 +140,14 @@ enum class Sent : std::uint8_t { Ok, Ended, Unknown };
 bool stop(const maya::unlocked& cap, const std::string& id);
 // Detach a running, attached run from its call. False when it isn't one.
 bool move_to_background(const maya::unlocked& cap, const std::string& id);
+// The user wrote to a finished run from inside its view: carry it on in the
+// background with that as its next prompt, its report going where the
+// first one went (agent_resume.cpp). Empty on success, else why not, for
+// the user. A run that is running again just gets the message.
+[[nodiscard]] std::string resume_by_user(const maya::unlocked& cap, const std::string& id,
+                                         std::string text);
+// The prompt a follow-up from the user is sent as: kUserFollowUpHead first.
+[[nodiscard]] std::string user_followup_prompt(std::string_view text);
 
 [[nodiscard]] std::vector<Info> list(const maya::unlocked& cap);
 [[nodiscard]] std::optional<Info> find(const maya::unlocked& cap, const std::string& id);
@@ -137,6 +165,15 @@ void reset_for_test(const maya::unlocked& cap);
 
 // The steer messages as the run reads them, one block.
 [[nodiscard]] std::string format_notes(const std::vector<Note>& notes);
+
+// How the user's message to a finished run opens its next prompt. The view
+// drops these headers (the reader knows who wrote it); the run keeps them.
+inline constexpr std::string_view kUserNoteHead =
+    "[Message from the user, sent while you work.";
+inline constexpr std::string_view kUserFollowUpHead =
+    "[Message from the user, who opened your conversation after you finished.";
+inline constexpr std::string_view kAgentNoteHead =
+    "[Message from the agent that gave you this task, sent while you work.";
 
 // "3m 12s", "45s".
 [[nodiscard]] std::string format_elapsed(std::chrono::steady_clock::duration d);

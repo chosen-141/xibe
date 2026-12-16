@@ -10,6 +10,7 @@
 #include "xibe/runtime/view/palette.hpp"
 #include "xibe/provider/selection.hpp"   // provider::active (local-host verb)
 #include "xibe/runtime/view/look.hpp"
+#include "xibe/runtime/panel/agents.hpp"   // the agent on screen (#156)
 
 namespace xibe::ui {
 
@@ -21,6 +22,7 @@ namespace xibe::ui {
 // wins) reflects what the user needs to know first:
 //
 //   1. AwaitingPermission     — blocks progress; must surface the tool
+//   1b. inside a subagent     — its state (working / done / failed / stopped)
 //   2. compacting             — long-running, replaces history
 //   3. retry::Scheduled       — error backoff in flight
 //   4. retry::StallFired      — stream went silent, watchdog tripped
@@ -106,6 +108,28 @@ maya::PhaseChip::Config phase_chip_config(const Model& m) {
         if (m.d.pending_question) { glyph = "?"; verb = "answer the question"; }
         if (m.d.pending_git_review) { glyph = "!"; verb = "review git changes: n undo / y allow"; }
         else if (!m.d.git_undo_held.empty()) { glyph = "!"; verb = "undoing git changes"; }
+    }
+    // ── 1b. Inside a subagent: its state, not the main turn's ─────────
+    // The main turn's decisions above still win: they block the keys.
+    else if (const auto* ag = m.ui.agent_view
+                 ? ui::panel::agents::find(m.d.agents, m.ui.agent_view->id) : nullptr) {
+        using St = ui::panel::agents::State;
+        switch (ag->state) {
+            case St::Running:
+                glyph     = spinner;
+                verb      = "working";
+                color     = ui::status_info;
+                breathing = true;
+                elapsed   = std::chrono::duration<float>(maya::anim_now() - ag->started).count();
+                break;
+            case St::Done:
+                glyph = std::string{ui::mark::ok};    verb = "done";    color = status_ok;    break;
+            case St::Failed:
+                glyph = std::string{ui::mark::fail};  verb = "failed";  color = status_error; break;
+            case St::Stopped:
+                glyph = std::string{ui::mark::stop};  verb = "stopped"; color = muted;        break;
+        }
+        if (ag->state != St::Running) breathing = false;
     }
     // ── 2. compacting ─────────────────────────────────────────────────
     // Long-running history summarisation. Survives across the synthetic

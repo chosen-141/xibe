@@ -375,6 +375,8 @@ struct LoopBreak {
 [[nodiscard]] Cmd agent_steer(std::string id, std::string text);
 [[nodiscard]] Cmd agent_stop(std::string id);
 [[nodiscard]] Cmd agent_to_background(std::string id);
+// Carry a finished run on with the user's message (AgentResumeFailed if not).
+[[nodiscard]] Cmd agent_resume(std::string id, std::string text);
 
 // Walk ~/.xibe/threads/ and parse every thread JSON off the UI thread.
 // Dispatches `ThreadsLoaded{vec}` on completion. The directory walk +

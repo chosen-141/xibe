@@ -263,6 +263,8 @@ maya::Composer::Config composer_config(const Model& m) {
         cfg.state = v->live ? maya::Composer::State::Streaming : maya::Composer::State::Idle;
         cfg.placeholder_text = v->live
             ? "message " + who + " \xe2\x80\x94 it reads it before its next step\xe2\x80\xa6"
+            : a && a->resumable
+            ? who + " has finished \xe2\x80\x94 write to carry it on, Esc to go back\xe2\x80\xa6"
             : who + " has finished \xe2\x80\x94 Esc to go back\xe2\x80\xa6";
     }
     cfg.active_color    = phase_color(m.s.phase);

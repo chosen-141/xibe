@@ -33,13 +33,18 @@ Cmd agent_view_send(Model& m) {
     text.erase(0, lead);
     if (text.empty()) return Cmd::none();
     const auto* a = pa::find(m.d.agents, v->id);
-    if (!a || a->state != pa::State::Running)
-        return set_status_toast(m, (a ? a->agent_type : std::string{"It"})
+    if (!a) return set_status_toast(m, "That agent is no longer in the list \xc2\xb7 Esc to go back");
+    const bool running = a->state == pa::State::Running;
+    if (!running && !a->resumable)
+        return set_status_toast(m, a->agent_type
             + " has finished \xc2\xb7 Esc, then ask xibe to follow up and it picks up where it left off");
     reset_composer_draft(m.ui.composer);
     // Shown at once as queued under its transcript; the stream replaces it
     // with the real turn when the agent reads it.
     v->queued.push_back(text);
+    // A finished one carries on in the background, its report going to the
+    // conversation that started it.
+    if (!running) return cmd::agent_resume(v->id, std::move(text));
     return cmd::agent_steer(v->id, std::move(text));
 }
 
@@ -165,6 +170,17 @@ Cmd agents_update(Model& m, msg::AgentsMsg am) {
             v->live   = e.t.live;
             v->queued = std::move(e.t.queued);
             return Cmd::none();
+        },
+        [&](AgentResumeFailed& e) -> Cmd {
+            // Its preview goes; the words go back in the box to try again.
+            if (auto& v = m.ui.agent_view; v && v->id == e.id && !v->queued.empty()) {
+                if (m.ui.composer.text.empty()) {
+                    m.ui.composer.text   = std::move(v->queued.back());
+                    m.ui.composer.cursor = static_cast<int>(m.ui.composer.text.size());
+                }
+                v->queued.pop_back();
+            }
+            return set_status_toast(m, "Couldn't carry it on: " + e.why);
         },
     }, am);
 }

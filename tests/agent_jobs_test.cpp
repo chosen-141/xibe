@@ -333,6 +333,38 @@ int main() {
         check(reports == static_cast<int>(aj::kMaxBackground), "E: all four report");
     }
 
+    // ── G. The user carries a finished agent on from inside it ────────────
+    {
+        aj::reset_for_test(cap);
+        std::atomic<bool> saw_followup{false};
+        install([&](int, const provider::Request& req, const provider::EventSink& sink) {
+            const std::string u = last_user(req);
+            if (has(u, "FOLLOWUP-TOKEN")) {
+                saw_followup = has(u, aj::kUserFollowUpHead);
+                say(sink, "FINAL: followed up");
+            } else {
+                say(sink, "FINAL: first answer");
+            }
+        });
+        auto start = call_task({{"prompt", "Map it"}, {"background", true}});
+        const std::string id = id_of(start.text);
+        check(!report_for(id).empty(), "G: the first run reports");
+        auto info = aj::find(cap, id);
+        check(info && info->resumable, "G: a finished main-conversation agent is resumable");
+        const std::string why = aj::resume_by_user(cap, id, "FOLLOWUP-TOKEN and the tests?");
+        check(why.empty(), "G: resume_by_user accepts it: " + why);
+        info = aj::find(cap, id);
+        check(info && info->background, "G: ... it carries on in the background");
+        const std::string rep = report_for(id);
+        check(saw_followup.load(), "G: the run reads the user's message, with its header");
+        check(has(rep, "followed up") && has(rep, "went inside it after it finished")
+                  && has(rep, "FOLLOWUP-TOKEN"),
+              "G: its new report reaches the conversation and says what the user asked");
+        check(wait_state(id, aj::State::Done), "G: ... and it's done again");
+        const std::string again_running = aj::resume_by_user(cap, "sa-nope", "x");
+        check(!again_running.empty(), "G: an unknown agent is refused with a reason");
+    }
+
     // ── F. A host that can't deliver ────────────────────────────────────
     {
         aj::reset_for_test(cap);

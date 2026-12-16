@@ -2207,7 +2207,18 @@ public:
         int                          depth = 0;
         std::optional<std::chrono::steady_clock::time_point> deadline;
         std::stop_token              stop;   // agent_jobs::stop()
+        // The user carried a finished run on from inside it: their message,
+        // said in the report so the conversation knows where it came from.
+        std::string                  user_followup;
     };
+
+    // The user's message to a finished run, when this prompt is one (the
+    // host sends it behind kUserFollowUpHead); empty otherwise.
+    static std::string user_followup_of(const std::string& prompt) {
+        if (!prompt.starts_with(agent_jobs::kUserFollowUpHead)) return {};
+        const auto close = prompt.find("]\n");
+        return close == std::string::npos ? std::string{} : prompt.substr(close + 2);
+    }
 
     // What the agent view draws: the run's messages, each assistant reply
     // naming the model it came from, plus what it is writing right now as a
@@ -2306,6 +2317,14 @@ public:
         info.model      = st.model_override;   // auto: filled in at its first request
         info.background = sreq.background;
         std::stop_token stop = agent_jobs::begin(cap, std::move(info));
+        // Started by the main conversation: once it ends the user can carry
+        // it on from inside its view, its report going where this one does.
+        if (ctx.depth == 0) {
+            agent_jobs::set_origin(cap, id, {.reader = ctx.reader, .conversation = ctx.conversation,
+                                             .workspace = ctx.workspace, .project = ctx.project,
+                                             .extra_roots = ctx.extra_roots,
+                                             .commit_trailers = ctx.commit_trailers});
+        }
 
         Launch l;
         l.req               = std::move(req);
@@ -2325,6 +2344,7 @@ public:
         l.depth             = ctx.depth;
         l.deadline          = ctx.deadline;
         l.stop              = std::move(stop);
+        l.user_followup     = user_followup_of(l.req.prompt);
         ::xibe::util::run_isolated_detached("subagent.run",
             [](const maya::unlocked& c, std::stop_token pool, Launch l) {
                 run_detached(c, std::move(pool), std::move(l));
@@ -2459,12 +2479,13 @@ public:
                            std::chrono::steady_clock::now() - info->started).count();
         d.reader       = l.reader;
         d.conversation = l.conversation;
-        d.notice       = background_notice(*info, state, report, d.elapsed_ms);
+        d.notice       = background_notice(*info, state, report, d.elapsed_ms, l.user_followup);
         bg_jobs::post(cap, std::move(d));
     }
 
     static std::string background_notice(const agent_jobs::Info& info, agent_jobs::State state,
-                                         const std::string& report, std::int64_t elapsed_ms) {
+                                         const std::string& report, std::int64_t elapsed_ms,
+                                         const std::string& user_followup = {}) {
         using agent_jobs::State;
         const char* verb = state == State::Done    ? "finished"
                          : state == State::Stopped ? "was stopped"
@@ -2474,6 +2495,11 @@ public:
             + agent_jobs::format_elapsed(std::chrono::milliseconds{elapsed_ms}) + ".";
         // What the user told it directly, so whoever reads the report knows
         // why it may differ from what was asked.
+        if (!user_followup.empty()) {
+            std::string t = user_followup.substr(0, 600);
+            if (t.size() < user_followup.size()) t += "\xe2\x80\xa6";
+            out += "\nThe user went inside it after it finished and asked:\n- " + t;
+        }
         std::string told;
         for (const auto& n : info.notes) {
             if (n.from != agent_jobs::From::User) continue;

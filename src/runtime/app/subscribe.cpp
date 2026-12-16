@@ -164,12 +164,18 @@ bool animation_demand(const Model& m) noexcept {
         // tick down. Without this the app goes fully idle after a failed
         // iteration and the loop silently never resumes until a keystroke.
         || m.ui.composer.loop_wait_until_ms > 0
-        // The Agents panel shows each running agent's elapsed time.
-        || (m.ui.panel.is<ui::panel::Agents>()
-            && std::any_of(m.d.agents.begin(), m.d.agents.end(), [](const auto& a) {
-                   return a.state == tools::agent_jobs::State::Running;
-               }))
+        // The Agents panel shows each running agent's elapsed time, and
+        // inside a running agent the status chip spins.
+        || agents_animating(m)
         || reveal_draining(m);
+}
+
+bool agents_animating(const Model& m) noexcept {
+    if (m.ui.agent_view && m.ui.agent_view->live) return true;
+    return m.ui.panel.is<ui::panel::Agents>()
+        && std::any_of(m.d.agents.begin(), m.d.agents.end(), [](const auto& a) {
+               return a.state == tools::agent_jobs::State::Running;
+           });
 }
 
 namespace {

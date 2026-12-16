@@ -572,6 +572,7 @@ struct XibeApp {
 
         const bool fine_anim_live =
             m.s.active()                              // spinner / streaming caret
+            || agents_animating(m)                    // ^D rows / the agent you're inside
             || !m.ui.composer.queued.empty();         // queued-chip pulse
         // The composer caret: ask, don't re-derive.
         //

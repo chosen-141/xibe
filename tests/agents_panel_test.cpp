@@ -14,6 +14,7 @@
 #include "xibe/runtime/view/thread/turn/turn.hpp"
 #include "xibe/runtime/view/thread/thread.hpp"
 #include "xibe/runtime/view/status_bar/title_chip.hpp"
+#include "xibe/runtime/view/status_bar/phase_chip.hpp"
 #include "xibe/runtime/view/shown.hpp"
 
 #include <maya/widget/xibe/turn.hpp>
@@ -249,6 +250,79 @@ TEST_CASE("agents: going inside an agent shows its conversation, and Esc comes b
     CHECK(m4.ui.composer.text == "half-written main draft");
 }
 
+TEST_CASE("agents: inside an agent there's no welcome screen, and the status bar is its state") {
+    install_stub_deps();
+    Model m = open_with(sample());
+    auto [m1, c1] = app::update(std::move(m), Msg{AgentsSend{}});
+    REQUIRE(m1.ui.agent_view);
+    // Before its transcript lands: a quiet row, never the main splash.
+    const auto s = screen(m1);
+    CHECK_FALSE(has(s, "calm middleware"));
+    CHECK_FALSE(has(s, "type to begin"));
+    CHECK(has(s, "opening its conversation"));
+    CHECK(has(s, "working"));                          // its state, not the main "Ready"
+    CHECK_FALSE(has(s, "Ready"));
+    CHECK(ui::phase_chip_config(m1).verb == "working");
+    // An assistant reply without its own model names the agent's.
+    tools::agent_jobs::Transcript t;
+    t.rev = 1; t.live = true;
+    Message ask; ask.role = Role::User; ask.text = "Map it.";
+    Message said; said.role = Role::Assistant; said.text = "On it.";
+    t.messages = {ask, said};
+    auto [m2, c2] = app::update(std::move(m1), Msg{AgentTranscript{"sa-1b1a8", t}});
+    CHECK(has(screen(m2), "Sonnet"));
+
+    // Inside the finished reviewer: done.
+    auto [m3, c3] = app::update(std::move(m2), Msg{OpenAgentView{"sa-3d3ca"}});
+    CHECK(ui::phase_chip_config(m3).verb == "done");
+}
+
+TEST_CASE("agents panel: a report's preview is plain text, not raw markdown") {
+    install_stub_deps();
+    auto agents = sample();
+    agents[2].report = "Subagent report (reviewer, 2 turns):\noutcome: complete\n\n"
+                       "**Outcome:** `a.txt` is the only file.\n- Directories: `.git/`\n## Notes";
+    agents[2].resumable = true;
+    Model m = open_with(agents);
+    auto [m1, c1] = app::update(std::move(m), Msg{AgentsMove{+2}});
+    const auto f = frame(m1);
+    CHECK(has(f, "Outcome: a.txt is the only file."));
+    CHECK(has(f, "\xe2\x80\xa2 Directories: .git/"));
+    CHECK_FALSE(has(f, "**"));
+    CHECK_FALSE(has(f, "`"));
+    CHECK_FALSE(has(f, "## "));
+    CHECK(has(f, "Go inside to carry it on"));
+}
+
+TEST_CASE("agents: writing to a finished agent carries it on") {
+    install_stub_deps();
+    auto agents = sample();
+    agents[2].resumable = true;                         // the finished reviewer
+    Model m;
+    auto [m0, c0] = app::update(std::move(m), Msg{AgentsChanged{agents}});
+    auto [m1, c1] = app::update(std::move(m0), Msg{OpenAgentView{"sa-3d3ca"}});
+    REQUIRE(m1.ui.agent_view);
+    CHECK(has(ui::composer_config(m1).placeholder_text, "carry it on"));
+    m1.ui.composer.text = "and the tests?";
+    m1.ui.composer.cursor = static_cast<int>(m1.ui.composer.text.size());
+    auto [m2, c2] = app::update(std::move(m1), Msg{ComposerEnter{}});
+    CHECK(m2.ui.composer.text.empty());
+    CHECK(m2.ui.agent_view->queued == std::vector<std::string>{"and the tests?"});
+    CHECK_FALSE(c2.is_none());                          // the resume
+    // Refused: the words come back to the box, with the reason.
+    auto [m3, c3] = app::update(std::move(m2), Msg{AgentResumeFailed{"sa-3d3ca", "its conversation wasn't kept"}});
+    CHECK(m3.ui.agent_view->queued.empty());
+    CHECK(m3.ui.composer.text == "and the tests?");
+    CHECK(has(m3.s.status, "wasn't kept"));
+
+    // Not resumable (a nested one): a toast, the draft stays.
+    agents[2].resumable = false;
+    auto [m4, c4] = app::update(std::move(m3), Msg{AgentsChanged{agents}});
+    auto [m5, c5] = app::update(std::move(m4), Msg{ComposerEnter{}});
+    CHECK(m5.ui.agent_view->queued.empty());
+    CHECK(has(m5.s.status, "has finished"));
+}
+
 TEST_CASE("agents: Esc inside a nested agent goes up to its parent") {
     install_stub_deps();
     auto agents = sample();
@@ -336,6 +410,8 @@ TEST_CASE("agents: a report lands as an Agent report card, not a user bubble") {
     if (std::getenv("XIBE_SHOW_FRAMES")) std::printf("%s\n", out.c_str());
     CHECK(has(out, "explorer finished \xc2\xb7 Map the auth flow \xc2\xb7 3m 12s"));
     CHECK(has(out, "also check the refresh path"));
+    CHECK(has(out, "You told it while it ran:"));   // the reader is "the user"
+    CHECK_FALSE(has(out, "The user messaged"));
     CHECK(has(out, "handle_login()"));
     CHECK_FALSE(has(out, "outcome:"));
     CHECK_FALSE(has(out, "[background]"));

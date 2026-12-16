@@ -63,6 +63,7 @@ maya::WelcomeScreen::Config welcome_screen_config(const Model& m) {
                           {"^J",    " threads", role_info},      // blue — navigation
                           {std::string{"^"} + ui::mark::leftright, " cycle", role_info},   // blue — navigation (^←→)
                           {"^T",    " todo",    warn},           // yellow — planning
+                          {"^D",    " agents",  role_brand_alt}, // the subagents (#156)
                           {"S-Tab", " profile", role_brand},     // magenta — identity
                           {"^/",    " models",  role_brand_alt}, // bright magenta
                           {"^P",    " provider",code_path},      // cyan — actions
