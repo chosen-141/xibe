@@ -2680,6 +2680,11 @@ public:
             told += "\n- " + t;
         }
         if (!told.empty()) out += "\nThe user messaged it while it ran:" + told;
+        // The thread shows the user this report as its own card. Without
+        // this the reply read it back to them almost word for word.
+        if (state == State::Done)
+            out += "\nThe user can already read this report in the thread; don't repeat it. Say what it "
+                   "means for their request, or carry on with the work.";
         out += "\n\n" + report;
         return out;
     }

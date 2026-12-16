@@ -2163,6 +2163,8 @@ maya::Turn::Config turn_config(const Message& msg, std::size_t msg_idx,
                     if (line == "The user messaged it while it ran:") line = "You told it while it ran:";
                     else if (line == "The user went inside it after it finished and asked:")
                         line = "You followed up:";
+                    // An instruction to the model, not news to the reader.
+                    else if (line.starts_with("The user can already read this report")) line = {};
                     if (!line.empty()) {
                         if (!told.empty()) told += '\n';
                         told += line;
@@ -2193,7 +2195,8 @@ maya::Turn::Config turn_config(const Message& msg, std::size_t msg_idx,
             for (std::size_t at = 0; at < body.size();) {
                 const auto e = body.find('\n', at);
                 const auto line = body.substr(at, e == std::string_view::npos ? e : e - at);
-                if (line.find_first_not_of(" \t") != std::string_view::npos) {
+                if (line.find_first_not_of(" \t") != std::string_view::npos
+                    && !line.starts_with("The user can already read this report")) {
                     if (shown < kRows) {
                         if (!said.empty()) said += '\n';
                         said += line;

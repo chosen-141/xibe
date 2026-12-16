@@ -18,7 +18,8 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
   still show while you're inside. [[Esc]] steps back out.
   Subagents can also run in the background: ask for that and the agent
   starts one with `task(background: true)`, keeps talking with you, and
-  reads its report when it lands as an **Agent report**. In [[Ctrl+D]],
+  reads its report when it lands as an **Agent report** (the reply then
+  says what it means instead of reading the report back to you). In [[Ctrl+D]],
   [[b]] moves a subagent that's holding up the turn to the background and
   [[x]] stops one. The agent can message and stop them too:
   `task(session_id, prompt)` on a running subagent, `task(session_id,
@@ -103,6 +104,11 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
   from there on it updates as xibe. The `agentty` command alias stays.
 
 ### Fixed
+- **A settled card no longer opens a blank row and loses its last one.**
+  Once a turn moved into scrollback, a list item whose text only wrapped
+  beside its bullet was laid out a row short: the turn's header took the
+  spare row and the card's last row (an agent report's "more lines" hint,
+  say) was cut off.
 - **Over ACP, background processes report back.** When a process the
   agent started with `process_start` ended, the report was filed and never
   read. It now rides the session's next tool result, as it does in the

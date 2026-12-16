@@ -520,7 +520,8 @@ TEST_CASE("agents: a finished agent's card shows its report as markdown, not the
     CHECK(table_rows <= 4);
 }
 
-// XIBE_PROBE_REPORT=<file>: render that report text as its card (by hand).
+// XIBE_PROBE_REPORT=<file>: render that report text as its card (by hand);
+// XIBE_PROBE_WIDTH sets the columns.
 TEST_CASE("agents: probe a real report card") {
     const char* path = std::getenv("XIBE_PROBE_REPORT");
     if (!path) return;
@@ -537,7 +538,41 @@ TEST_CASE("agents: probe a real report card") {
     u.text = text;
     m.d.current.messages.push_back(u);
     const auto cfg = ui::turn_config(m.d.current.messages[0], 0, 1, m);
-    std::printf("%s\n", maya::render_to_string(maya::Turn{cfg}.build(), 100).c_str());
+    const char* w = std::getenv("XIBE_PROBE_WIDTH");
+    std::printf("%s\n", maya::render_to_string(maya::Turn{cfg}.build(), w ? std::atoi(w) : 100).c_str());
+}
+
+// A sealed (hash-keyed) turn whose report list wraps right at the edge used to
+// lay out a row short: a blank row opened under the header and the card's last
+// row was cut off.
+TEST_CASE("agents: a frozen report card keeps its rows at every width") {
+    install_stub_deps();
+    std::string text =
+        "[background] subagent sa-1 (explorer: List the dirs) finished after 15s.\n"
+        "The user can already read this report in the thread; don't repeat it. Say what it "
+        "means for their request, or carry on with the work.\n\n"
+        "Subagent report (explorer, 4 turns):\noutcome: complete\nsession_id: sa-1\n\n"
+        "- `.agentty/` \xe2\x80\x94 project-local agent state: `memory.jsonl` (persistent agent memory), "
+        "a lock file and a cache. It is git-ignored.\n";
+    for (int i = 0; i < 30; ++i) text += "- `d" + std::to_string(i) + "/` \xe2\x80\x94 thing.\n";
+    Model m;
+    Message u;
+    u.role = Role::User;
+    u.text = text;
+    m.d.current.messages.push_back(u);
+    for (std::uint8_t shape = 0; shape < maya::look::kShapeCount; ++shape) {
+        const maya::look::ShapeScope in_shape{shape};
+        for (int w = 100; w <= 140; ++w) {
+            auto cfg = ui::turn_config(m.d.current.messages[0], 0, 1, m);
+            cfg.hash_id = maya::CacheIdBuilder{}.add(std::string_view{"report"})
+                              .add(static_cast<std::uint64_t>(w)).build();
+            const auto out = maya::render_to_string(maya::Turn{cfg}.build(), w);
+            INFO("shape " << int(shape) << " width " << w << "\n" << out);
+            CHECK(has(out, "more lines"));
+            CHECK_FALSE(has(out, "\n\n\n"));
+            CHECK_FALSE(has(out, "already read"));   // for the model, not the reader
+        }
+    }
 }
 
 TEST_CASE("agents: a report goes to the thread that started the agent") {
