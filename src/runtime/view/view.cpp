@@ -135,9 +135,17 @@ std::optional<maya::Element> agent_window(const Model& m, int cols) {
         wc.rows = std::move(conversation_config(m).live_tail);
     }
     const std::string type = a ? a->agent_type : std::string{"agent"};
-    wc.label = std::string{ui::mark::diamond} + " " + type;
+    // The way in, outermost first: "◆ explorer › reviewer · Check the diff".
+    wc.label = std::string{ui::mark::diamond} + " ";
+    for (const auto& id : v->path)
+        if (const auto* p = pa::find(m.d.agents, id))
+            wc.label += p->agent_type + " " + std::string{ui::mark::chevron} + " ";
+    wc.label += type;
     if (a && !a->title.empty()) wc.label += ui::mark::sep + a->title;
     if (a && !a->model.empty()) wc.state = pretty_model_label(a->model);
+    // The keys, while the composer is covered. Typing uncovers it.
+    wc.keys  = composer_covered(m);
+    wc.write = v->live ? "message" : a && a->resumable ? "carry it on" : "";
     wc.frame  = role_brand_alt;
     wc.scroll = &v->scroll;
     return maya::AgentWindow{std::move(wc)}.build();
@@ -244,6 +252,7 @@ maya::Element view(const Model& m) {
         if (auto win = agent_window(m, cols)) {
             alc.above_composer      = std::move(*win);
             alc.above_composer_fill = true;
+            alc.above_composer_covers = composer_covered(m);
             alc.viewport_rows       = rows;
         }
         alc.composer      = composer_config(m);

@@ -10,6 +10,7 @@
 #include "xibe/runtime/login.hpp"
 #include "xibe/domain/ui_live.hpp"   // thinking pref: gates the reasoning reveal
 #include "xibe/runtime/view/helpers.hpp"  // ui::reasoning_shown
+#include "xibe/runtime/view/composer.hpp" // ui::composer_covered
 #include "xibe/runtime/panel/common.hpp"
 #include "xibe/runtime/panel/top.hpp"
 #include "xibe/runtime/panel/nav.hpp"
@@ -1661,14 +1662,24 @@ std::optional<Msg> on_key(const Model& m, const KeyEvent& ev) {
                 && std::holds_alternative<SpecialKey>(ev.key)
                 && std::get<SpecialKey>(ev.key) == SpecialKey::Escape)
                 return CloseAgentView{};
-            // Its window scrolls through its history: PgUp/PgDn a page,
-            // ^Home/^End to either end.
+            // Its window scrolls through its history: ↑↓ three rows and
+            // Shift+↑↓ a page (while the composer is covered; a draft keeps
+            // its arrows), PgUp/PgDn a page, Home/End (^Home/^End with a
+            // draft) to either end.
             if (m.ui.agent_view && std::holds_alternative<SpecialKey>(ev.key)) {
+                constexpr int kStep = 3;
                 const auto sk = std::get<SpecialKey>(ev.key);
+                const bool covered = ui::composer_covered(m);
+                const bool plain = !ev.mods.ctrl && !ev.mods.alt && !ev.mods.shift;
                 if (sk == SpecialKey::PageUp)   return AgentViewScroll{+1};
                 if (sk == SpecialKey::PageDown) return AgentViewScroll{-1};
-                if (ev.mods.ctrl && sk == SpecialKey::Home) return AgentViewScroll{kAgentScrollEnd};
-                if (ev.mods.ctrl && sk == SpecialKey::End)  return AgentViewScroll{-kAgentScrollEnd};
+                if (covered && plain && sk == SpecialKey::Up)   return AgentViewScroll{0, +kStep};
+                if (covered && plain && sk == SpecialKey::Down) return AgentViewScroll{0, -kStep};
+                // Shift+↑↓ a page, for keyboards without PgUp/PgDn.
+                if (covered && ev.mods.shift && sk == SpecialKey::Up)   return AgentViewScroll{+1};
+                if (covered && ev.mods.shift && sk == SpecialKey::Down) return AgentViewScroll{-1};
+                if ((covered || ev.mods.ctrl) && sk == SpecialKey::Home) return AgentViewScroll{kAgentScrollEnd};
+                if ((covered || ev.mods.ctrl) && sk == SpecialKey::End)  return AgentViewScroll{-kAgentScrollEnd};
             }
             // Esc during a live stream cancels the request rather than
             // quitting the app. Modals above swallow Esc themselves, so this

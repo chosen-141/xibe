@@ -171,7 +171,8 @@ Cmd agents_update(Model& m, msg::AgentsMsg am) {
             auto& s = v->scroll;
             if (e.pages >= kAgentScrollEnd)        s.up = s.max;   // oldest
             else if (e.pages <= -kAgentScrollEnd)  s.up = 0;       // newest
-            else s.up = std::clamp(s.up + e.pages * std::max(1, s.page), 0, std::max(0, s.max));
+            else s.up = std::clamp(s.up + e.pages * std::max(1, s.page) + e.rows,
+                                   0, std::max(0, s.max));
             return Cmd::none();
         },
         [&](AgentTranscript& e) -> Cmd {

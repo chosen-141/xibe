@@ -605,7 +605,7 @@ struct XibeApp {
         // when maya will actually PAINT a blinking caret.
         constexpr std::int64_t kBlinkHalfMs = 265;
         const bool caret_blinking =
-            !m.s.active() && !ui::composer_uses_hardware_caret(m);
+            !m.s.active() && !ui::composer_uses_hardware_caret(m) && !ui::composer_covered(m);
         // Fine-animation bucket period. PHASE-LOCKED to the Tick
         // subscription by construction: it is the SAME value
         // streaming_tick_period() hands subscribe.cpp for the

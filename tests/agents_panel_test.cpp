@@ -221,8 +221,9 @@ TEST_CASE("agents: going inside an agent shows its conversation, and Esc comes b
     CHECK(m1.ui.composer.text.empty());                 // the agent's own box
     CHECK(c1.is_none());                                // a window: nothing of the main screen moves
     CHECK(ui::title_chip_config(m1).title == "Map the auth flow");
-    CHECK(has(screen(m1), "xibe \xe2\x80\xba explorer \xc2\xb7 Map the auth flow"));
     CHECK(has(screen(m1), "\xe2\x97\x86 explorer \xc2\xb7 Map the auth flow"));   // the window's label
+    CHECK(has(screen(m1), "esc back"));                 // its footer: the keys
+    CHECK_FALSE(has(screen(m1), "message explorer"));  // no composer under it
     CHECK(has(ui::composer_config(m1).placeholder_text, "message explorer"));
 
     // Its transcript arrives and is what the window draws; the transcript
@@ -280,8 +281,45 @@ TEST_CASE("agents: the window scrolls through a long agent conversation") {
     const auto tail = screen(m2);
     CHECK(has(tail, "more 39"));                        // the newest rows
     CHECK_FALSE(has(tail, "Map it."));
-    CHECK(has(tail, "PgUp"));
+    CHECK(has(tail, "earlier rows"));                   // how much is above
+    CHECK(has(tail, "scroll"));                         // the keys, in the window's footer
+    CHECK(has(tail, "type to message"));
+    // No composer under the window until the user starts a message.
+    CHECK(ui::composer_covered(m2));
+    CHECK_FALSE(has(tail, "it reads it before its next step"));
     REQUIRE(m2.ui.agent_view->scroll.max > 0);          // written back at paint
+
+    // ↑ scrolls three rows, ↓ back; Shift+↑ a page.
+    auto press = [](Model mm, maya::KeyEvent ev) {
+        auto msg = app::on_key(mm, ev);
+        REQUIRE(msg);
+        return std::move(app::update(std::move(mm), std::move(*msg)).first);
+    };
+    const maya::KeyEvent up{maya::SpecialKey::Up, {}, {}};
+    const maya::KeyEvent down{maya::SpecialKey::Down, {}, {}};
+    m2 = press(std::move(m2), up);
+    CHECK(m2.ui.agent_view->scroll.up == 3);
+    m2 = press(std::move(m2), up);
+    CHECK(m2.ui.agent_view->scroll.up == 6);
+    m2 = press(std::move(m2), down);
+    CHECK(m2.ui.agent_view->scroll.up == 3);
+    maya::KeyEvent shift_up = up;
+    shift_up.mods.shift = true;
+    m2 = press(std::move(m2), shift_up);
+    CHECK(m2.ui.agent_view->scroll.up == 3 + std::max(1, m2.ui.agent_view->scroll.page));
+    m2 = press(std::move(m2), maya::KeyEvent{maya::SpecialKey::End, {}, {}});
+    CHECK(m2.ui.agent_view->scroll.up == 0);
+
+    // Typing uncovers the composer, and then the arrows are the draft's.
+    m2.ui.composer.text = "also";
+    m2.ui.composer.cursor = 4;
+    CHECK_FALSE(ui::composer_covered(m2));
+    if (auto msg = app::on_key(m2, up))
+        m2 = std::move(app::update(std::move(m2), std::move(*msg)).first);
+    CHECK(m2.ui.agent_view->scroll.up == 0);
+    m2.ui.composer.text.clear();
+    m2.ui.composer.cursor = 0;
+
     auto [m3, c3] = app::update(std::move(m2), Msg{AgentViewScroll{kAgentScrollEnd}});
     CHECK(m3.ui.agent_view->scroll.up == m3.ui.agent_view->scroll.max);
     const auto top = screen(m3);
@@ -378,7 +416,7 @@ TEST_CASE("agents: Esc inside a nested agent goes up to its parent") {
     auto [m1, c1] = app::update(std::move(m0), Msg{OpenAgentView{"sa-kid"}});
     REQUIRE(m1.ui.agent_view);
     CHECK(m1.ui.agent_view->path == std::vector<std::string>{"sa-1b1a8"});
-    CHECK(has(screen(m1), "xibe \xe2\x80\xba explorer \xe2\x80\xba reviewer"));
+    CHECK(has(screen(m1), "\xe2\x97\x86 explorer \xe2\x80\xba reviewer"));   // the way in
     auto [m2, c2] = app::update(std::move(m1), Msg{CloseAgentView{}});
     REQUIRE(m2.ui.agent_view);
     CHECK(m2.ui.agent_view->id == "sa-1b1a8");

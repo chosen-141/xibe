@@ -10,9 +10,12 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
   now. [[Enter]] goes inside one: its conversation opens in a window over
   the transcript, with the same cards as the main thread, while the main
   conversation carries on underneath and the terminal's scrollback stays
-  its own ([[PgUp]]/[[PgDn]] scroll the window). The composer shows where you are
-  (`xibe › explorer · Map the auth flow`), the status bar shows its state,
-  and the composer talks to it. It reads your message before its next
+  its own. The window takes the composer's place too: [[↑]]/[[↓]] scroll
+  it three rows, [[Shift+↑]]/[[Shift+↓]] or [[PgUp]]/[[PgDn]] a page,
+  [[Home]]/[[End]] to either end, and its footer says how much is above or
+  below. Its title shows where you are (`◆ explorer · Map the auth flow`)
+  and the status bar shows its state. Start typing and the composer comes
+  back to talk to it. It reads your message before its next
   step; write to one that has finished and it carries on in the
   background, its new report arriving like any other. Approval prompts
   still show while you're inside. [[Esc]] steps back out.

@@ -925,10 +925,11 @@ struct AgentsChanged { std::vector<tools::agent_jobs::Info> agents; };
 // to it. CloseAgentView steps back out one level (Esc).
 struct OpenAgentView { std::string id; };
 struct CloseAgentView {};
-// Scroll the agent's window: +pages up into its history, -pages back
-// toward the newest; kAgentScrollEnd snaps to the newest, -kAgentScrollEnd
-// to the oldest.
-struct AgentViewScroll { int pages = 0; };
+// Scroll the agent's window: +pages up into its history (a page is the
+// window's height less two rows), -pages back toward the newest; +rows/-rows
+// the same by rows (the arrow keys). kAgentScrollEnd snaps to the oldest,
+// -kAgentScrollEnd to the newest.
+struct AgentViewScroll { int pages = 0; int rows = 0; };
 inline constexpr int kAgentScrollEnd = 1 << 20;
 // The agent on screen's transcript changed ("agents/view/<id>" stream).
 struct AgentTranscript { std::string id; tools::agent_jobs::Transcript t; };

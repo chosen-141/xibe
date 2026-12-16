@@ -23,4 +23,10 @@ namespace xibe::ui {
 // drift apart; this is the fix.
 [[nodiscard]] bool composer_uses_hardware_caret(const Model& m) noexcept;
 
+// Inside a subagent the composer stays out of the way: the agent's window
+// covers it until the user starts a message (its draft is non-empty). The
+// view (AppLayout above_composer_covers), the caret and the arrow keys
+// (they scroll the window) all follow this one answer.
+[[nodiscard]] bool composer_covered(const Model& m) noexcept;
+
 } // namespace xibe::ui

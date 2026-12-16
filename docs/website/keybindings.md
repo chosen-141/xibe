@@ -186,7 +186,7 @@ The thinking reader ([[Ctrl+U]]) uses the same keys; [[Ctrl+U]] closes it.
 | [[x]] | Stop the selected agent (press twice). Its report still arrives |
 | [[Esc]] or [[Ctrl+D]] | Close |
 
-Inside an agent, [[Enter]] sends your message to it (it reads it before its next step), [[PgUp]] / [[PgDn]] scroll its window ([[Ctrl+Home]] / [[Ctrl+End]] to the oldest / newest) and [[Esc]] steps back out one level.
+Inside an agent its window covers the composer: [[↑]] / [[↓]] scroll it three rows, [[Shift+↑]] / [[Shift+↓]] or [[PgUp]] / [[PgDn]] a page, [[Home]] / [[End]] to the oldest / newest. Typing brings the composer back and [[Enter]] sends your message to the agent (it reads it before its next step); with a draft, [[Ctrl+Home]] / [[Ctrl+End]] still jump. [[Esc]] steps back out one level.
 
 ## Code blocks ([[Ctrl+G]])
 

@@ -205,6 +205,13 @@ maya::Composer::Config::Progress plan_progress(const Model& m) {
 
 } // namespace
 
+bool composer_covered(const Model& m) noexcept {
+    return m.ui.agent_view
+        && m.ui.composer.text.empty()
+        && m.ui.composer.attachments.empty()
+        && !m.d.pending_question;   // the answer box must stay in reach
+}
+
 // One definition of "does the terminal own the caret this frame". See the
 // declaration in composer.hpp for why this is shared rather than inlined:
 // the config builder and visual_hash must agree, and they live in different
@@ -233,6 +240,7 @@ bool composer_uses_hardware_caret(const Model& m) noexcept {
     return !painted_caret_env
         && !welcome_bob
         && !agent_active
+        && !composer_covered(m)   // no caret blinking under a window
         && (ui::panel::top(m) == ui::panel::Kind::None
             || ui::panel::top(m) == ui::panel::Kind::Question)   // the answer box
         && m.ui.terminal_focused
@@ -260,7 +268,9 @@ maya::Composer::Config composer_config(const Model& m) {
     if (const auto& v = m.ui.agent_view) {
         const auto* a = ui::panel::agents::find(m.d.agents, v->id);
         const std::string who = a ? a->agent_type : std::string{"the agent"};
-        cfg.state = v->live ? maya::Composer::State::Streaming : maya::Composer::State::Idle;
+        cfg.state = v->live || composer_covered(m)
+            ? maya::Composer::State::Streaming   // a steady caret: no blink wakes under the window
+            : maya::Composer::State::Idle;
         cfg.placeholder_text = v->live
             ? "message " + who + " \xe2\x80\x94 it reads it before its next step\xe2\x80\xa6"
             : a && a->resumable
