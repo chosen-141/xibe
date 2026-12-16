@@ -53,6 +53,7 @@
 #include "xibe/rag/embed_secret.hpp"
 #include <thread>
 #include "xibe/io/persistence.hpp"
+#include "xibe/io/run_threads.hpp"
 #include "xibe/tool/util/fs_helpers.hpp"
 #include "xibe/store/store.hpp"
 
@@ -3879,18 +3880,31 @@ OneShotResult run_one_shot(const maya::unlocked& cap, const OneShotOptions& opts
     st.observer   = opts.observer;
     if (!opts.effort.empty()) st.effort = effort_from_wire(opts.effort);
 
-    // --resume: continue a saved thread. "last" is the newest one.
+    // --resume: continue a saved run (threads/runs/, kept out of the thread
+    // list), or one of your threads by id. "last" is the newest run; with no
+    // run saved yet it is the newest thread, as it was before runs moved out.
     Thread prior;
+    bool in_list = false;   // resumed from the thread list: save it back there
     if (!opts.resume.empty()) {
         const Io io = IoAccess::grant();
         std::optional<Thread> got;
         if (opts.resume == "last") {
-            auto all = persistence::load_all_threads(io, cap);
-            auto newest = std::max_element(all.begin(), all.end(),
-                [](const Thread& a, const Thread& b) { return a.updated_at < b.updated_at; });
-            if (newest != all.end()) got = persistence::load_thread_by_id(io, cap, newest->id);
+            got = persistence::load_newest_run_thread(io);
+            if (!got) {
+                auto all = persistence::load_all_threads(io, cap);
+                auto newest = std::max_element(all.begin(), all.end(),
+                    [](const Thread& a, const Thread& b) { return a.updated_at < b.updated_at; });
+                if (newest != all.end()) {
+                    got = persistence::load_thread_by_id(io, cap, newest->id);
+                    in_list = got.has_value();
+                }
+            }
         } else if (is_safe_file_id(opts.resume)) {
-            got = persistence::load_thread_by_id(io, cap, ThreadId{opts.resume});
+            got = persistence::load_run_thread(io, ThreadId{opts.resume});
+            if (!got) {
+                got = persistence::load_thread_by_id(io, cap, ThreadId{opts.resume});
+                in_list = got.has_value();
+            }
         }
         if (!got) {
             out.status = S::NotFound;
@@ -3928,8 +3942,9 @@ OneShotResult run_one_shot(const maya::unlocked& cap, const OneShotOptions& opts
     bool is_error = false;
     std::string report = runner.run_with_stats(top, sreq, is_error, &st);
 
-    // Save what happened so it can be resumed, or opened in the TUI. A run
-    // that never reached the model has nothing new to keep.
+    // Save what happened so it can be resumed. A run that never reached the
+    // model has nothing new to keep. A new run goes to threads/runs/, out of
+    // the thread list; one of your threads continued here stays yours.
     if ((opts.save || !opts.resume.empty())
         && st.final_thread.messages.size() > st.history.size()) {
         Thread t = std::move(prior);
@@ -3939,8 +3954,10 @@ OneShotResult run_one_shot(const maya::unlocked& cap, const OneShotOptions& opts
         }
         t.messages   = std::move(st.final_thread.messages);
         t.updated_at = std::chrono::system_clock::now();
-        persistence::save_thread(IoAccess::grant(), cap, t);
-        out.thread_id = t.id.value;
+        bool saved = true;
+        if (in_list) persistence::save_thread(IoAccess::grant(), cap, t);
+        else saved = persistence::save_run_thread(IoAccess::grant(), t);
+        if (saved) out.thread_id = t.id.value;
     }
 
     out.model         = st.model;

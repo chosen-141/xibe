@@ -116,8 +116,8 @@ With no prompt, or with `-`, the prompt is read from stdin.
 | `--effort <level>` | Let the model think: `low`, `medium`, `high`, `xhigh`, `max` or `auto`. Clamped to what the model supports. Off by default. |
 | `--read-only` | Only tools that read. Writes, commands and network tools are hidden from the model and refused if it asks anyway. |
 | `--no-network` | Commands run with no network (an empty network namespace), and network tools are refused. Needs the claybin sandbox; without it the run won't start. |
-| `--save` | Save the conversation as a thread. The id is in `--json` output and in `-v`. |
-| `--resume <id\|last>` | Continue a saved thread with a new prompt. `last` is the newest. The result is saved back to the same thread. |
+| `--save` | Keep the run so `--resume` can continue it. Runs are kept apart from your threads (`threads/runs/`) and don't show in [[Ctrl+J]]. The id is in `--json` output and in `-v`. |
+| `--resume <id\|last>` | Continue a saved run with a new prompt. `last` is the newest run. The result is saved back to the same run. An id from [[Ctrl+J]] continues that thread instead, and it stays in the list. |
 | `-v`, `--verbose` | Print stats on stderr at the end, including how full the context window got. |
 | `--events jsonl` | One JSON line per event on stderr. See [Events](#events). |
 

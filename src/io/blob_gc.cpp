@@ -4,6 +4,7 @@
 
 #include "xibe/io/blob_store.hpp"
 #include "xibe/io/persistence.hpp"
+#include "xibe/io/run_threads.hpp"
 #include "xibe/io/shared_file.hpp"
 #include "xibe/util/logx.hpp"
 #include "xibe/util/teardown.hpp"
@@ -156,11 +157,12 @@ GcStats collect_in(const fs::path& threads_dir, bool dry_run,
                         "cannot read {} — aborting sweep", p.string());
             }
         }
-        // Subagent transcripts kept for editors (threads/subagents/) hold
-        // references too.
-        if (fs::is_directory(threads_dir / "subagents", ec)) {
+        // Subagent transcripts kept for editors (threads/subagents/) and
+        // saved runs (threads/runs/) hold references too.
+        for (const std::string_view side : persistence::kSideThreadDirs) {
+            if (!fs::is_directory(threads_dir / side, ec)) continue;
             std::error_code sec;
-            fs::directory_iterator sub{threads_dir / "subagents", sec};
+            fs::directory_iterator sub{threads_dir / side, sec};
             if (sec) { ++st.unreadable; return st; }
             for (const auto& e : sub) {
                 if (stop.stop_requested()) return st;

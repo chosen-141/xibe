@@ -52,6 +52,7 @@ under it, named `<folder>-<hash>`, so two checkouts never share an index.
 | `credentials/` (0700) | sign-ins and API keys: `credentials.json` (Claude), `accounts.json`, `provider-keys.json`, `embed_keys.json`, copilot/codex/kimi files, each 0600 | no | until you sign out |
 | `threads/` (0700) | conversations: `<id>.jsonl` (the log), `<id>.ofs` (offsets), `<id>.meta.json`, `index.json` (picker cache), `<id>.transcript.md` (exports) | **yes** | until deleted, or `XIBE_THREADS_KEEP_DAYS` |
 | `threads/blobs/` | images and big tool outputs, shared between threads by content hash | **yes** | swept daily once no thread uses them (24 h grace) |
+| `threads/runs/`, `threads/subagents/` | `xibe run --save` runs and the subagent runs kept for editors over ACP, one `<id>.json` each; not in the thread list | **yes** | until deleted, or `XIBE_THREADS_KEEP_DAYS` |
 | `memory.jsonl` | facts saved with `remember`, user scope | slowly | until forgotten |
 | `state/` | approval hashes: `skills_approved.json`, `hooks_approved.json`, `mcp_approvals.json` | no | until revoked |
 | `cache/` | `modelsdev.json` (model catalog), `update_check.json`, `copilot_model_support.json` | no | refetchable, safe to delete |

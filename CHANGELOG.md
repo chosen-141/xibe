@@ -104,6 +104,12 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
   from there on it updates as xibe. The `agentty` command alias stays.
 
 ### Fixed
+- **Headless runs stay out of the thread list.** `xibe run --save` kept
+  each run as a thread, so scripts filled [[Ctrl+J]] with conversations
+  you never had. Runs are now kept apart, in `threads/runs/`; `--resume
+  <id>` and `--resume last` (now the newest run) continue them as before,
+  and they age out with the rest. Subagents were never threads and still
+  aren't: each one's conversation lives with the thread that started it.
 - **A settled card no longer opens a blank row and loses its last one.**
   Once a turn moved into scrollback, a list item whose text only wrapped
   beside its bullet was laid out a row short: the turn's header took the

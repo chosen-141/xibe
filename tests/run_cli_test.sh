@@ -123,6 +123,11 @@ check "resume: exit 0" "$rc" 0
 check "resume: same thread" "$(j 'd.get("thread_id")')" "$tid"
 out=$("$A" run --json --resume last "third" 2>/dev/null)
 check "resume last: same thread" "$(j 'd.get("thread_id")')" "$tid"
+# A run is kept out of the thread list: threads/runs/, nothing at the top.
+[ -f "$XIBE_HOME/threads/runs/$tid.json" ] && pass "save: kept in threads/runs" \
+    || fail "save: kept in threads/runs"
+ls "$XIBE_HOME/threads/$tid".* >/dev/null 2>&1 && fail "save: not in the thread list" \
+    || pass "save: not in the thread list"
 "$A" run --resume 0123456789abcdef "x" >/dev/null 2>&1; check "resume missing: exit 4" "$?" 4
 
 # --read-only: a write the model asks for is refused, nothing written

@@ -42,7 +42,7 @@ export XIBE_THREADS_KEEP_DAYS=90
 
 Once a day, threads with no activity for that long are deleted. A thread open in a running xibe is never touched. See [Storage](/docs/storage) for everything else xibe keeps on disk.
 
-**Scripts.** Headless runs are threads too. `xibe run --save "…"` keeps the run as a thread (it shows up in [[Ctrl+J]]), and `xibe run --resume <id>` or `--resume last` continues one. See [xibe run](/docs/cli#xibe-run).
+**Scripts and subagents stay out of the list.** The thread list holds the conversations you had. A subagent's conversation lives with the thread that started it ([[Ctrl+D]] opens it), and `xibe run --save "…"` keeps a headless run apart, in `threads/runs/`, for `xibe run --resume <id>` or `--resume last` to continue. See [xibe run](/docs/cli#xibe-run).
 
 ## Conversations from Codex and Claude Code
 
