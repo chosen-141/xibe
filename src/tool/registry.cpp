@@ -323,18 +323,51 @@ void invalidate_catalog() {
 }
 
 std::string unknown_tool_error(std::string_view name) {
-    std::string msg = "unknown tool: " + std::string{name}
-        + ". This tool is not part of xibe's toolset — if a proxy or "
-          "gateway advertised it, call it through that channel, not here. "
-          "Available tools:";
-    for (const auto& td : *wire_tools()) {
+    // The closest real name (a typo, a guessed verb) helps more than a wall of
+    // every tool name; the full list only when nothing is close.
+    auto dist = [](std::string_view a, std::string_view b) {
+        std::vector<std::size_t> prev(b.size() + 1), cur(b.size() + 1);
+        for (std::size_t j = 0; j <= b.size(); ++j) prev[j] = j;
+        for (std::size_t i = 1; i <= a.size(); ++i) {
+            cur[0] = i;
+            for (std::size_t j = 1; j <= b.size(); ++j)
+                cur[j] = std::min({prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] == b[j - 1] ? 0u : 1u)});
+            std::swap(prev, cur);
+        }
+        return prev[b.size()];
+    };
+    const auto catalog = wire_tools();
+    const auto& tools = *catalog;
+    std::string best;
+    std::size_t best_d = std::max<std::size_t>(3, name.size() / 4) + 1;
+    for (const auto& td : tools) {
+        auto d = dist(name, td.name.value);
+        if (d < best_d) { best_d = d; best = td.name.value; }
+    }
+    std::string msg = "unknown tool: " + std::string{name} + ".";
+    if (!best.empty()) return msg + " Did you mean " + best + "?";
+    // an MCP-shaped name: say which server tools do exist
+    if (name.starts_with("mcp__")) {
+        auto rest = name.substr(5);
+        auto server = rest.substr(0, rest.find("__"));
+        std::string prefix = "mcp__" + std::string{server} + "__";
+        std::string have;
+        int n = 0;
+        for (const auto& td : tools)
+            if (td.name.value.starts_with(prefix) && n++ < 40) have += (have.empty() ? "" : ", ") + td.name.value.substr(prefix.size());
+        if (!have.empty()) return msg + " The " + std::string{server} + " server has: " + have + ".";
+        return msg + " No MCP server named " + std::string{server} + " is connected.";
+    }
+    msg += " This tool is not part of xibe's toolset — if a proxy or "
+           "gateway advertised it, call it through that channel, not here. "
+           "Available tools:";
+    for (const auto& td : tools) {
         msg += ' ';
         msg += td.name.value;
         msg += ',';
     }
     if (msg.back() == ',') msg.pop_back();
-    msg += '.';
-    return msg;
+    return msg + '.';
 }
 
 Found find(std::string_view name) {

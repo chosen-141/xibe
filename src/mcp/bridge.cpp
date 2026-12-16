@@ -46,6 +46,7 @@
 #include "xibe/util/home_dir.hpp"
 #include "xibe/util/user_root.hpp"
 #include "xibe/util/background.hpp"
+#include "xibe/util/base64.hpp"
 
 #include <maya/runtime.hpp>
 #include <mcp/cap/cap.hpp>
@@ -594,11 +595,19 @@ std::string render_result(const ::mcp::cap::Result& r) {
     }
 
     // Structured output (MCP structuredContent) — a typed payload alongside
-    // the human text. Emit it as a fenced JSON block so the model can parse it.
-    if (r.structured.is_object() && !r.structured.empty()) {
-        if (!out.empty() && out.back() != '\n') out += '\n';
-        out += "```json\n" + r.structured.dump(2) + "\n```\n";
-    } else if (!r.structured.is_object() && !r.structured.is_null()) {
+    // the human text. The spec has servers mirror it as a JSON text block, so
+    // when the text already parses to the same value it's said once, not
+    // twice (that doubled every result and buried cards in braces).
+    auto same_as_text = [&]() {
+        auto t = tools::util::to_valid_utf8(r.text);
+        auto a = t.find_first_not_of(" \t\r\n");
+        if (a == std::string::npos || (t[a] != '{' && t[a] != '[')) return false;
+        auto parsed = json::parse(t, nullptr, false);
+        return !parsed.is_discarded() && parsed == r.structured;
+    };
+    const bool has_structured = (r.structured.is_object() && !r.structured.empty()) ||
+                                (!r.structured.is_object() && !r.structured.is_null());
+    if (has_structured && !same_as_text()) {
         if (!out.empty() && out.back() != '\n') out += '\n';
         out += "```json\n" + r.structured.dump(2) + "\n```\n";
     }
@@ -610,6 +619,29 @@ std::string render_result(const ::mcp::cap::Result& r) {
     // next turn — poisoning the whole session, not just this call).
     return tools::util::to_valid_utf8(
         tools::util::strip_terminal_controls(out));
+}
+
+// The image content blocks of a result, decoded, for a vision model. Bounded
+// (an external server can send anything): known raster types only, at most 8
+// images and 8 MiB each; anything else stays a note in the text.
+std::vector<ImageContent> result_images(const ::mcp::cap::Result& r) {
+    std::vector<ImageContent> out;
+    if (!r.raw.is_array()) return out;
+    constexpr std::size_t kMaxImages = 8, kMaxBytes = 8u << 20;
+    for (const auto& b : r.raw) {
+        if (out.size() >= kMaxImages) break;
+        if (!b.is_object() || b.value("type", std::string{}) != "image") continue;
+        auto mime = b.value("mimeType", std::string{});
+        if (mime != "image/png" && mime != "image/jpeg" && mime != "image/gif" && mime != "image/webp") continue;
+        auto it = b.find("data");
+        if (it == b.end() || !it->is_string()) continue;
+        const auto& enc = it->get_ref<const std::string&>();
+        if (enc.size() / 4 * 3 > kMaxBytes) continue;
+        auto bytes = util::base64_decode(enc);
+        if (bytes.empty()) continue;
+        out.push_back(ImageContent{std::move(mime), std::move(bytes)});
+    }
+    return out;
 }
 
 std::string canonical_mcp_name(std::string_view exposed) {
@@ -771,7 +803,11 @@ tools::ToolDef make_tool(PoolHandle pool, const ::mcp::Tool& t,
                                          tools::util::strip_terminal_controls(r.text))));
             std::string text = render_result(r);
             if (text.empty()) text = "(no output)";
-            return tools::ToolOutput{spill_if_large(std::move(text), static_cast<std::size_t>(limit), exposed), std::nullopt};
+            tools::ToolOutput out{spill_if_large(std::move(text), static_cast<std::size_t>(limit), exposed), std::nullopt};
+            // image blocks (a rendered page, a screenshot, a chart) go to the
+            // model as images, not just the "[image ...]" note in the text
+            out.images = result_images(r);
+            return out;
         } catch (const std::exception& e) {
             return std::unexpected(tools::ToolError::subprocess(
                 std::string{"MCP call failed: "} + e.what()));
@@ -1129,6 +1165,13 @@ std::vector<tools::ToolDef> passthrough_tools() {
     return out;
 }
 
+// name -> mutates, read by the timeline to label cards. Not a trust input.
+using MutatesMap = std::unordered_map<std::string, bool>;
+maya::published<const MutatesMap>& g_mutates() {
+    static auto* m = new maya::published<const MutatesMap>;
+    return *m;
+}
+
 std::vector<tools::ToolDef> project_tools(PoolHandle pool) {
     std::vector<tools::ToolDef> out;
     bool any_resources = false, any_prompts = false;
@@ -1161,19 +1204,25 @@ std::vector<tools::ToolDef> project_tools(PoolHandle pool) {
         auto listed = pool->registry.tools();
         std::sort(listed.begin(), listed.end(),
                   [](const ::mcp::Tool& a, const ::mcp::Tool& b) { return a.name < b.name; });
+        auto mutates = std::make_shared<MutatesMap>();
         for (auto& t : listed) {
             const auto origin = mcp_origin_id(t.name);
+            const bool ro = t.annotations.has_value() && t.annotations->readOnlyHint.has_value() &&
+                            *t.annotations->readOnlyHint;
             if (!tool_enabled(pool, t.name, live_excl)) continue;
             const auto policy_it = pool->policies.find(origin);
             const ServerPolicy fallback;
             const auto& policy = policy_it == pool->policies.end()
                 ? fallback : policy_it->second;
             auto def = make_tool(pool, t, policy, taken);
+            // Keyed by the name the card shows, which a clash may have suffixed.
+            mutates->emplace(def.name.value, !ro);
             if (auto lp = live_pins.find(origin);
                 lp != live_pins.end() && lp->second.contains(mcp_bare_name(t.name)))
                 def.always_expose = true;
             out.push_back(std::move(def));
         }
+        g_mutates().publish(std::shared_ptr<const MutatesMap>(std::move(mutates)));
         any_resources = !pool->registry.resources().empty() ||
                         !pool->registry.resource_templates().empty();
         any_prompts   = !pool->registry.prompts().empty();
@@ -1548,6 +1597,13 @@ unsigned long mcp_generation() noexcept {
     auto pool = current_pool();
     if (!pool) return 0;
     return pool->generation.load(std::memory_order_relaxed);
+}
+
+std::optional<bool> mcp_tool_mutates(std::string_view name) noexcept {
+    auto m = g_mutates().current();
+    if (!m) return std::nullopt;
+    if (auto it = m->find(std::string{name}); it != m->end()) return it->second;
+    return std::nullopt;
 }
 
 void mcp_bump_generation() noexcept {

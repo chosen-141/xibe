@@ -3277,7 +3277,7 @@ public:
                         // ones fade in batches (wire::plan_results).
                         std::string capped = provider::wire::cap_tool_result(
                             res->text, provider::wire::kToolResultFullBudget);
-                        tc.status = ToolUse::Done{now, now, std::move(capped)};
+                        tc.status = ToolUse::Done{now, now, std::move(capped), std::move(res->images)};
                         settle_feed_line(log, tc, "\xe2\x9c\x93", feed_duration(t_ms));
                         settle_child(&children, tc, true, tc.output(), t_ms);
                         // Identical SUCCEEDING call: nudge at 3 (the usual

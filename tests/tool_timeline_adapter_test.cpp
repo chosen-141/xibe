@@ -128,8 +128,70 @@ TEST_CASE("tool timeline adapter") {
           "an MCP tool is named by its tool, then its server");
     check(U::tool_timeline_detail(make_tool("mcp__github__search_issues",
               A::ToolUse::Running{}, {{"q", "crash on start"}}))
-              == "q crash on start",
-          "an MCP tool with no description shows its args");
+              == "crash on start",
+          "an MCP tool with no description shows what it was asked");
+
+    // MCP tools without display_description: a header made from the
+    // arguments, never a bare ellipsis.
+    check(U::tool_timeline_detail(make_tool("mcp__docx__help", A::ToolUse::Running{},
+              {{"topic", "insert_table, format_text"}})) == "insert_table, format_text",
+          "MCP header shows the lead argument");
+    {
+        auto d = U::tool_timeline_detail(make_tool("mcp__docx__set_cell", A::ToolUse::Done{{}, {}, "{}"},
+            {{"doc", "doc1"}, {"table", 2}, {"row", 3}, {"col", 1}, {"text", "Total"}}));
+        // lead value first, then two short key: values (handles like doc dropped)
+        check(d.starts_with("Total \xc2\xb7 ") && d.find("doc1") == std::string::npos &&
+                  d.find(": ") != std::string::npos,
+              "MCP header: text first, then short key: value, handles dropped");
+    }
+    check(U::tool_timeline_detail(make_tool("mcp__docx__run_tool", A::ToolUse::Running{},
+              {{"tool", "insert_caption"}, {"arguments", {{"doc", "doc1"}, {"text", "Sales chart"}}}}))
+              == "insert_caption \xc2\xb7 Sales chart",
+          "run_tool-style wrappers show the inner tool and its argument");
+    {
+        auto d = U::tool_timeline_detail(make_tool("mcp__img__upload", A::ToolUse::Running{},
+            {{"data_base64", std::string(4000, 'A')}, {"name", "logo.png"}}));
+        check(d == "logo.png", "MCP header skips blobs");
+    }
+    {
+        auto t = make_tool("mcp__docx__help", A::ToolUse::Running{});
+        t.args = nlohmann::json::object();
+        t.args_streaming = R"({"topic": "tables)";
+        check(U::tool_timeline_detail(t) == "tables", "MCP header goes live while the args stream");
+    }
+    check(U::tool_timeline_detail(make_tool("mcp__x__noargs", A::ToolUse::Done{{}, {}, "ok"})).empty(),
+          "no args, no detail (the caller shows its state word)");
+    {
+        auto d = U::tool_timeline_detail(make_tool("mcp__docx__insert_paragraph", A::ToolUse::Running{},
+            {{"doc", "doc1"}, {"text", "Hello"}, {"paragraph_format", {{"alignment", "center"}}}, {"style", "Title"}}));
+        check(d.find("alignment: center") != std::string::npos && d.find('{') == std::string::npos,
+              "object arguments show their own key: value pairs, not JSON");
+        auto s = U::tool_timeline_detail(make_tool("mcp__docx__set_page_setup", A::ToolUse::Running{},
+            {{"doc", "doc1"}, {"setup", R"({"orientation": "landscape", "paper": "a4"})"}}));
+        check(s.find("orientation: landscape") != std::string::npos && s.find("paper: a4") != std::string::npos,
+              "an object sent as a JSON string reads the same");
+    }
+    check(U::tool_category_label("mcp__nobody__thing") == "inspect",
+          "an MCP tool no server reports stays inspect");
+    check(U::tool_timeline_detail(make_tool("mcp__docx__read_document", A::ToolUse::Done{{}, {}, "{}"},
+              {{"doc", "doc1"}})) == "doc1",
+          "only a handle: show it rather than an ellipsis");
+    check(U::tool_timeline_detail(make_tool("mcp__docx__open_document", A::ToolUse::Running{},
+              {{"path", "/srv/x/report.docx"}})).find("report.docx") != std::string::npos,
+          "paths show through pretty_path");
+    {
+        auto body = U::tool_body_preview_config(make_tool("mcp__docx__read_table",
+            A::ToolUse::Done{{}, {}, R"({"columns": 2, "rows": [["a","b"],["c","d"]], "style": "TableGrid"})"}));
+        check(visible(body) && body.text.find('{') == std::string::npos && body.text.find("style: TableGrid") != std::string::npos,
+              "JSON results read as key: value lines");
+        auto list = U::tool_body_preview_config(make_tool("mcp__docx__list_comments",
+            A::ToolUse::Done{{}, {}, R"([{"id": "0", "author": "Ana", "text": "check this"}])"}));
+        check(list.text == "\xe2\x80\xa2 author: Ana \xc2\xb7 id: 0 \xc2\xb7 text: check this",
+              "a list of objects is one line each");
+        auto plain = U::tool_body_preview_config(make_tool("mcp__docx__help",
+            A::ToolUse::Done{{}, {}, "plain words\nsecond line"}));
+        check(plain.text == "plain words\nsecond line", "plain text results are left alone");
+    }
 
     auto invisible_live = make_tool("mcp__example__silent", A::ToolUse::Running{},
                                     {{"display_description", "Silent MCP wait"}});

@@ -13,8 +13,17 @@
 #include "xibe/tool/util/utf8.hpp"
 #include "xibe/domain/ui_live.hpp"   // path_roots, project agents
 #include "xibe/runtime/view/look.hpp"
+#include "xibe/mcp/client.hpp"        // mcp_tool_mutates
 
 namespace xibe::ui {
+
+namespace {
+// An MCP tool that changes things (no readOnlyHint) groups with edits.
+bool mcp_mutating(const std::string& n) {
+    if (!n.starts_with("mcp__")) return false;
+    return mcp::mcp_tool_mutates(n).value_or(false);
+}
+} // namespace
 
 // ── Display ─────────────────────────────────────────────────────────────
 
@@ -128,7 +137,8 @@ std::string tool_display_name(const std::string& n) {
 maya::look::ink::ToolCat tool_category(const std::string& n) {
     using C = maya::look::ink::ToolCat;
     if (n == "edit" || n == "write" || n == "move" || n == "remove"
-        || n == "apply_patch" || n == "replace" || n == "rewrite_structural")
+        || n == "apply_patch" || n == "replace" || n == "rewrite_structural"
+        || mcp_mutating(n))
         return C::Mutate;
     if (n == "bash" || n == "shell" || n == "diagnostics" || n == "test"
         || n.rfind("process_", 0) == 0)
@@ -146,7 +156,8 @@ maya::Color tool_category_color(const std::string& n) {
 
 std::string_view tool_category_label(const std::string& n) {
     if (n == "edit" || n == "write" || n == "move" || n == "remove"
-        || n == "apply_patch" || n == "replace" || n == "rewrite_structural")
+        || n == "apply_patch" || n == "replace" || n == "rewrite_structural"
+        || mcp_mutating(n))
         return "mutate";
     if (n == "bash" || n == "shell" || n == "diagnostics" || n == "test"
         || n.rfind("process_", 0) == 0)
@@ -352,6 +363,123 @@ static std::string tool_failure_reason(const ToolUse& tc) {
     std::string first{out.substr(0, out.find('\n'))};
     if (first.size() > 48) first = first.substr(0, 47) + ui::mark::ellipsis;
     return first;
+}
+
+// For a tool with no dedicated header (any MCP tool): what the model asked
+// for, from its arguments, the way Claude Code prints `tool(key: value)`.
+// Content first (a query, a text, a path), then the rest as key: value, with
+// noise dropped (session handles, flags, base64 blobs, nested objects).
+// Streaming-aware: before the args parse, the first string value that has
+// arrived on the wire is shown.
+static std::string summarize_args(const ToolUse& tc) {
+    constexpr std::size_t kMax = 80;
+    auto clip = [](std::string s, std::size_t max) {
+        for (auto& c : s) if (c == '\n' || c == '\r' || c == '\t') c = ' ';
+        if (s.size() > max) {
+            s.resize(tools::util::safe_utf8_cut(s, max));
+            s += ui::mark::ellipsis;
+        }
+        return s;
+    };
+    // keys whose value says what the call is about, best first
+    static constexpr const char* kLead[] = {
+        "query", "topic", "text", "prompt", "q", "pattern", "search", "url", "uri",
+        "path", "file", "file_path", "filename", "name", "title", "command", "code",
+        "equation", "tool", "match", "find", "target", "selector", "message", "subject"};
+    // handles and plumbing that don't tell the user anything
+    auto noise = [](std::string_view k) {
+        return k == "doc" || k == "session" || k == "session_id" || k == "id" || k == "handle" ||
+               k == "author" || k == "track" || k == "display_description" || k == "cursor" ||
+               k == "data_base64" || k == "data" || k == "content_base64" || k == "arguments";
+    };
+    auto scalar = [&](const nlohmann::json& v) -> std::string {
+        if (v.is_string()) {
+            auto s = v.get<std::string>();
+            if (s.size() > 512 && s.find(' ') == std::string::npos) return {};  // a blob, not prose
+            return s;
+        }
+        if (v.is_number_integer()) return std::to_string(v.get<long long>());
+        if (v.is_number()) return v.dump();
+        if (v.is_boolean()) return {};
+        if (v.is_array() && !v.empty() && v.size() <= 4) {
+            std::string s;
+            for (auto& e : v) {
+                if (!e.is_string() && !e.is_number()) return {};
+                s += (s.empty() ? "" : ", ") + (e.is_string() ? e.get<std::string>() : e.dump());
+            }
+            return s;
+        }
+        return {};
+    };
+    if (!tc.args.is_object() || tc.args.empty()) {
+        // nothing parsed yet: the first string value already on the wire
+        for (auto k : kLead)
+            if (auto s = pick_streaming_string(tc.args_streaming, k); !s.empty()) return clip(s, kMax);
+        return {};
+    }
+    std::string lead, lead_key;
+    for (auto k : kLead) {
+        auto it = tc.args.find(k);
+        if (it == tc.args.end()) continue;
+        if (auto s = scalar(*it); !s.empty()) { lead = s; lead_key = k; break; }
+    }
+    // a path reads better as the file name (and the folder only if short)
+    auto pretty = [&](std::string s) {
+        if (s.find('/') == std::string::npos && s.find('\\') == std::string::npos) return s;
+        auto pp = pretty_path(s);
+        return pp.empty() ? s : pp;
+    };
+    if (lead_key == "path" || lead_key == "file" || lead_key == "file_path" || lead_key == "filename" ||
+        lead_key == "uri")
+        lead = pretty(lead);
+    // run_tool-style wrappers: show the inner tool's own lead argument too
+    std::string out = lead.empty() ? std::string{} : clip(lead, kMax);
+    if (lead_key == "tool") {
+        if (auto it = tc.args.find("arguments"); it != tc.args.end() && it->is_object()) {
+            ToolUse inner;
+            inner.args = *it;
+            if (auto s = summarize_args(inner); !s.empty()) out += ui::mark::sep + s;
+        }
+        return out;
+    }
+    // then a few more short key: value pairs, so "table 2 · row: 3" reads.
+    // An object argument (setup, paragraph_format) shows its own pairs, and
+    // so does one the model sent as a JSON string.
+    auto as_object = [](const nlohmann::json& v) -> nlohmann::json {
+        if (v.is_object()) return v;
+        if (v.is_string()) {
+            const auto& s = v.get_ref<const std::string&>();
+            if (s.size() < 2 || s.front() != '{') return nullptr;
+            auto j = nlohmann::json::parse(s, nullptr, false);
+            if (j.is_object()) return j;
+        }
+        return nullptr;
+    };
+    int extra = 0;
+    bool full = false;
+    auto add_pair = [&](const std::string& k, const std::string& s) {
+        if (full || s.empty() || s.size() > 40) return;
+        std::string part = k + ": " + s;
+        if (extra >= 3 || out.size() + part.size() + 3 > kMax + 20) { full = true; return; }
+        if (!out.empty()) out += ui::mark::sep;
+        out += part;
+        extra++;
+    };
+    for (auto& [k, v] : tc.args.items()) {
+        if (k == lead_key || noise(k)) continue;
+        if (auto o = as_object(v); o.is_object()) {
+            for (auto& [ik, iv] : o.items()) add_pair(ik, scalar(iv));
+            continue;
+        }
+        add_pair(k, scalar(v));
+    }
+    // Nothing to say but which document/session: say that rather than "…"
+    // (read_document {doc}). A path-like handle shows as its file name.
+    if (out.empty())
+        for (auto k : {"doc", "document", "session", "handle", "id"})
+            if (auto it = tc.args.find(k); it != tc.args.end())
+                if (auto s = scalar(*it); !s.empty()) return clip(pretty(s), kMax);
+    return out;
 }
 
 // The per-tool detail body (success-shaped). tool_timeline_detail wraps this
@@ -991,23 +1119,10 @@ static std::string tool_timeline_detail_base(const ToolUse& tc) {
                                                  : sym + "  in  " + path_pp;
     }
     if (auto d = safe_arg(tc.args, "display_description"); !d.empty()) return d;
-    // A tool with no description (most MCP tools): show its first few
-    // short string args as `key value`, so the header still says what ran.
-    std::string detail;
-    if (tc.args.is_object()) {
-        int shown = 0;
-        for (auto it = tc.args.begin(); it != tc.args.end() && shown < 3; ++it) {
-            if (!it->is_string() && !it->is_number() && !it->is_boolean()) continue;
-            std::string v = it->is_string() ? it->get<std::string>() : it->dump();
-            if (v.empty()) continue;
-            if (auto nl = v.find('\n'); nl != std::string::npos) v = v.substr(0, nl) + std::string{" "} + ui::mark::ellipsis;
-            if (v.size() > 40) { v.resize(39); v += ui::mark::ellipsis; }
-            if (!detail.empty()) detail += ui::mark::gap_sep;
-            detail += it.key() + " " + v;
-            ++shown;
-        }
-    }
-    return detail;
+    if (auto d = safe_arg(tc.args, "description"); !d.empty()) return d;
+    // A tool with no description (most MCP tools): what it was asked to do,
+    // from its arguments.
+    return summarize_args(tc);
 }
 
 // Public entry: the success-shaped detail plus, for a Failed tool, a uniform
