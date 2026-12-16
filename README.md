@@ -1,7 +1,8 @@
 # xibe
 
 **An agent harness for your terminal.** Ready to type in 47 ms, 21 MB of memory while idle.<br>
-One small native binary. Use the Claude, ChatGPT or Copilot plan you already pay for, or any model, even local.
+One small native binary. Use the Claude, ChatGPT or Copilot plan you already pay for, or any model, even local.<br>
+<sub>Pronounced X-I-B-E.</sub>
 
 <p>
   <a href="https://github.com/xibe-ai/xibe/releases/latest"><img src="https://img.shields.io/github/v/release/xibe-ai/xibe?style=flat-square&color=blue" alt="Release" /></a>

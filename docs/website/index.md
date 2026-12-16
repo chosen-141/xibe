@@ -6,7 +6,7 @@ nav_order: 10
 slug: ""
 ---
 
-xibe is a coding agent for your terminal. You tell it what you want, and it reads your code, edits files and runs commands to get it done. You see every step, and you can undo any change.
+xibe (pronounced X-I-B-E) is a coding agent for your terminal. You tell it what you want, and it reads your code, edits files and runs commands to get it done. You see every step, and you can undo any change.
 
 It's one small program. No Node, no Python, nothing else to install. It works with the model you already pay for: Claude, ChatGPT, GitHub Copilot, Kimi, any API key, or a free local model.
 

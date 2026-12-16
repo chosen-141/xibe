@@ -8,6 +8,10 @@ slug: faq
 
 Quick answers to the questions people ask most.
 
+## How do you pronounce xibe?
+
+X-I-B-E, one letter at a time.
+
 ## Does it work with my Claude Pro/Max subscription?
 
 Yes. You can sign in with OAuth on your Pro/Max plan, with no extra billing. Most people use an API key or a local Ollama model instead, since xibe works with any model. See [Authentication](/docs/authentication).
