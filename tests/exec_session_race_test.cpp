@@ -34,11 +34,14 @@
 namespace xibe::tools::util::sandbox {
 Backend detected_backend() noexcept { return Backend::None; }
 bool is_active() noexcept { return false; }
+std::shared_ptr<const sandbox_cfg::Config> config_snapshot() noexcept {
+    return std::make_shared<const sandbox_cfg::Config>();   // unreachable: is_active() is false
+}
 claybin_backend::SpawnResult spawn_in_sandbox(const std::vector<std::string>&, std::string_view,
                                               int, const std::vector<std::string>&,
                                               const handoff::TrustedSnapshot*,
                                               const std::vector<std::pair<std::string, std::string>>&,
-                                              int /*err_fd*/, int /*in_fd*/) {
+                                              int /*err_fd*/, int /*in_fd*/, int /*extra_fd*/) {
     return {};
 }
 #if MAYA_OS_APPLE
