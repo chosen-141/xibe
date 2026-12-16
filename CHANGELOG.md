@@ -4,6 +4,8 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
 
 ## [Unreleased]
 
+## [0.9.81] - 2026-12-16
+
 ### Added
 - **Subagents are xibe inside xibe (#156).** [[Ctrl+D]] lists every
   subagent this session started, as a tree, with what each is doing right
