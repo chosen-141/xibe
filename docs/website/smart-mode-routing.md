@@ -54,7 +54,7 @@ If you start xibe with an explicit `--model`, that model is honoured.
 
 ### Then the cache gets a say
 
-The tier picks a role; before the turn moves *down* to a cheaper model, Smart Mode prices it. It knows which models hold this conversation in their prompt cache, how much and since when (a cache lapses after 5 minutes idle), and it forecasts the turn from this session's own turns at that tier: how many requests, how much each adds, how long each reply is. If a stronger model is warm and the turn costs no more there, the turn stays on it, with the effort the tier asked for. Otherwise it moves, and the card shows the estimate against your main model. A turn keeps its route for every tool round, so a turn never pays to cache the conversation twice. Without published prices for both models the rating alone decides, as before.
+The tier picks a role; before the turn moves *down* to a cheaper model, Smart Mode prices it. It knows which models hold this conversation in their prompt cache, how much and since when (a cache lapses after 5 minutes idle), and it forecasts the turn from this session's own turns at that tier: how many requests, how much each adds, how long each reply is. If a stronger model is warm and the turn costs no more there, the turn stays on it, with the effort the tier asked for. Otherwise it moves, and the card shows the estimate against your main model. A turn keeps its route for every tool round, so a turn never pays to cache the conversation twice. The one exception: a cheaper model that keeps failing hands the rest of its turn to your main model. Without published prices for both models the rating alone decides, as before.
 
 ## Complexity-scaled effort
 

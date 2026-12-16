@@ -217,6 +217,53 @@ TEST_CASE("smart routing: a turn keeps its route for every tool round") {
     CHECK(again.user_msg == first.user_msg);
 }
 
+TEST_CASE("smart routing: a cheap model that keeps failing hands the turn to the main model") {
+    Model m = session_with("yes");
+    const auto first = app::cmd::resolve_turn_routing(m);
+    REQUIRE(first.model == "claude-haiku-5-5");
+    m.s.smart_turn.user_msg = first.user_msg;
+    m.s.smart_turn.model = first.model;
+    m.s.smart_turn.effort = first.effort;
+    m.s.smart_turn.role = first.role;
+    m.s.smart_turn.tier = first.cx.tier;
+    m.s.smart_turn.requests = 3;
+
+    auto call = [](int n, ToolUse::Status st) {
+        ToolUse tc;
+        tc.id = ToolCallId{"c" + std::to_string(n)};
+        tc.name = ToolName{"edit"};
+        tc.args = nlohmann::json{{"path", "a.cpp"}, {"n", n}};
+        tc.status = std::move(st);
+        return tc;
+    };
+    Message a;
+    a.role = Role::Assistant;
+    a.tool_calls.push_back(call(1, ToolUse::Done{{}, {}, "ok"}));
+    a.tool_calls.push_back(call(2, ToolUse::Failed{{}, {}, "old_text not found"}));
+    a.tool_calls.push_back(call(3, ToolUse::Rejected{}));   // yours, not its failure
+    a.tool_calls.push_back(call(4, ToolUse::Failed{{}, {}, "old_text not found"}));
+    m.d.current.messages.push_back(a);
+    // Two failures in a row: still working.
+    CHECK(app::cmd::resolve_turn_routing(m).model == "claude-haiku-5-5");
+
+    m.d.current.messages.back().tool_calls.push_back(
+        call(5, ToolUse::Failed{{}, {}, "old_text not found"}));
+    const auto r = app::cmd::resolve_turn_routing(m);
+    CHECK(r.model == "claude-opus-5-5");
+    CHECK(r.role == sm::ModelRole::Strategic);
+    CHECK(r.handed_up == "3 tool calls failed in a row");
+    CHECK(r.cost_note == "moved to claude-opus-5-5: 3 tool calls failed in a row");
+
+    // Once moved, it stays moved and doesn't re-decide.
+    m.s.smart_turn.handed_from = "claude-haiku-5-5";
+    m.s.smart_turn.model = r.model;
+    m.s.smart_turn.role = r.role;
+    const auto after = app::cmd::resolve_turn_routing(m);
+    CHECK(after.model == "claude-opus-5-5");
+    CHECK(after.handed_up.empty());
+    CHECK(after.cx.tier == sm::Complexity::Complex);
+}
+
 TEST_CASE("smart routing: the warm table keeps the newest models and expires") {
     StreamState s;
     const auto t0 = std::chrono::steady_clock::time_point{} + std::chrono::hours{1};
@@ -272,4 +319,32 @@ TEST_CASE("modelsdev parse: prices, with the first long-context tier") {
     CHECK(near(odd->base.input, 0.0));
     CHECK(near(odd->base.output, 3.0));
     CHECK(odd->base.cache_read < 0.0);
+}
+
+TEST_CASE("a cheap turn that keeps failing moves up; one that is working stays") {
+    using smart::TurnProgress;
+    const smart::TurnShape simple = smart::default_shape(smart::Complexity::Simple);
+    // A failed call now and then is normal work.
+    CHECK(smart::needs_main_model(TurnProgress{.requests = 5, .calls = 6, .failed = 2,
+                                               .fail_streak = 1}, simple).empty());
+    // Three failures in a row is a model that has lost the thread.
+    CHECK(smart::needs_main_model(TurnProgress{.requests = 4, .calls = 4, .failed = 3,
+                                               .fail_streak = 3}, simple)
+          == "3 tool calls failed in a row");
+    // Half of a long run failing, even with successes in between.
+    CHECK(smart::needs_main_model(TurnProgress{.requests = 8, .calls = 8, .failed = 4,
+                                               .fail_streak = 0}, simple)
+          == "4 of 8 tool calls failed");
+    CHECK(smart::needs_main_model(TurnProgress{.requests = 9, .calls = 9, .failed = 4}, simple)
+          .empty());
+    // Going in circles.
+    CHECK(smart::needs_main_model(TurnProgress{.requests = 5, .calls = 5, .repeats = 3}, simple)
+          == "repeated the same tool call 3 times");
+    // Far past what a turn at this tier takes.
+    CHECK(smart::needs_main_model(TurnProgress{.requests = 11, .calls = 10}, simple).empty());
+    CHECK(smart::needs_main_model(TurnProgress{.requests = 12, .calls = 11}, simple)
+          == "12 rounds where about 3 is usual");
+    // A tier that usually runs long gets a longer leash.
+    const smart::TurnShape complex = smart::default_shape(smart::Complexity::Complex);
+    CHECK(smart::needs_main_model(TurnProgress{.requests = 20, .calls = 19}, complex).empty());
 }

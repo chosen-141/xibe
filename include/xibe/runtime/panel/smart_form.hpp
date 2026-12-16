@@ -63,6 +63,7 @@ struct Inputs {
     double   spent_usd = 0.0;
     double   saved_usd = 0.0;
     int      priced_turns = 0;
+    int      handed_up = 0;      // turns moved to the main model mid-way
 
     // The persisted config the advanced rows are projected from. The registry
     // reads the VALUE, the range, the label, the help and the env-override

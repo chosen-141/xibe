@@ -54,6 +54,27 @@ RouteCost price_route(const RouteOption& stay, const RouteOption& go,
     return c;
 }
 
+std::string needs_main_model(const TurnProgress& p, const TurnShape& expected) {
+    // A strong model fails a call now and then (a stale old_text, a typo'd
+    // path); three in a row, or half of a long run, is a model that can't
+    // find its way through the task.
+    if (p.fail_streak >= 3)
+        return std::to_string(p.fail_streak) + " tool calls failed in a row";
+    if (p.failed >= 4 && p.failed * 2 >= p.calls)
+        return std::to_string(p.failed) + " of " + std::to_string(p.calls)
+             + " tool calls failed";
+    // Re-running a call it already made, with the same arguments, is a
+    // model going in circles.
+    if (p.repeats >= 3)
+        return "repeated the same tool call " + std::to_string(p.repeats) + " times";
+    // Far past what a turn like this takes: it was harder than it looked.
+    const int budget = std::max(12, 4 * std::max(1, expected.requests));
+    if (p.requests >= budget)
+        return std::to_string(p.requests) + " rounds where about "
+             + std::to_string(std::max(1, expected.requests)) + " is usual";
+    return {};
+}
+
 std::string format_usd(double usd) {
     char buf[32];
     if (usd < 0.001) return "<$0.001";

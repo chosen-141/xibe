@@ -77,6 +77,9 @@ struct TurnRouting {
     // turn's saving is measured against when it ends.
     std::string             baseline;
     int                     baseline_warm = 0;
+    // Set on the request where a struggling cheaper model hands the rest
+    // of its turn to your main model: why ("3 tool calls failed in a row").
+    std::string             handed_up;
 };
 
 // THE routing decision for the turn about to launch. Pure: reads the

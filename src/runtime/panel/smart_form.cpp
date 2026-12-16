@@ -40,7 +40,10 @@ form::Form build_form(const Inputs& in) {
           + (in.saved_usd >= 0.0
                  ? "\xe2\x89\x88" + smart::format_usd(in.saved_usd) + " saved"
                  : "\xe2\x89\x88" + smart::format_usd(-in.saved_usd) + " more")
-          + " vs the main model");
+          + " vs the main model"
+          + (in.handed_up == 0 ? std::string{}
+             : ", " + std::to_string(in.handed_up)
+               + (in.handed_up == 1 ? " turn" : " turns") + " moved up"));
 
     b.toggle(kFieldEnabled, "Smart Mode", in.enabled,
              "route by role instead of sending everything to one model");

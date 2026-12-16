@@ -54,6 +54,8 @@ Savings come from running routine work on cheaper models. Fast and flagship mode
 
 **Routing counts the prompt cache.** Each model caches the conversation separately, and on a long thread the cache is most of the bill. Sending a one-word "yes" from a warm 150k-token Opus thread to Sonnet would make Sonnet write all 150k into its own cache: about 12× what Opus pays to read them. So before a turn moves to a cheaper model, Smart Mode prices both sides at the models' published rates (from [models.dev](https://models.dev)): the turn on the warm model, and the turn on the cheaper one plus catching the warm model up afterwards. The turn goes wherever it costs less, and it never goes to a weaker model than the rating asked for. The routing card says what it chose and why (`kept claude-opus-5-5: 150k cached · ≈$0.081 vs $0.41 on claude-sonnet-5-5`). [[Ctrl+S]] shows what this thread's turns cost and what they saved against your main model. Prices are API list prices; on a subscription they show what your plan's usage is weighed by.
 
+**Cheap only counts if the work gets done.** A cheaper model that struggles mid-turn (three tool calls failing in a row, half of a long run failing, the same call repeated, or far more rounds than turns like it take) hands the rest of the turn to your main model, once, and a short follow-up then rates as complex. The status line says why, and [[Ctrl+S]] counts the turns that moved up.
+
 ## More detail
 
 - **[Roles & Routing](/docs/smart-mode-routing)**: auto-fill, effort tiers, the classifier, session correction.

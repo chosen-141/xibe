@@ -261,6 +261,7 @@ constexpr auto kPeekSettle = std::chrono::milliseconds{40};
     m.s.smart_spent_usd        = 0.0;
     m.s.smart_saved_usd        = 0.0;
     m.s.smart_priced_turns     = 0;
+    m.s.smart_handed_up        = 0;
     release_to_kernel();
     // Re-warm the active provider's TLS socket. The launch-time prewarm has
     // usually aged out of the pool by now — a user reads a reply, composes,
@@ -987,6 +988,7 @@ Cmd thread_list_update(Model& m, msg::ThreadListMsg tm) {
             m.s.smart_spent_usd        = 0.0;
             m.s.smart_saved_usd        = 0.0;
             m.s.smart_priced_turns     = 0;
+    m.s.smart_handed_up        = 0;
             // Timing probe for the synchronous portion of the load
             // (rehydrate + release_to_kernel) that still lives on the UI
             // thread. XIBE_LOG=perf=debug surfaces it.

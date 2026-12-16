@@ -858,7 +858,8 @@ struct StreamState {
     // The user turn in flight, from its first request to its last. Its route
     // is decided ONCE, when it starts: every tool round of the turn reuses
     // it, because switching model mid-turn throws away the cache the turn
-    // just paid to write. Its usage is summed request by request so the
+    // just paid to write. The one exception: a cheaper model that keeps
+    // failing hands the rest of the turn to your main model, once. Its usage is summed request by request so the
     // turn can be priced exactly when it ends.
     struct SmartTurn {
         std::string user_msg;          // Message::id of the prompt it answers
@@ -873,6 +874,12 @@ struct StreamState {
         int  first_prompt = 0, last_prompt = 0;
         long long input = 0, cache_read = 0, cache_write = 0, output = 0;
         long long open_output = 0;     // the request in flight's latest count
+        // When the cheaper model struggled and the rest of the turn moved
+        // to your main model: the model it started on, and the usage it
+        // ran up there (priced at that model's rates when the turn ends).
+        std::string handed_from;
+        std::string handed_why;
+        long long pre_input = 0, pre_cache_read = 0, pre_cache_write = 0, pre_output = 0;
         bool open = false;             // a request's usage is being summed
         bool settled = false;
         std::chrono::steady_clock::time_point started{};
@@ -883,6 +890,7 @@ struct StreamState {
     double smart_spent_usd = 0.0;
     double smart_saved_usd = 0.0;
     int    smart_priced_turns = 0;
+    int    smart_handed_up = 0;     // turns moved to the main model mid-way
     // Which summary shape the in-flight compaction is producing. Set at
     // CompactContext / fork kickoff, read by the wire builder to choose the
     // summarisation prompt. Defaults to Recoverable (the original behaviour).

@@ -104,6 +104,23 @@ struct RouteCost {
                                     const TurnShape& shape, int prompt,
                                     const ReturnTrip& back) noexcept;
 
+// How a turn on a cheaper model is going, read from its own tool rounds.
+struct TurnProgress {
+    int requests    = 0;   // requests the turn has made so far
+    int calls       = 0;   // tool calls it has made (ones you declined aside)
+    int failed      = 0;   // of which failed
+    int fail_streak = 0;   // failures in a row, newest last
+    int repeats     = 0;   // calls identical to an earlier one this turn
+};
+
+// Why the rest of a turn should move up to your main model, or "" to leave
+// it where it is. Cheap only counts if the work gets done: a small model
+// that keeps failing re-reads the whole prompt every round and still ends
+// without an answer, which costs more than the main model would have.
+// `expected` is what a turn at this tier usually takes.
+[[nodiscard]] std::string needs_main_model(const TurnProgress& p,
+                                           const TurnShape& expected);
+
 // "$0.42", "$0.031", "<$0.001": enough digits to compare two routes.
 [[nodiscard]] std::string format_usd(double usd);
 

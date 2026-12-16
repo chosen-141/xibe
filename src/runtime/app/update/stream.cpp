@@ -328,11 +328,20 @@ void settle_smart_turn(Model& m) {
     const std::string provider = active_provider_id(m);
     const auto price = catalog_price_for(t.model, provider);
     if (!price) return;
-    const double spent = smart::billed_cost(*price, t.first_prompt, t.input, t.cache_read,
-                                            t.cache_write, t.output);
+    double spent = smart::billed_cost(*price, t.first_prompt, t.input - t.pre_input,
+                                      t.cache_read - t.pre_cache_read,
+                                      t.cache_write - t.pre_cache_write,
+                                      t.output - t.pre_output);
+    if (!t.handed_from.empty()) {
+        // The rounds before it moved up ran on the cheaper model.
+        const auto first = catalog_price_for(t.handed_from, provider);
+        if (!first) return;
+        spent += smart::billed_cost(*first, t.first_prompt, t.pre_input, t.pre_cache_read,
+                                    t.pre_cache_write, t.pre_output);
+    }
     m.s.smart_spent_usd += spent;
     ++m.s.smart_priced_turns;
-    if (t.baseline.empty() || t.baseline == t.model) return;
+    if (t.baseline.empty() || (t.baseline == t.model && t.handed_from.empty())) return;
     const auto base = catalog_price_for(t.baseline, provider);
     if (!base) return;
     const smart::TurnShape actual{t.requests, static_cast<int>(growth),
@@ -340,8 +349,9 @@ void settle_smart_turn(Model& m) {
     const double would = smart::turn_cost(*base, actual, t.first_prompt, t.baseline_warm);
     m.s.smart_saved_usd += would - spent;
     AGT_LOG(Smart, Debug, "route.settled",
-            "model={} spent={:.4f} baseline={} would={:.4f} requests={}",
-            t.model, spent, t.baseline, would, t.requests);
+            "model={} spent={:.4f} baseline={} would={:.4f} requests={} handed_from={}",
+            t.model, spent, t.baseline, would, t.requests,
+            t.handed_from.empty() ? std::string_view{"-"} : std::string_view{t.handed_from});
 }
 
 Cmd finalize_turn(Model& m, StopReason stop_reason) {

@@ -766,6 +766,52 @@ void price_the_route(const Model& m, TurnRouting& r, const smart::RoleProfile& p
     }
 }
 
+// How the turn in flight is going, from the tool calls it has made since
+// the prompt at `from`. Calls you declined are not the model's failures.
+smart::TurnProgress turn_progress(const std::vector<Message>& msgs, std::size_t from) {
+    smart::TurnProgress p;
+    std::unordered_set<std::string> seen;
+    for (std::size_t i = from; i < msgs.size(); ++i) {
+        if (msgs[i].role != Role::Assistant) continue;
+        for (const auto& tc : msgs[i].tool_calls) {
+            if (!tc.is_terminal() || tc.is_rejected()) continue;
+            ++p.calls;
+            if (tc.is_failed()) { ++p.failed; ++p.fail_streak; }
+            else p.fail_streak = 0;
+            if (!seen.insert(tc.name.value + '\0' + tc.args_dump()).second) ++p.repeats;
+        }
+    }
+    return p;
+}
+
+// Cheap only counts if the work gets done. A turn routed below your main
+// model that keeps failing (smart::needs_main_model) hands its remaining
+// rounds to the main model, once: one cache write there is cheaper than a
+// small model re-reading the whole prompt every round and ending without
+// an answer.
+void hand_up_if_struggling(const Model& m, TurnRouting& r, std::size_t turn_from) {
+    const auto& t = m.s.smart_turn;
+    if (t.role == smart::ModelRole::Strategic || t.requests == 0) return;
+    const std::string provider = detail::active_provider_id(m);
+    const smart::RoleProfile main =
+        smart::resolve_role(smart::ModelRole::Strategic, m.d.model_id.value, m.d.effort,
+                            m.d.available_models, m.d.smart, provider);
+    if (main.model.empty() || main.cross_provider() || main.model == t.model) return;
+    smart::TurnProgress p = turn_progress(m.d.current.messages, turn_from);
+    p.requests = t.requests;
+    std::string why = smart::needs_main_model(p, turn_shape(m, t.tier));
+    if (why.empty()) return;
+    r.handed_up = why;
+    r.model     = main.model;
+    r.role      = smart::ModelRole::Strategic;
+    r.base      = main.effort;
+    r.cx.tier   = smart::Complexity::Complex;
+    r.effort    = smart::effort_for_score(main.effort, r.cx, resolved_caps(main.model),
+                                          m.s.smart_effort_bias, m.d.smart.deep_margin);
+    r.cost_note = "moved to " + main.model + ": " + why;
+    r.kept_warm = false;
+}
+
 } // namespace
 
 TurnRouting resolve_turn_routing(const Model& m) {
@@ -786,6 +832,7 @@ TurnRouting resolve_turn_routing(const Model& m) {
     std::string_view newest_user;
     std::string_view newest_id;
     std::size_t nu_attach_bytes = 0;
+    std::size_t nu_index = 0;
     int         nu_images = 0;
     for (auto it = m.d.current.messages.rbegin();
          it != m.d.current.messages.rend(); ++it)
@@ -793,6 +840,7 @@ TurnRouting resolve_turn_routing(const Model& m) {
             && !it->smart_routing && !it->fork_note) {
             newest_user = it->text;
             newest_id = it->id.value;
+            nu_index = static_cast<std::size_t>(m.d.current.messages.rend() - it) - 1;
             for (const auto& a : it->attachments) nu_attach_bytes += a.body.bytes().size();
             nu_images = static_cast<int>(it->images.size());
             break;
@@ -859,6 +907,14 @@ TurnRouting resolve_turn_routing(const Model& m) {
         r.cost_note = t.note;
         r.baseline  = t.baseline;
         r.baseline_warm = t.baseline_warm;
+        if (!t.handed_from.empty()) {
+            // It already moved up once: the turn proved hard, so a short
+            // follow-up ("go on") classifies against Complex, not the tier
+            // it was first mistaken for.
+            r.cx.tier = smart::Complexity::Complex;
+            return r;
+        }
+        hand_up_if_struggling(m, r, nu_index + 1);
         return r;
     }
     price_the_route(m, r, prof, newest_user.size() + nu_attach_bytes, nu_images);
@@ -1280,6 +1336,30 @@ Cmd launch_stream(Model& m) {
                     t.model, routing.kept_warm ? 1 : 0, routing.cost_note);
     }
 
+    // The cheaper model struggled: the rest of the turn runs on your main
+    // model. What it spent so far stays priced at its own rates.
+    std::string handed_notice;
+    if (!compacting && orchestrate && !routing.handed_up.empty()
+        && m.s.smart_turn.user_msg == routing.user_msg
+        && m.s.smart_turn.handed_from.empty()) {
+        auto& t = m.s.smart_turn;
+        t.handed_from     = t.model;
+        t.handed_why      = routing.handed_up;
+        t.pre_input       = t.input;
+        t.pre_cache_read  = t.cache_read;
+        t.pre_cache_write = t.cache_write;
+        t.pre_output      = t.output;
+        t.model  = routing.model;
+        t.effort = routing.effort;
+        t.role   = routing.role;
+        t.note   = routing.cost_note;
+        ++m.s.smart_handed_up;
+        handed_notice = "Smart Mode: " + t.handed_from + " " + routing.handed_up
+                      + ", moved to " + t.model;
+        AGT_LOG(Smart, Info, "route.handed_up", "from={} to={} why={} requests={}",
+                t.handed_from, t.model, routing.handed_up, t.requests);
+    }
+
     // Smart-channel telemetry. The `smart` log channel existed but NOTHING
     // wrote to it, so the only routing evidence in a debug file was whatever
     // the wire happened to dump — i.e. the Strategic turn only, with no way
@@ -1356,7 +1436,7 @@ Cmd launch_stream(Model& m) {
         tools::plan::Loaded loaded_tools;
     };
 
-    return cmd::io_task(
+    Cmd stream = cmd::io_task(
         [](Io io, const maya::unlocked& cap, maya::Sink<Msg> out, std::stop_token, TurnInputs in) {
         auto& thread                  = in.thread;
         const auto compacting         = in.compacting;
@@ -1784,6 +1864,10 @@ Cmd launch_stream(Model& m) {
             .loaded_tools            = compacting ? tools::plan::Loaded{}
                                                   : tools::plan::loaded_in(m.d.current),
         });
+    if (handed_notice.empty()) return stream;
+    return Cmd::batch(detail::set_status_toast(m, std::move(handed_notice),
+                                               std::chrono::seconds{8}),
+                      std::move(stream));
 }
 
 std::uint64_t next_tool_exec_seq() noexcept {

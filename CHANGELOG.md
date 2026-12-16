@@ -19,6 +19,13 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
   claude-sonnet-5-5`), and [[Ctrl+S]] shows what this thread's turns
   cost and saved against your main model. `xibe prompt` shows the model's
   price and what the prompt costs cold and from the cache.
+- **A cheaper model that struggles hands the turn to your main model.**
+  Cheap only counts if the work gets done. When a turn Smart Mode sent to
+  a cheaper model fails three tool calls in a row, fails half of a long
+  run, repeats the same call, or runs far longer than turns like it, the
+  rest of the turn runs on your main model (once per turn), and a short
+  follow-up rates as complex. The status line says why; [[Ctrl+S]] counts
+  the turns that moved up, and each leg is priced at its own model's rates.
 
 ### Fixed
 - A Smart Mode turn could change model between its own tool rounds (the
