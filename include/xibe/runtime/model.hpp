@@ -15,6 +15,7 @@
 #include <vector>
 
 #include <maya/core/scroll_state.hpp>
+#include <maya/widget/xibe/agent_window_scroll.hpp>
 #include <maya/element/element.hpp>
 #include <maya/render/scrollback_ledger.hpp>
 #include <maya/render/scrollback_replay.hpp>
@@ -822,6 +823,9 @@ struct Model {
             std::uint64_t            rev = 0;
             std::vector<std::string> queued;
             std::string              main_draft;
+            // Where its window is scrolled to; the window writes back what
+            // it measured at paint, so it is mutable like the pickers' scroll.
+            mutable maya::AgentWindowScroll scroll;
         };
         std::optional<AgentView> agent_view;
 

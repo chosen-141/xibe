@@ -3729,15 +3729,19 @@ Sub agent_view_sub(std::string id) {
     return Sub::stream("agents/view/" + id,
         [](const maya::unlocked& cap, maya::Sink<Msg> out, std::stop_token stop, std::string id) {
             constexpr auto kWindow = std::chrono::milliseconds{80};
-            std::uint64_t sent = static_cast<std::uint64_t>(-1);
+            // Never a real revision, so the first poll always answers.
+            std::uint64_t sent = static_cast<std::uint64_t>(-2);
             std::uint64_t seen = 0;
             bool live = true;
             while (!stop.stop_requested()) {
-                if (auto t = tools::agent_jobs::transcript(cap, id);
-                    t && (t->rev != sent || t->live != live)) {
+                // Copied only when it changed: a long run's transcript is
+                // big, and the registry's revision moves with every agent.
+                if (auto t = tools::agent_jobs::transcript_since(cap, id, sent, live)) {
                     sent = t->rev;
                     live = t->live;
+                    const bool gone = t->gone;
                     out.send(Msg{AgentTranscript{id, std::move(*t)}});
+                    if (gone) break;
                 }
                 seen = tools::agent_jobs::wait_past(cap, seen, std::chrono::milliseconds{500});
                 if (maya::delay_for(cap, stop, kWindow)) break;

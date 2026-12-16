@@ -181,12 +181,12 @@ The thinking reader ([[Ctrl+U]]) uses the same keys; [[Ctrl+U]] closes it.
 | Key | Action |
 |---|---|
 | [[↑]] / [[↓]] | Select an agent |
-| [[Enter]] | Go inside it: its conversation on screen, the composer talks to it |
+| [[Enter]] | Go inside it: its conversation in a window over the transcript, the composer talks to it |
 | [[b]] | Move the selected agent to the background, so the turn waiting on it carries on |
 | [[x]] | Stop the selected agent (press twice). Its report still arrives |
 | [[Esc]] or [[Ctrl+D]] | Close |
 
-Inside an agent, [[Enter]] sends your message to it (it reads it before its next step) and [[Esc]] steps back out one level.
+Inside an agent, [[Enter]] sends your message to it (it reads it before its next step), [[PgUp]] / [[PgDn]] scroll its window ([[Ctrl+Home]] / [[Ctrl+End]] to the oldest / newest) and [[Esc]] steps back out one level.
 
 ## Code blocks ([[Ctrl+G]])
 

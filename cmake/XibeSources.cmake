@@ -310,6 +310,7 @@ set(XIBE_RUNTIME_NOMAIN_SOURCES
     src/runtime/view/thread/welcome_screen.cpp
     src/runtime/view/thread/activity_indicator.cpp
     src/runtime/view/thread/conversation.cpp
+    src/runtime/view/shown.cpp
     src/runtime/view/thread/thread.cpp
     src/runtime/view/composer.cpp
     src/runtime/view/status_bar/title_chip.cpp

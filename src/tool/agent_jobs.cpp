@@ -12,6 +12,10 @@ struct Entry {
     std::stop_source      stop;
     std::vector<Message>  transcript;
     std::optional<Origin> origin;   // set_origin: the user may carry it on
+    // The reply streaming at the end of `transcript`, and what arrived for
+    // it since that snapshot (append_live).
+    bool                  last_is_live = false;
+    std::string           live_text, live_thinking;
 };
 
 struct Registry {
@@ -114,25 +118,71 @@ void set_transcript(const maya::unlocked& cap, const std::string& id, std::vecto
     reg().with(cap, [](Registry& r, std::string id, std::vector<Message> msgs) {
         auto it = r.by_id.find(id);
         if (it == r.by_id.end()) return;
-        it->second.transcript = std::move(msgs);
+        it->second.transcript   = std::move(msgs);
+        it->second.last_is_live = false;
+        it->second.live_text.clear();
+        it->second.live_thinking.clear();
         ++it->second.info.transcript_rev;
         touch(r, it->second);
     }, id, std::move(messages));
 }
 
-std::optional<Transcript> transcript(const maya::unlocked& cap, const std::string& id) {
-    return reg().read(cap, [](const Registry& r, std::string id) -> std::optional<Transcript> {
+void set_transcript_live(const maya::unlocked& cap, const std::string& id, std::vector<Message> messages) {
+    reg().with(cap, [](Registry& r, std::string id, std::vector<Message> msgs) {
         auto it = r.by_id.find(id);
-        if (it == r.by_id.end()) return std::nullopt;
+        if (it == r.by_id.end()) return;
+        it->second.last_is_live = !msgs.empty() && msgs.back().role == Role::Assistant;
+        it->second.transcript   = std::move(msgs);
+        it->second.live_text.clear();
+        it->second.live_thinking.clear();
+        ++it->second.info.transcript_rev;
+        touch(r, it->second);
+    }, id, std::move(messages));
+}
+
+void append_live(const maya::unlocked& cap, const std::string& id, std::string_view text,
+                 bool thinking) {
+    if (text.empty()) return;
+    reg().with(cap, [](Registry& r, std::string id, std::string text, bool thinking) {
+        auto it = r.by_id.find(id);
+        if (it == r.by_id.end() || !it->second.last_is_live) return;
+        (thinking ? it->second.live_thinking : it->second.live_text).append(text);
+        ++it->second.info.transcript_rev;
+        ++r.rev;   // wakes the view; the entry's own rev (its card) is unchanged
+    }, id, std::string{text}, thinking);
+}
+
+std::optional<Transcript> transcript(const maya::unlocked& cap, const std::string& id) {
+    return transcript_since(cap, id, static_cast<std::uint64_t>(-1), false);
+}
+
+std::optional<Transcript> transcript_since(const maya::unlocked& cap, const std::string& id,
+                                           std::uint64_t rev, bool live) {
+    return reg().read(cap, [](const Registry& r, std::string id, std::uint64_t rev,
+                              bool live) -> std::optional<Transcript> {
+        auto it = r.by_id.find(id);
+        if (it == r.by_id.end()) {
+            if (rev == static_cast<std::uint64_t>(-1)) return std::nullopt;
+            Transcript t;
+            t.rev  = rev;
+            t.gone = true;
+            return t;
+        }
+        const bool now_live = it->second.info.state == State::Running;
+        if (it->second.info.transcript_rev == rev && now_live == live) return std::nullopt;
         Transcript t;
         t.rev      = it->second.info.transcript_rev;
         t.messages = it->second.transcript;
-        t.live     = it->second.info.state == State::Running;
+        if (it->second.last_is_live && !t.messages.empty()) {
+            t.messages.back().streaming_text += it->second.live_text;
+            t.messages.back().thinking       += it->second.live_thinking;
+        }
+        t.live     = now_live;
         for (const auto& n : it->second.info.notes)
             if (!n.read)
                 t.queued.push_back(n.from == From::User ? n.text : "(from xibe) " + n.text);
         return t;
-    }, id);
+    }, id, rev, live);
 }
 
 void set_model(const maya::unlocked& cap, const std::string& id, std::string model) {
@@ -144,6 +194,15 @@ void set_model(const maya::unlocked& cap, const std::string& id, std::string mod
     }, id, std::move(model));
 }
 
+void set_usage(const maya::unlocked& cap, const std::string& id, Usage usage) {
+    reg().with(cap, [](Registry& r, std::string id, Usage u) {
+        Entry* e = running(r, id);
+        if (!e || e->info.usage == u) return;
+        e->info.usage = std::move(u);
+        touch(r, *e);
+    }, id, std::move(usage));
+}
+
 std::vector<Note> take_unread(const maya::unlocked& cap, const std::string& id) {
     return reg().with(cap, [](Registry& r, std::string id) {
         std::vector<Note> out;
@@ -151,7 +210,10 @@ std::vector<Note> take_unread(const maya::unlocked& cap, const std::string& id) 
         if (it == r.by_id.end()) return out;
         for (auto& n : it->second.info.notes)
             if (!n.read) { n.read = true; out.push_back(n); }
-        if (!out.empty()) touch(r, it->second);
+        if (!out.empty()) {
+            ++it->second.info.transcript_rev;   // its view drops them from "queued"
+            touch(r, it->second);
+        }
         return out;
     }, id);
 }
@@ -167,15 +229,24 @@ bool has_unread(const maya::unlocked& cap, const std::string& id) {
 }
 
 void finish(const maya::unlocked& cap, const std::string& id, State state, std::string report) {
-    reg().with(cap, [](Registry& r, std::string id, State state, std::string report) {
+    (void)finish_and_get(cap, id, state, std::move(report));
+}
+
+std::optional<Info> finish_and_get(const maya::unlocked& cap, const std::string& id,
+                                   State state, std::string report) {
+    return reg().with(cap, [](Registry& r, std::string id, State state,
+                              std::string report) -> std::optional<Info> {
         auto it = r.by_id.find(id);
-        if (it == r.by_id.end()) return;
+        if (it == r.by_id.end()) return std::nullopt;
         Entry& e = it->second;
         e.info.state  = state;
         e.info.ended  = std::chrono::steady_clock::now();
         e.info.report = std::move(report);
+        e.info.usage.streaming = false;
         touch(r, e);
+        std::optional<Info> out = e.info;
         evict_ended(r);
+        return out;
     }, id, state, std::move(report));
 }
 
@@ -185,6 +256,7 @@ Sent steer(const maya::unlocked& cap, const std::string& id, From from, std::str
         if (it == r.by_id.end()) return Sent::Unknown;
         if (it->second.info.state != State::Running) return Sent::Ended;
         it->second.info.notes.push_back(Note{from, std::move(text), false});
+        ++it->second.info.transcript_rev;   // its view shows it queued
         touch(r, it->second);
         return Sent::Ok;
     }, id, from, std::move(text));

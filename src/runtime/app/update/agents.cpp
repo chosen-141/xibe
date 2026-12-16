@@ -8,6 +8,7 @@
 #include "xibe/runtime/app/update/internal.hpp"
 #include "xibe/runtime/app/update.hpp"
 
+#include <algorithm>
 #include <utility>
 
 #include <maya/core/overload.hpp>
@@ -110,9 +111,12 @@ Cmd agents_update(Model& m, msg::AgentsMsg am) {
             if (auto* p = m.ui.panel.get<pn::Agents>())
                 if (!pa::find(m.d.agents, p->selected))
                     p->selected = pa::default_selection(m.d.agents);
-            if (auto& v = m.ui.agent_view)
-                if (const auto* a = pa::find(m.d.agents, v->id))
-                    v->live = a->state == pa::State::Running;
+            if (auto& v = m.ui.agent_view) {
+                // Not in the list any more (a long-finished run dropped to
+                // make room): it isn't working, whatever it showed last.
+                const auto* a = pa::find(m.d.agents, v->id);
+                v->live = a && a->state == pa::State::Running;
+            }
             return Cmd::none();
         },
         [&](OpenAgentView& e) -> Cmd {
@@ -130,7 +134,9 @@ Cmd agents_update(Model& m, msg::AgentsMsg am) {
             v.live       = pa::find(m.d.agents, e.id)->state == pa::State::Running;
             v.main_draft = std::move(main_draft);
             m.ui.agent_view = std::move(v);
-            return cmd::swap_content_inline(m.d.ui().scrollback);
+            // A window over the transcript: the main screen and its
+            // scrollback are left exactly as they are.
+            return Cmd::none();
         },
         [&](CloseAgentView) -> Cmd {
             if (!m.ui.agent_view) return Cmd::none();
@@ -146,8 +152,9 @@ Cmd agents_update(Model& m, msg::AgentsMsg am) {
                     v.thread.id = ThreadId{parent};
                     v.rev = 0;
                     v.queued.clear();
+                    v.scroll = {};
                     v.live = pa::find(m.d.agents, parent)->state == pa::State::Running;
-                    return cmd::swap_content_inline(m.d.ui().scrollback);
+                    return Cmd::none();
                 }
             }
             std::string draft = std::move(m.ui.agent_view->main_draft);
@@ -155,16 +162,22 @@ Cmd agents_update(Model& m, msg::AgentsMsg am) {
             reset_composer_draft(m.ui.composer);
             m.ui.composer.text   = std::move(draft);
             m.ui.composer.cursor = static_cast<int>(m.ui.composer.text.size());
-            // Back to the main thread exactly as a thread switch shows one:
-            // its sealed history rebuilt, then the screen swapped.
-            rehydrate_frozen(m);
-            m.ui.needs_warmup_render    = !m.ui.frozen.empty();
-            m.ui.pending_rehydrate_trim = !m.ui.frozen.empty();
-            return cmd::swap_content_inline(m.d.ui().scrollback);
+            // The window closes; the transcript under it never moved.
+            return Cmd::none();
+        },
+        [&](AgentViewScroll e) -> Cmd {
+            auto& v = m.ui.agent_view;
+            if (!v) return Cmd::none();
+            auto& s = v->scroll;
+            if (e.pages >= kAgentScrollEnd)        s.up = s.max;   // oldest
+            else if (e.pages <= -kAgentScrollEnd)  s.up = 0;       // newest
+            else s.up = std::clamp(s.up + e.pages * std::max(1, s.page), 0, std::max(0, s.max));
+            return Cmd::none();
         },
         [&](AgentTranscript& e) -> Cmd {
             auto& v = m.ui.agent_view;
             if (!v || v->id != e.id) return Cmd::none();
+            if (e.t.gone) { v->live = false; return Cmd::none(); }
             v->thread.messages = std::move(e.t.messages);
             v->rev    = e.t.rev;
             v->live   = e.t.live;

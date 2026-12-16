@@ -118,6 +118,9 @@ struct SubsKey {
     bool background_jobs = true;
     // The agent on screen (#156): its transcript stream. Empty: main thread.
     std::string agent_view;
+    // A subagent is working: the composer's ◆ chip counts its time, so a
+    // slow clock runs even when nothing else animates.
+    bool agents_working = false;
 
     [[nodiscard]] bool operator==(const SubsKey&) const = default;
 };

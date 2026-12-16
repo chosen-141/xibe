@@ -427,6 +427,7 @@ struct XibeApp {
             mix(v->live ? 1ULL : 0ULL);
             mix(v->queued.size());
             mix(v->thread.messages.size());
+            mix(static_cast<std::uint64_t>(v->scroll.up));
         }
         //   • the ^J list and its peek, which read the thread list and the
         //     peek cache from outside the slot. A load landing changes what
@@ -569,6 +570,14 @@ struct XibeApp {
         // out of the way. Asking maya beats hard-coding its interval: the
         // widget can change its pacing and this stays correct.
         const bool widget_paced = maya::animation_pending();
+
+        // A working agent's clock on the composer's ◆ chip, in whole
+        // seconds (the 1 s Tick subscribe() arms for it).
+        for (const auto& a : m.d.agents)
+            if (a.state == tools::agent_jobs::State::Running) {
+                mix(static_cast<std::uint64_t>(now_ms / 1000));
+                break;
+            }
 
         const bool fine_anim_live =
             m.s.active()                              // spinner / streaming caret

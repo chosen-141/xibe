@@ -5,6 +5,7 @@
 #include "agtest.hpp"
 
 #include "xibe/runtime/app/update.hpp"
+#include "xibe/runtime/app/subscribe.hpp"
 #include "xibe/runtime/app/deps.hpp"
 #include "xibe/runtime/model.hpp"
 #include "xibe/runtime/view/panels.hpp"
@@ -28,6 +29,8 @@
 #include <maya/widget/xibe/app_layout.hpp>
 #include "xibe/runtime/view/changes_strip.hpp"
 #include "xibe/runtime/view/status_bar/status_bar.hpp"
+#include "xibe/runtime/view/view.hpp"
+#include <maya/core/render_context.hpp>
 #include "xibe/runtime/view/helpers.hpp"
 
 #include <cstdio>
@@ -104,17 +107,13 @@ std::vector<aj::Info> sample() {
     return v;
 }
 
-// The whole screen (transcript, composer, status bar), as text.
-std::string screen(const Model& m, int width = 100) {
-    auto root = maya::AppLayout{{
-        .thread        = ui::thread_config(m),
-        .changes_strip = ui::changes_strip_config(m),
-        .composer      = ui::composer_config(m),
-        .status_bar    = ui::status_bar_config(m),
-        .overlay       = std::nullopt,
-    }}.build();
+// The whole screen (transcript, agent window, composer, status bar), as text.
+std::string screen(const Model& m, int width = 100, int height = 40) {
+    maya::RenderContext ctx{width, height, maya::render_generation(), /*auto_height=*/true};
+    maya::RenderContextGuard guard(ctx);
+    auto root = ui::view(m);
     maya::StylePool pool;
-    maya::Canvas canvas(width, 400, &pool);
+    maya::Canvas canvas(width, height, &pool);
     canvas.clear();
     maya::render_tree(root, canvas, pool, maya::theme::native, true);
     std::string out;
@@ -220,19 +219,28 @@ TEST_CASE("agents: going inside an agent shows its conversation, and Esc comes b
     CHECK(m1.ui.agent_view->id == "sa-1b1a8");
     CHECK_FALSE(m1.ui.panel.get<pn::Agents>());
     CHECK(m1.ui.composer.text.empty());                 // the agent's own box
-    CHECK_FALSE(c1.is_none());                          // the screen swap
+    CHECK(c1.is_none());                                // a window: nothing of the main screen moves
     CHECK(ui::title_chip_config(m1).title == "Map the auth flow");
     CHECK(has(screen(m1), "xibe \xe2\x80\xba explorer \xc2\xb7 Map the auth flow"));
+    CHECK(has(screen(m1), "\xe2\x97\x86 explorer \xc2\xb7 Map the auth flow"));   // the window's label
     CHECK(has(ui::composer_config(m1).placeholder_text, "message explorer"));
 
-    // Its transcript arrives and is what the conversation draws.
+    // Its transcript arrives and is what the window draws; the transcript
+    // under it stays the main thread's.
     tools::agent_jobs::Transcript t;
     t.rev = 3; t.live = true;
     Message ask; ask.role = Role::User; ask.text = "Map the auth flow in src/auth.";
     Message said; said.role = Role::Assistant; said.text = "Starting with login.cpp.";
     t.messages = {ask, said};
     auto [m2, c2] = app::update(std::move(m1), Msg{AgentTranscript{"sa-1b1a8", t}});
-    CHECK(ui::shown(m2).messages.size() == 2);
+    CHECK(m2.ui.agent_view->thread.messages.size() == 2);
+    CHECK(ui::shown(m2).messages.empty());              // outside the window: the main thread
+    CHECK_FALSE(ui::viewing_agent(m2));
+    {
+        ui::AgentPass pass;
+        CHECK(ui::viewing_agent(m2));
+        CHECK(ui::shown(m2).messages.size() == 2);
+    }
     const auto conv = screen(m2);
     CHECK(has(conv, "Map the auth flow in src/auth."));
     CHECK(has(conv, "Starting with login.cpp."));
@@ -250,6 +258,38 @@ TEST_CASE("agents: going inside an agent shows its conversation, and Esc comes b
     auto [m4, c4] = app::update(std::move(m3), Msg{CloseAgentView{}});
     CHECK_FALSE(m4.ui.agent_view);
     CHECK(m4.ui.composer.text == "half-written main draft");
+    CHECK(c4.is_none());                                // the window closes; nothing else moves
+}
+
+TEST_CASE("agents: the window scrolls through a long agent conversation") {
+    install_stub_deps();
+    Model m = open_with(sample());
+    auto [m1, c1] = app::update(std::move(m), Msg{AgentsSend{}});
+    tools::agent_jobs::Transcript t;
+    t.rev = 1; t.live = true;
+    Message ask; ask.role = Role::User; ask.text = "Map it.";
+    t.messages.push_back(ask);
+    for (int i = 0; i < 40; ++i) {
+        Message said; said.role = Role::Assistant;
+        said.text = "Paragraph " + std::to_string(i) + " of what it found.";
+        t.messages.push_back(said);
+        Message u; u.role = Role::User; u.text = "more " + std::to_string(i);
+        t.messages.push_back(u);
+    }
+    auto [m2, c2] = app::update(std::move(m1), Msg{AgentTranscript{"sa-1b1a8", t}});
+    const auto tail = screen(m2);
+    CHECK(has(tail, "more 39"));                        // the newest rows
+    CHECK_FALSE(has(tail, "Map it."));
+    CHECK(has(tail, "PgUp"));
+    REQUIRE(m2.ui.agent_view->scroll.max > 0);          // written back at paint
+    auto [m3, c3] = app::update(std::move(m2), Msg{AgentViewScroll{kAgentScrollEnd}});
+    CHECK(m3.ui.agent_view->scroll.up == m3.ui.agent_view->scroll.max);
+    const auto top = screen(m3);
+    CHECK_FALSE(has(top, "more 39"));
+    CHECK(has(top, "newer rows"));
+    auto [m4, c4] = app::update(std::move(m3), Msg{AgentViewScroll{-kAgentScrollEnd}});
+    CHECK(m4.ui.agent_view->scroll.up == 0);
+    CHECK(has(screen(m4), "more 39"));
 }
 
 TEST_CASE("agents: inside an agent there's no welcome screen, and the status bar is its state") {
@@ -374,17 +414,20 @@ TEST_CASE("agents panel: narrow terminals keep the frame") {
     }
 }
 
-TEST_CASE("agents: the composer's chip counts working agents and turns amber on a queued message") {
+TEST_CASE("agents: the composer's chip counts working agents, keeps time, and turns amber on a queued message") {
     install_stub_deps();
     Model m;
     CHECK(ui::composer_config(m).agents.empty());
     auto [m1, c1] = app::update(std::move(m), Msg{AgentsChanged{sample()}});
     const auto cfg = ui::composer_config(m1);
-    CHECK(cfg.agents == "2 agents");
+    CHECK(cfg.agents.starts_with("2 agents \xc2\xb7 "));
+    CHECK((cfg.agents.ends_with("s") || cfg.agents.ends_with("m")));   // "… · 45s", a clock
     CHECK(cfg.agents_color == maya::look::ink::warn);   // the explorer has an unread message
     const auto box = maya::render_to_string(maya::Composer{cfg}.build(), 100);
     if (std::getenv("XIBE_SHOW_FRAMES")) std::printf("%s\n", box.c_str());
     CHECK(has(box, "\xe2\x97\x86 2 agents"));
+    // A working agent keeps a slow clock running even when nothing else moves.
+    CHECK(app::subs_key(m1).agents_working);
 }
 
 TEST_CASE("agents panel: an attached runner says the turn waits on it") {

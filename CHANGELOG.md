@@ -7,8 +7,10 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
 ### Added
 - **Subagents are xibe inside xibe (#156).** [[Ctrl+D]] lists every
   subagent this session started, as a tree, with what each is doing right
-  now. [[Enter]] goes inside one: the screen shows its conversation with the
-  same cards as the main thread, the composer shows where you are
+  now. [[Enter]] goes inside one: its conversation opens in a window over
+  the transcript, with the same cards as the main thread, while the main
+  conversation carries on underneath and the terminal's scrollback stays
+  its own ([[PgUp]]/[[PgDn]] scroll the window). The composer shows where you are
   (`xibe › explorer · Map the auth flow`), the status bar shows its state,
   and the composer talks to it. It reads your message before its next
   step; write to one that has finished and it carries on in the
@@ -21,9 +23,15 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
   [[x]] stops one. The agent can message and stop them too:
   `task(session_id, prompt)` on a running subagent, `task(session_id,
   stop: true)`. Up to four run in the background at once; the composer
-  shows **◆ N agents** while any work. A finished agent's card shows its
+  shows **◆ explorer · 1m 12s** (or **◆ 2 agents · …**) while any work,
+  its clock ticking even through a long build. A finished agent's card shows its
   report the way a reply looks (headings, tables, code), not the
   bookkeeping written for the model, with the rest one [[Ctrl+O]] away.
+  Inside a working agent its reply types out as it streams, a request
+  waiting on the model says it's thinking, a running tool's card has its
+  clock going, and the status bar shows the agent's own context, cache
+  and speed. A message you send it shows as queued at once and leaves the
+  queue the moment it reads it.
 - **Every request is about half the size.** A new `core` tool profile,
   now what `auto` picks for capable models, sends 17 everyday tools
   (read, edit, shell, grep, outline, search_code, repo_map, task, web

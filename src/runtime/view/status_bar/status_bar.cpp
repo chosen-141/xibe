@@ -8,6 +8,9 @@
 #include "xibe/runtime/view/status_bar/stream_note.hpp"
 #include "xibe/runtime/view/status_bar/title_chip.hpp"
 #include "xibe/runtime/view/status_bar/token_stream_sparkline.hpp"
+#include "xibe/runtime/panel/agents.hpp"   // the agent on screen (#156)
+
+#include <algorithm>
 
 namespace xibe::ui {
 
@@ -28,6 +31,31 @@ maya::StatusBar::Config status_bar_config(const Model& m) {
     cfg.cache         = cache_gauge_config(m);
     cfg.status_banner = status_banner_config(m);
     cfg.note          = stream_note_config(m);
+    // Inside an agent the bar describes the agent: its context, its cache,
+    // how fast it writes. The main turn's numbers and its wait notes would
+    // be someone else's.
+    if (m.ui.agent_view) {
+        cfg.note = {};
+        if (const auto* a = panel::agents::find(m.d.agents, m.ui.agent_view->id)) {
+            const auto& u = a->usage;
+            cfg.context.used   = static_cast<int>(u.context);
+            cfg.context.max    = static_cast<int>(u.window);
+            cfg.context.cached = static_cast<int>(std::min(u.cached, u.context));
+            cfg.cache = {};
+            if (u.context > 0 && u.cached > 0) {
+                cfg.cache.pct   = static_cast<int>(u.cached * 100 / u.context);
+                cfg.cache.state = maya::CacheGauge::State::Hit;
+            }
+            cfg.token_stream.history = u.rates;
+            cfg.token_stream.rate    = u.rate;
+            cfg.token_stream.live    = u.streaming;
+            cfg.token_stream.total   = 0;
+        } else {
+            cfg.context      = {};
+            cfg.cache        = {};
+            cfg.token_stream = {};
+        }
+    }
     // Shortcuts row retired — the welcome screen carries the full
     // keybinding map. While a thread is active the user has already
     // internalised the bindings, and the status bar's middle row

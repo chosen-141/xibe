@@ -925,6 +925,11 @@ struct AgentsChanged { std::vector<tools::agent_jobs::Info> agents; };
 // to it. CloseAgentView steps back out one level (Esc).
 struct OpenAgentView { std::string id; };
 struct CloseAgentView {};
+// Scroll the agent's window: +pages up into its history, -pages back
+// toward the newest; kAgentScrollEnd snaps to the newest, -kAgentScrollEnd
+// to the oldest.
+struct AgentViewScroll { int pages = 0; };
+inline constexpr int kAgentScrollEnd = 1 << 20;
 // The agent on screen's transcript changed ("agents/view/<id>" stream).
 struct AgentTranscript { std::string id; tools::agent_jobs::Transcript t; };
 // The user wrote to a finished agent and it couldn't be carried on.
@@ -1769,7 +1774,7 @@ using TodoMsg = std::variant<
 
 using AgentsMsg = std::variant<
     OpenAgents, CloseAgents, AgentsMove, AgentsSend, AgentsStop, AgentsBackground, AgentsChanged,
-    OpenAgentView, CloseAgentView, AgentTranscript, AgentResumeFailed>;
+    OpenAgentView, CloseAgentView, AgentViewScroll, AgentTranscript, AgentResumeFailed>;
 
 using LoginMsg = std::variant<
     OpenLogin, CloseLogin, LoginBack, SignOut,

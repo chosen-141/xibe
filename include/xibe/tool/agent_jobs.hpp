@@ -51,6 +51,18 @@ struct Note {
     bool        read = false;   // handed to the run at a turn boundary
 };
 
+// What the run's own requests look like, for the status bar inside it: the
+// main turn's numbers say nothing about a subagent's.
+struct Usage {
+    long long context = 0;    // prompt tokens of its latest request
+    long long window  = 0;    // what that request was sized for
+    long long cached  = 0;    // part of `context` read from the cache
+    float     rate    = 0;    // tokens/s: live while streaming, else the last request's
+    bool      streaming = false;
+    std::vector<float> rates;  // one per finished request, oldest first
+    friend bool operator==(const Usage&, const Usage&) = default;
+};
+
 struct Info {
     std::string id;           // the run's session id ("sa-…")
     std::string parent;       // the agent that started it; empty: the main conversation
@@ -69,11 +81,12 @@ struct Info {
     std::vector<Note> notes;  // oldest first
     std::string report;       // the task result once it ended
     std::uint64_t rev = 0;    // bumps on every change to this entry
-    std::uint64_t transcript_rev = 0;   // bumps when its transcript changes
+    std::uint64_t transcript_rev = 0;   // bumps when its transcript or queued messages change
     // Once it has finished, the user can write to it from inside its view
     // and it carries on in the background: set for runs the main
     // conversation started (set_origin).
     bool resumable = false;
+    Usage usage;
 };
 
 // Where a run's report goes and what it may touch: what a continuation
@@ -94,6 +107,7 @@ struct Transcript {
     std::vector<Message>     messages;
     bool                     live = false;   // still running
     std::vector<std::string> queued;         // sent to it, not read yet
+    bool                     gone = false;   // the registry no longer has it
 };
 
 [[nodiscard]] constexpr std::string_view state_name(State s) noexcept {
@@ -121,11 +135,23 @@ void set_host_delivers(const maya::unlocked& cap, bool on);
 void set_feed(const maya::unlocked& cap, const std::string& id, std::string feed,
               std::vector<ToolUse::Child> children);
 void set_model(const maya::unlocked& cap, const std::string& id, std::string model);
+void set_usage(const maya::unlocked& cap, const std::string& id, Usage usage);
 void set_transcript(const maya::unlocked& cap, const std::string& id, std::vector<Message> messages);
+// The snapshot's last message is the reply still streaming: text that
+// arrives before the next snapshot is appended to it (append_live), so the
+// view never waits on the snapshot throttle for the newest words.
+void set_transcript_live(const maya::unlocked& cap, const std::string& id, std::vector<Message> messages);
+void append_live(const maya::unlocked& cap, const std::string& id, std::string_view text,
+                 bool thinking);
 // Messages not yet handed to the run, marked read. Empty when none.
 [[nodiscard]] std::vector<Note> take_unread(const maya::unlocked& cap, const std::string& id);
 [[nodiscard]] bool has_unread(const maya::unlocked& cap, const std::string& id);
 void finish(const maya::unlocked& cap, const std::string& id, State state, std::string report);
+// finish(), returning the entry as it ended. Whether it was in the
+// background is read in the same step that ends it, so a run moved there
+// at the last moment has its report delivered exactly once.
+[[nodiscard]] std::optional<Info> finish_and_get(const maya::unlocked& cap, const std::string& id,
+                                                 State state, std::string report);
 // Remember where a main-conversation run came from, so the user can carry
 // it on after it ends (a `task` call with its session_id, made by the host
 // in this context). Survives finish(); begin() of the same id clears it.
@@ -152,11 +178,16 @@ bool move_to_background(const maya::unlocked& cap, const std::string& id);
 [[nodiscard]] std::vector<Info> list(const maya::unlocked& cap);
 [[nodiscard]] std::optional<Info> find(const maya::unlocked& cap, const std::string& id);
 [[nodiscard]] std::optional<Transcript> transcript(const maya::unlocked& cap, const std::string& id);
+// The transcript only when it differs from what the caller has: `rev` and
+// `live` as last sent. nullopt when unchanged; `gone` set when the entry
+// was dropped (a viewer must stop showing it as live).
+[[nodiscard]] std::optional<Transcript> transcript_since(const maya::unlocked& cap, const std::string& id,
+                                                         std::uint64_t rev, bool live);
 [[nodiscard]] std::size_t running_in_background(const maya::unlocked& cap);
 // The registry's revision: bumps on any change to any entry.
 [[nodiscard]] std::uint64_t revision(const maya::unlocked& cap);
-// Block until the revision passes `since`, `d` elapses, or `stop` is
-// requested. Returns the revision seen.
+// Block until the revision passes `since` or `d` elapses. Returns the
+// revision seen.
 [[nodiscard]] std::uint64_t wait_past(const maya::unlocked& cap, std::uint64_t since,
                                       std::chrono::milliseconds d);
 

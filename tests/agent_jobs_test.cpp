@@ -199,6 +199,28 @@ int main() {
         aj::set_feed(cap, "sa-b", "\xe2\x97\x86 coder \xc2\xb7 turn 1/80", {});
         check(aj::revision(cap) > rev, "A: a feed update bumps the revision");
         check(aj::wait_past(cap, rev, 1ms) > rev, "A: wait_past sees it");
+
+        // What the agent view polls: a copy only when something it shows moved.
+        aj::set_transcript(cap, "sa-b", {});
+        auto t0 = aj::transcript_since(cap, "sa-b", static_cast<std::uint64_t>(-2), true);
+        check(t0 && t0->live && !t0->gone, "A: the first poll answers");
+        check(!aj::transcript_since(cap, "sa-b", t0->rev, true), "A: an unchanged transcript isn't copied");
+        aj::set_feed(cap, "sa-b", "more feed", {});
+        check(!aj::transcript_since(cap, "sa-b", t0->rev, true), "A: ... nor after a feed-only change");
+        (void)aj::steer(cap, "sa-b", aj::From::User, "QUEUED");
+        auto t1 = aj::transcript_since(cap, "sa-b", t0->rev, true);
+        check(t1 && t1->queued.size() == 1, "A: a message sent to it shows as queued at once");
+        (void)aj::take_unread(cap, "sa-b");
+        auto t2 = aj::transcript_since(cap, "sa-b", t1 ? t1->rev : 0, true);
+        check(t2 && t2->queued.empty(), "A: ... and leaves the queue once the run reads it");
+        auto ended = aj::finish_and_get(cap, "sa-b", aj::State::Done, "r");
+        check(ended && ended->background && ended->state == aj::State::Done,
+              "A: finish_and_get says, in the same step, that it was in the background");
+        auto t3 = aj::transcript_since(cap, "sa-b", t2 ? t2->rev : 0, true);
+        check(t3 && !t3->live, "A: a viewer hears it stopped being live");
+        aj::reset_for_test(cap);
+        auto t4 = aj::transcript_since(cap, "sa-b", t3 ? t3->rev : 0, false);
+        check(t4 && t4->gone, "A: a dropped agent is reported gone, not silently kept live");
         aj::reset_for_test(cap);
         check(aj::list(cap).empty(), "A: reset clears");
     }
@@ -363,6 +385,65 @@ int main() {
         check(wait_state(id, aj::State::Done), "G: ... and it's done again");
         const std::string again_running = aj::resume_by_user(cap, "sa-nope", "x");
         check(!again_running.empty(), "G: an unknown agent is refused with a reason");
+    }
+
+    // ── H. Inside a working agent: the reply types out as it streams ──────
+    {
+        aj::reset_for_test(cap);
+        std::atomic<bool> started{false}, wrote{false}, release{false};
+        install([&](int turn, const provider::Request&, const provider::EventSink& sink) {
+            if (turn == 0) {
+                started = true;
+                (void)wait_for(wrote);
+                sink(Msg{msg::StreamMsg{StreamTextDelta{"LIVE-TOKEN half of the answer"}}});
+                (void)wait_for(release);
+                sink(Msg{msg::StreamMsg{StreamTextDelta{", and the rest"}}});
+                sink(Msg{msg::StreamMsg{StreamFinished{StopReason::EndTurn}}});
+                return;
+            }
+            say(sink, "FINAL: done");
+        });
+        auto start = call_task({{"prompt", "watch me"}, {"background", true}});
+        const std::string id = id_of(start.text);
+        check(wait_for(started), "H: the run is in its first request");
+        // Before a byte: an empty reply in flight, which the view draws as
+        // thinking rather than a conversation that stopped.
+        auto until = std::chrono::steady_clock::now() + 5s;
+        std::optional<aj::Transcript> t;
+        while (std::chrono::steady_clock::now() < until) {
+            t = aj::transcript(cap, id);
+            if (t && t->messages.size() >= 2) break;
+            std::this_thread::sleep_for(5ms);
+        }
+        check(t && t->messages.size() == 2 && t->messages.back().role == Role::Assistant
+                  && t->messages.back().text.empty() && t->messages.back().streaming_text.empty(),
+              "H: before the first byte the view has an empty reply in flight");
+        const std::string live_id = t && !t->messages.empty() ? t->messages.back().id.value : "";
+        check(!live_id.empty() && t->messages.front().id.value != live_id,
+              "H: every message has its own id (render state is keyed on it)");
+        wrote = true;
+        until = std::chrono::steady_clock::now() + 5s;
+        bool streaming = false;
+        while (!streaming && std::chrono::steady_clock::now() < until) {
+            if (auto x = aj::transcript(cap, id); x && !x->messages.empty())
+                streaming = has(x->messages.back().streaming_text, "LIVE-TOKEN")
+                            && x->messages.back().id.value == live_id;
+            if (!streaming) std::this_thread::sleep_for(5ms);
+        }
+        check(streaming, "H: what it is writing shows as it arrives, under the same id");
+        release = true;
+        (void)report_for(id);
+        auto fin = aj::transcript(cap, id);
+        bool landed = false;
+        if (fin)
+            for (const auto& msg : fin->messages)
+                if (msg.id.value == live_id)
+                    landed = has(msg.text, "and the rest") && msg.streaming_text.empty();
+        check(landed, "H: the reply lands as text under the id it streamed with");
+        if (!landed && fin)
+            for (const auto& msg : fin->messages)
+                std::printf("  [%s] role=%d text=%.60s streaming=%.40s\n", msg.id.value.c_str(),
+                            static_cast<int>(msg.role), msg.text.c_str(), msg.streaming_text.c_str());
     }
 
     // ── F. A host that can't deliver ────────────────────────────────────

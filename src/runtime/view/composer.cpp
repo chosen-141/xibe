@@ -273,14 +273,22 @@ maya::Composer::Config composer_config(const Model& m) {
     cfg.warn_color      = warn;
     cfg.highlight_color = highlight;
     cfg.queued          = m.ui.agent_view ? 0 : m.ui.composer.queued.size();
-    // Subagents at work (#156): "◆ 2 agents", the door to ^D. Amber while
-    // one holds a message it hasn't read yet.
+    // Subagents at work (#156): "◆ explorer · 1m 12s", "◆ 2 agents · 3m
+    // 05s", the door to ^D. The clock is the longest-running one and ticks
+    // every second, so a run that is quiet (a long build, a slow model) still
+    // shows it is alive. Amber while one holds a message it hasn't read yet.
     if (const auto n = ui::panel::agents::running(m.d.agents, /*background_only=*/false); n > 0) {
-        cfg.agents       = std::to_string(n) + (n == 1 ? " agent" : " agents");
         bool queued_note = false;
+        const tools::agent_jobs::Info* longest = nullptr;
         for (const auto& a : m.d.agents)
-            if (a.state == tools::agent_jobs::State::Running)
+            if (a.state == tools::agent_jobs::State::Running) {
                 for (const auto& note : a.notes) queued_note = queued_note || !note.read;
+                if (!longest || a.started < longest->started) longest = &a;
+            }
+        cfg.agents = n == 1 ? longest->agent_type : std::to_string(n) + " agents";
+        if (longest)
+            cfg.agents += ui::mark::sep + tools::agent_jobs::format_elapsed(
+                              maya::anim_now() - longest->started);
         cfg.agents_color = queued_note ? warn : role_brand_alt;
     }
     // LOOP (^B): armed → ⟳ chip + tinted border. `looping()` (not the raw

@@ -75,6 +75,7 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <map>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -1203,6 +1204,30 @@ struct RunStats {
     bool clean_finish = false;  // the run ended on a final prose answer
     std::string last_error;     // provider/stream error, if the run ended on one
     std::string answer;         // the model's final text, no banners
+
+    // The reply streaming right now, for the agent view (#156). Set for the
+    // length of one request and read only by this run's progress sink, on
+    // this thread. What it thinks and the tool arguments still arriving stay
+    // out of the reply itself, so nothing extra reaches the wire.
+    struct LiveReply {
+        const Message* msg = nullptr;
+        const std::string* thinking = nullptr;
+        std::int64_t thinking_since_ms = 0;   // steady ms; 0: not thinking now
+        std::int64_t thought_ms = 0;          // its closed thinking phases
+        const std::unordered_map<std::string, std::string>* args = nullptr;
+        long long context = 0;                // the prompt, once reported
+        long long cached  = 0;
+        long long window  = 0;
+        long long bytes   = 0;                // streamed so far
+        std::chrono::steady_clock::time_point first_byte{};
+    };
+    LiveReply live;
+    // What each kept reply thought, by message index (text, ms).
+    std::map<std::size_t, std::pair<std::string, std::int64_t>> thoughts;
+    long long last_cached = 0;     // cache reads of the last request
+    std::vector<float> rates;      // tokens/s of each finished request
+    // When the agent view first saw each tool call running (its clock).
+    std::unordered_map<std::string, std::chrono::steady_clock::time_point> tool_started;
 };
 
 // ── Resumable subagent sessions ─────────────────────────────────────────────────
@@ -1747,6 +1772,39 @@ provider::StreamResult run_one_completion(Thread& thread,
     const auto req_started = std::chrono::steady_clock::now();
     if (stats) stats->model = req.model;
     std::unordered_map<std::string, std::string> tool_json;
+    // The agent view draws this reply while it streams (RunStats::LiveReply);
+    // cleared however this request ends.
+    auto steady_ms = [] {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(
+                   std::chrono::steady_clock::now().time_since_epoch()).count();
+    };
+    if (stats) {
+        stats->live          = {};
+        stats->live.msg      = &asst;
+        stats->live.thinking = &thinking_text;
+        stats->live.args     = &tool_json;
+        stats->live.window   = req.context_window;
+    }
+    struct LiveGuard {
+        RunStats* s;
+        ~LiveGuard() { if (s) s->live = {}; }
+    } live_guard{stats};
+    auto stop_thinking = [&] {
+        if (!stats || stats->live.thinking_since_ms == 0) return;
+        stats->live.thought_ms += std::max<std::int64_t>(0, steady_ms() - stats->live.thinking_since_ms);
+        stats->live.thinking_since_ms = 0;
+    };
+    auto streamed = [&](std::size_t n) {
+        if (!stats) return;
+        if (stats->live.bytes == 0) stats->live.first_byte = std::chrono::steady_clock::now();
+        stats->live.bytes += static_cast<long long>(n);
+    };
+    // The newest words go to the agent view as they arrive; the full
+    // snapshot (live.progress) is throttled and only catches up the rest.
+    auto to_view = [&](std::string_view text, bool thinking) {
+        if (stats && !stats->session_id.empty() && ctx.cap.get())
+            agent_jobs::append_live(ctx.capability(), stats->session_id, text, thinking);
+    };
     // A StreamError that arrives MID-STREAM, after a 200 and some content.
     //
     // The transport-level error paths (non-2xx status, connection failure)
@@ -1802,10 +1860,17 @@ provider::StreamResult run_one_completion(Thread& thread,
                 if constexpr (std::same_as<T, StreamTextDelta>) {
                     asst.text += e.text;
                     text_events.text(e.text);
+                    stop_thinking();
+                    streamed(e.text.size());
+                    to_view(e.text, false);   // before pump: a snapshot it takes includes this
                     pump();
                 } else if constexpr (std::same_as<T, StreamThinkingDelta>) {
                     text_events.reasoning(e.text);
-                    if (observer) thinking_text += e.text;
+                    thinking_text += e.text;
+                    if (stats && stats->live.thinking_since_ms == 0) stats->live.thinking_since_ms = steady_ms();
+                    streamed(e.text.size());
+                    to_view(e.text, true);
+                    pump();
                 } else if constexpr (std::same_as<T, StreamToolUseStart>) {
                     ToolUse tc;
                     tc.id     = e.id;
@@ -1821,8 +1886,12 @@ provider::StreamResult run_one_completion(Thread& thread,
                     tc.status = ToolUse::Pending{std::chrono::steady_clock::now()};
                     asst.tool_calls.push_back(std::move(tc));
                     tool_json[e.id.value].clear();
+                    stop_thinking();
+                    pump(/*force=*/true);
                 } else if constexpr (std::same_as<T, StreamToolUseDelta>) {
                     tool_json[e.id.value] += e.partial_json;
+                    streamed(e.partial_json.size());
+                    pump();
                 } else if constexpr (std::same_as<T, StreamToolUseSnapshot>) {
                     // ACP sends the whole args each time; replace, don't append.
                     tool_json[e.id.value] = e.json;
@@ -1914,6 +1983,10 @@ provider::StreamResult run_one_completion(Thread& thread,
                     req_raw_in = std::max(req_raw_in, static_cast<long long>(e.input_tokens));
                     req_created = std::max(req_created,
                                            static_cast<long long>(e.cache_creation_input_tokens));
+                    if (stats) {
+                        stats->live.context = req_in;
+                        stats->live.cached  = req_cached;
+                    }
                 } else if constexpr (std::same_as<T, StreamError>) {
                     // StreamResult is authoritative for TRANSPORT failures
                     // (non-2xx, dropped connection) — but it cannot see an
@@ -1959,6 +2032,8 @@ provider::StreamResult run_one_completion(Thread& thread,
         stop_cbs.push_back(std::make_unique<StopCb>(t, trip));
     if (ctx.cancelled()
         || (run_reg && run_reg->cancelled())) cancel->cancel();
+    // On screen before the first byte: the view says it's thinking.
+    pump(/*force=*/true);
     // Same adapter dispatch_stream applies, so a seam that bypasses dispatch
     // (the Anthropic fallback, a test seam) still gets leaked parallel calls
     // split. A second pass over already-split calls changes nothing.
@@ -1996,7 +2071,18 @@ provider::StreamResult run_one_completion(Thread& thread,
         stats->api_ms += std::chrono::duration_cast<std::chrono::milliseconds>(
                              std::chrono::steady_clock::now() - req_started).count();
         if (req_in > 0) stats->last_input_tokens = req_in;
+        stats->last_cached    = req_cached;
         stats->context_window = req.context_window;
+        // How fast this reply came, for the sparkline inside the agent.
+        if (stats->live.bytes > 0) {
+            const double secs = std::chrono::duration<double>(
+                std::chrono::steady_clock::now() - stats->live.first_byte).count();
+            if (secs >= 0.25) {
+                stats->rates.push_back(static_cast<float>(
+                    static_cast<double>(stats->live.bytes) / 4.0 / secs));
+                if (stats->rates.size() > 24) stats->rates.erase(stats->rates.begin());
+            }
+        }
     }
 
     // A provider that answered 200, streamed some deltas, then emitted
@@ -2048,7 +2134,7 @@ provider::StreamResult run_one_completion(Thread& thread,
                 a.stop_reason = asst.tool_calls.empty() ? "end_turn" : "tool_use";
             if (!thinking_text.empty())
                 a.content.push_back({.kind = OneShotBlock::Kind::Thinking,
-                                     .text = std::move(thinking_text)});
+                                     .text = thinking_text});
             if (!asst.text.empty())
                 a.content.push_back({.kind = OneShotBlock::Kind::Text, .text = asst.text});
             for (const auto& tc : asst.tool_calls) {
@@ -2067,6 +2153,12 @@ provider::StreamResult run_one_completion(Thread& thread,
         } catch (...) {}
     }
 
+    if (stats) {
+        stop_thinking();
+        if (!thinking_text.empty() && result.ok())
+            stats->thoughts[thread.messages.size()] = {thinking_text, stats->live.thought_ms};
+        stats->live = {};
+    }
     thread.messages.push_back(std::move(asst));
     return result;
 }
@@ -2221,25 +2313,93 @@ public:
     }
 
     // What the agent view draws: the run's messages, each assistant reply
-    // naming the model it came from, plus what it is writing right now as a
-    // trailing reply still in flight.
+    // naming the model it came from and showing what it thought, plus the
+    // reply streaming right now (text, thinking, tool calls with their
+    // arguments as they arrive). Before its first byte that reply is empty,
+    // which the view draws as "thinking".
+    //
+    // Every message gets an id by its place in the run. The view keys its
+    // render state on ids; the runner's own messages have none, so without
+    // this every reply shared one slot. The reply in flight takes the id it
+    // keeps once it lands, so it carries on typing instead of starting over.
     static std::vector<Message> transcript_snapshot(const std::vector<Message>& msgs,
                                                     const std::string& model,
-                                                    std::string_view streaming) {
+                                                    RunStats* st,
+                                                    const std::vector<ToolUse::Child>* kids = nullptr) {
+        auto id_at = [](std::size_t i) { return MessageId{"m" + std::to_string(i)}; };
+        // A call the run is executing right now draws as running, with its
+        // clock going, not as one still waiting to start.
+        auto mark_running = [&](Message& msg) {
+            if (!kids || !st) return;
+            for (auto& tc : msg.tool_calls) {
+                if (tc.is_terminal()) continue;
+                const auto k = std::find_if(kids->begin(), kids->end(),
+                    [&](const ToolUse::Child& c) { return c.id == tc.id.value; });
+                if (k == kids->end() || k->state != ToolUse::Child::State::Running) continue;
+                auto [at, _] = st->tool_started.try_emplace(tc.id.value, std::chrono::steady_clock::now());
+                ToolUse::Running r;
+                r.started_at      = tc.started_at();
+                r.executing_since = at->second;
+                tc.status = std::move(r);
+            }
+        };
         std::vector<Message> out = msgs;
-        for (auto& msg : out)
-            if (msg.role == Role::Assistant && msg.served_model.value.empty()) msg.served_model = ModelId{model};
-        if (!streaming.empty()) {
-            Message live;
-            // Stable while it streams, so the view keeps one reply typing
-            // out instead of a new one every snapshot.
-            live.id           = MessageId{"live:" + std::to_string(msgs.size())};
-            live.role         = Role::Assistant;
-            live.text         = std::string{streaming};
+        for (std::size_t i = 0; i < out.size(); ++i) {
+            auto& msg = out[i];
+            // By place, always: the finished thread carries ids of its own
+            // (minted at save), which would make the last reply a new slot
+            // and type it out again.
+            msg.id = id_at(i);
+            if (msg.role != Role::Assistant) continue;
+            if (msg.served_model.value.empty()) msg.served_model = ModelId{model};
+            if (st)
+                if (auto t = st->thoughts.find(i); t != st->thoughts.end() && msg.thinking.empty()) {
+                    msg.thinking     = t->second.first;
+                    msg.reasoning_ms = t->second.second;
+                }
+            mark_running(msg);
+        }
+        if (st && st->live.msg) {
+            const auto& lr = st->live;
+            Message live = *lr.msg;
+            live.id           = id_at(out.size());
             live.served_model = ModelId{model};
+            // Still arriving: the view types it out, as it does the main
+            // conversation's reply, and settles it when it lands as text.
+            live.streaming_text = std::move(live.text);
+            live.text.clear();
+            if (lr.thinking) live.thinking = *lr.thinking;
+            live.reasoning_ms         = lr.thought_ms;
+            live.reasoning_started_ms = lr.thinking_since_ms;
+            if (lr.args)
+                for (auto& tc : live.tool_calls)
+                    if (auto a = lr.args->find(tc.id.value); a != lr.args->end())
+                        tc.args_streaming = a->second;
             out.push_back(std::move(live));
         }
         return out;
+    }
+
+    // The run's own numbers for the status bar inside it.
+    static agent_jobs::Usage usage_of(const RunStats& st) {
+        agent_jobs::Usage u;
+        const auto& lr = st.live;
+        const bool fresh = lr.msg && lr.context > 0;
+        u.context = fresh ? lr.context : st.last_input_tokens;
+        u.cached  = fresh ? lr.cached  : st.last_cached;
+        u.window  = lr.msg && lr.window > 0 ? lr.window : st.context_window;
+        u.rates   = st.rates;
+        u.rate    = st.rates.empty() ? 0.0f : st.rates.back();
+        if (lr.msg && lr.bytes > 0) {
+            const double secs = std::chrono::duration<double>(
+                std::chrono::steady_clock::now() - lr.first_byte).count();
+            u.streaming = true;
+            if (secs >= 0.25)
+                u.rate = static_cast<float>(static_cast<double>(lr.bytes) / 4.0 / secs);
+        }
+        // Tenths are plenty, and a value that settles stops re-publishing.
+        u.rate = static_cast<float>(static_cast<int>(u.rate * 10.0f)) / 10.0f;
+        return u;
     }
 
     static std::string title_of(const mt::SubagentRequest& r) {
@@ -2365,6 +2525,8 @@ public:
         using namespace std::chrono_literals;
         const auto& cap = ctx.capability();
         std::uint64_t seen = 0, grev = 0;
+        std::string last_feed;
+        std::size_t last_kids = 0;
         std::optional<std::chrono::steady_clock::time_point> stop_asked;
         for (;;) {
             const auto info = agent_jobs::find(cap, id);
@@ -2374,18 +2536,26 @@ public:
             }
             if (info->rev != seen) {
                 seen = info->rev;
-                if (ctx.children && !info->children.empty()) ctx.children(info->children);
-                if (!info->feed.empty()) ctx.emit(info->feed);
+                // Only what moved: a transcript or model bump alone leaves
+                // the card as it is.
+                if (info->feed != last_feed || info->children.size() != last_kids) {
+                    last_feed = info->feed;
+                    last_kids = info->children.size();
+                    if (ctx.children && !info->children.empty()) ctx.children(info->children);
+                    if (!info->feed.empty()) ctx.emit(info->feed);
+                }
             }
-            if (info->state != agent_jobs::State::Running) {
-                is_error = info->state != agent_jobs::State::Done;
-                return info->report;
-            }
+            // Background first: a run moved there is reported through the
+            // inbox even if it ended a moment later (finish_and_get).
             if (info->background)
                 return "The user moved " + id + " (" + info->agent_type + ") to the "
                        "background; it keeps working. Its report arrives as a message "
                        "when it finishes, so don't wait or poll for it. " + how_to_reach(id)
                      + "\nsession_id: " + id;
+            if (info->state != agent_jobs::State::Running) {
+                is_error = info->state != agent_jobs::State::Done;
+                return info->report;
+            }
             if (!stop_asked && ctx.cancelled()) {
                 (void)agent_jobs::stop(cap, id);
                 stop_asked = std::chrono::steady_clock::now();
@@ -2459,15 +2629,17 @@ public:
         }
         if (!st.model.empty()) agent_jobs::set_model(cap, id, st.model);
         if (!st.final_thread.messages.empty())
-            agent_jobs::set_transcript(cap, id, transcript_snapshot(st.final_thread.messages, st.model, {}));
+            agent_jobs::set_transcript(cap, id, transcript_snapshot(st.final_thread.messages, st.model, &st));
         save_finished(l.req, st);
 
         using agent_jobs::State;
         const State state = l.stop.stop_requested() ? State::Stopped
                           : is_error                ? State::Failed
                                                     : State::Done;
-        const auto info = agent_jobs::find(cap, id);
-        agent_jobs::finish(cap, id, state, report);
+        // Ended and read in one step: a move to the background can't slip
+        // between them, so exactly one of the waiting call and the inbox
+        // delivers the report.
+        const auto info = agent_jobs::finish_and_get(cap, id, state, report);
         if (!info || !info->background) return;   // the call that waits reads it
 
         // Detached: the report goes to the conversation that started it.
@@ -2710,8 +2882,10 @@ public:
         // with every progress update so the card can draw real nested cards.
         std::vector<ToolUse::Child> children;
         // The agent view's transcript (#156): published when the shape
-        // changes (a message, a tool call starting or ending) and at most
-        // every 200 ms while it only writes. Registered runs only.
+        // changes (a message, a tool call starting or ending, the reply in
+        // flight starting) and at most every 250 ms otherwise; the words of
+        // the reply in flight reach it between snapshots (append_live).
+        // Registered runs only.
         std::size_t shown_shape = static_cast<std::size_t>(-1);
         auto shown_at = std::chrono::steady_clock::time_point{};
         live.progress = [&, parent = ctx.progress, publish = ctx.children](std::string_view feed) {
@@ -2720,17 +2894,18 @@ public:
                 for (const auto& c : children)
                     if (c.state != ToolUse::Child::State::Running) ++settled;
                 const std::size_t shape = thread.messages.size() * 1000003u
-                                        + children.size() * 1009u + settled;
+                                        + children.size() * 1009u + settled
+                                        + (stats->live.msg ? 7u + stats->live.msg->tool_calls.size() * 31u : 0u);
                 const auto now = std::chrono::steady_clock::now();
-                if (shape != shown_shape || now - shown_at >= std::chrono::milliseconds{200}) {
+                if (shape != shown_shape || now - shown_at >= std::chrono::milliseconds{250}) {
                     shown_shape = shape;
                     shown_at    = now;
-                    constexpr std::string_view kSaidMark = "\n  \xe2\x96\xb8 ";
-                    std::string_view writing;
-                    if (const auto p = feed.find(kSaidMark); p != std::string_view::npos)
-                        writing = feed.substr(p + kSaidMark.size());
-                    agent_jobs::set_transcript(ctx.capability(), stats->session_id,
-                        transcript_snapshot(thread.messages, stats->model, writing));
+                    auto snap = transcript_snapshot(thread.messages, stats->model, stats, &children);
+                    if (stats->live.msg)
+                        agent_jobs::set_transcript_live(ctx.capability(), stats->session_id, std::move(snap));
+                    else
+                        agent_jobs::set_transcript(ctx.capability(), stats->session_id, std::move(snap));
+                    agent_jobs::set_usage(ctx.capability(), stats->session_id, usage_of(*stats));
                 }
             }
             if (publish) {

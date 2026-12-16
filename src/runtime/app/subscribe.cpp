@@ -1661,6 +1661,15 @@ std::optional<Msg> on_key(const Model& m, const KeyEvent& ev) {
                 && std::holds_alternative<SpecialKey>(ev.key)
                 && std::get<SpecialKey>(ev.key) == SpecialKey::Escape)
                 return CloseAgentView{};
+            // Its window scrolls through its history: PgUp/PgDn a page,
+            // ^Home/^End to either end.
+            if (m.ui.agent_view && std::holds_alternative<SpecialKey>(ev.key)) {
+                const auto sk = std::get<SpecialKey>(ev.key);
+                if (sk == SpecialKey::PageUp)   return AgentViewScroll{+1};
+                if (sk == SpecialKey::PageDown) return AgentViewScroll{-1};
+                if (ev.mods.ctrl && sk == SpecialKey::Home) return AgentViewScroll{kAgentScrollEnd};
+                if (ev.mods.ctrl && sk == SpecialKey::End)  return AgentViewScroll{-kAgentScrollEnd};
+            }
             // Esc during a live stream cancels the request rather than
             // quitting the app. Modals above swallow Esc themselves, so this
             // only fires from the bare composer view.
@@ -1860,6 +1869,12 @@ Sub subscribe(const Model& m) {
         return Sub::batch(Sub::every(streaming_tick_period(m.env), Tick{}),
                           std::move(login_sub), std::move(jobs_sub),
                           std::move(agents_sub));
+    // Nothing else moving, but an agent is at work: the ◆ chip's clock
+    // goes on, once a second, so a quiet run never looks frozen.
+    if (subs_key(m).agents_working)
+        return Sub::batch(Sub::every(std::chrono::milliseconds{1000}, Tick{}),
+                          std::move(login_sub), std::move(jobs_sub),
+                          std::move(agents_sub));
     return Sub::batch(std::move(login_sub), std::move(jobs_sub), std::move(agents_sub));
 }
 
@@ -1877,6 +1892,9 @@ SubsKey subs_key(const Model& m) noexcept {
     else if (const auto* cw = std::get_if<ui::login::ChatGptWaiting>(&m.ui.login))
         k.login_worker = {cw->attempt_id, std::string{"codex"}};
     if (m.ui.agent_view) k.agent_view = m.ui.agent_view->id;
+    k.agents_working = std::any_of(m.d.agents.begin(), m.d.agents.end(), [](const auto& a) {
+        return a.state == tools::agent_jobs::State::Running;
+    });
 
     return k;
 }

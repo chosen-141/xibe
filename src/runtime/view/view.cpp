@@ -8,6 +8,7 @@
 #include <maya/core/render_context.hpp>
 #include <maya/widget/xibe/line.hpp>
 #include <maya/platform/io.hpp>
+#include <maya/widget/xibe/agent_window.hpp>
 #include <maya/widget/xibe/app_layout.hpp>
 #include <maya/widget/xibe/overlay.hpp>
 
@@ -23,6 +24,12 @@
 #include "xibe/runtime/view/panels.hpp"
 #include "xibe/runtime/view/status_bar/status_bar.hpp"
 #include "xibe/runtime/view/thread/thread.hpp"
+#include "xibe/runtime/view/helpers.hpp"
+#include "xibe/runtime/view/thread/conversation.hpp"
+#include "xibe/runtime/view/shown.hpp"
+#include "xibe/runtime/view/palette.hpp"
+#include "xibe/runtime/view/look.hpp"
+#include "xibe/runtime/panel/agents.hpp"
 
 namespace pn = xibe::ui::panel;
 
@@ -105,6 +112,38 @@ maya::Element compose_panel(maya::Element base, maya::Element overlay) {
 }
 
 } // namespace
+
+namespace {
+
+// The subagent the user is inside, drawn as a window (maya::AgentWindow):
+// the same rows the main thread would draw for it, built in an AgentPass at
+// the width the window gives them.
+std::optional<maya::Element> agent_window(const Model& m, int cols) {
+    const auto& v = m.ui.agent_view;
+    if (!v) return std::nullopt;
+    namespace pa = panel::agents;
+    const auto* a = pa::find(m.d.agents, v->id);
+
+    maya::AgentWindow::Config wc;
+    {
+        // The window's inner width: the column's padding, then its border
+        // and padding on each side.
+        maya::RenderContext ctx{std::max(20, cols - 6), maya::available_height(),
+                                maya::render_generation(), /*auto_height=*/true};
+        maya::RenderContextGuard guard(ctx);
+        AgentPass pass;
+        wc.rows = std::move(conversation_config(m).live_tail);
+    }
+    const std::string type = a ? a->agent_type : std::string{"agent"};
+    wc.label = std::string{ui::mark::diamond} + " " + type;
+    if (a && !a->title.empty()) wc.label += ui::mark::sep + a->title;
+    if (a && !a->model.empty()) wc.state = pretty_model_label(a->model);
+    wc.frame  = role_brand_alt;
+    wc.scroll = &v->scroll;
+    return maya::AgentWindow{std::move(wc)}.build();
+}
+
+}  // namespace
 
 maya::Element view(const Model& m) {
     // Apply the appearance prefs before painting anything.
@@ -200,6 +239,13 @@ maya::Element view(const Model& m) {
         alc.thread        = thread_config(m);
         alc.changes_strip = changes_strip_config(m);
         alc.above_composer = slash_menu(m);
+        // Inside a subagent its conversation is a window over the main
+        // transcript, which goes on underneath untouched (shown.hpp).
+        if (auto win = agent_window(m, cols)) {
+            alc.above_composer      = std::move(*win);
+            alc.above_composer_fill = true;
+            alc.viewport_rows       = rows;
+        }
         alc.composer      = composer_config(m);
         alc.status_bar    = status_bar_config(m);
         overlay = pick_panel(m);
