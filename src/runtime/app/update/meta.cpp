@@ -38,6 +38,7 @@
 #include "xibe/runtime/panel/smart_form.hpp"
 #include "xibe/runtime/app/settings_cache.hpp"
 #include "xibe/runtime/view/helpers.hpp"
+#include "xibe/runtime/panel/agents.hpp"   // Quit's background-agent guard
 
 namespace pn = xibe::ui::panel;
 
@@ -1023,6 +1024,17 @@ Cmd meta_update(Model& m, msg::MetaMsg mm) {
             return Cmd::none();
         },
         [&](Quit) -> Cmd {
+            // Background agents die with the process. Quitting with one at
+            // work asks once: a second ^C within a few seconds quits.
+            if (const auto n = ui::panel::agents::running(m.d.agents, /*background_only=*/true);
+                n > 0 && m.now >= m.d.quit_armed_until) {
+                m.d.quit_armed_until = m.now + std::chrono::seconds{4};
+                return set_status_toast(m,
+                    (n == 1 ? std::string{"A subagent is"} : std::to_string(n) + " subagents are")
+                        + " still working in the background \xc2\xb7 ^C again to quit and stop "
+                        + (n == 1 ? "it" : "them"),
+                    std::chrono::seconds{4});
+            }
             // Trip the active turn's cancel token FIRST. If a stream (or a tool)
             // is in flight — exactly when the spinner/typewriter is animating —
             // its worker is blocked in the HTTP poll/SSL_read. Nothing else

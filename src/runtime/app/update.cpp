@@ -89,6 +89,7 @@ std::pair<Model, Cmd> update(Model m, Msg msg,
         [&](msg::SettingsListMsg sm) { return detail::settings_list_update(m, std::move(sm)); },
         [&](msg::ForkMsg fm)         { return detail::fork_update         (m, std::move(fm)); },
         [&](msg::TodoMsg tm)         { return detail::todo_update         (m, std::move(tm)); },
+        [&](msg::AgentsMsg am)       { return detail::agents_update       (m, std::move(am)); },
         [&](msg::LoginMsg lm)        { return detail::login_update        (m, std::move(lm)); },
         [&](msg::DiffReviewMsg dm)   { return detail::diff_review_update  (m, std::move(dm)); },
         [&](msg::SmartModeMsg sm)    { return detail::smart_mode_update   (m, std::move(sm)); },
@@ -311,6 +312,7 @@ XIBE_DOMAIN_UPDATE(StatsMsg,        stats_update)
 XIBE_DOMAIN_UPDATE(SettingsListMsg, settings_list_update)
 XIBE_DOMAIN_UPDATE(ForkMsg,         fork_update)
 XIBE_DOMAIN_UPDATE(TodoMsg,         todo_update)
+XIBE_DOMAIN_UPDATE(AgentsMsg,       agents_update)
 XIBE_DOMAIN_UPDATE(LoginMsg,        login_update)
 XIBE_DOMAIN_UPDATE(DiffReviewMsg,   diff_review_update)
 XIBE_DOMAIN_UPDATE(SmartModeMsg,    smart_mode_update)

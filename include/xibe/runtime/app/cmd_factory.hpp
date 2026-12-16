@@ -366,6 +366,14 @@ struct LoopBreak {
 // (tools::bg_jobs) and dispatches one BackgroundJobDone per job.
 [[nodiscard]] Sub background_jobs_sub();
 
+// Always on: watches the Agents registry (tools::agent_jobs) and posts an
+// AgentsChanged snapshot when it changes, at most ~8 per second.
+[[nodiscard]] Sub agents_sub();
+// The Agents panel's actions on one run (#156).
+[[nodiscard]] Cmd agent_steer(std::string id, std::string text);
+[[nodiscard]] Cmd agent_stop(std::string id);
+[[nodiscard]] Cmd agent_to_background(std::string id);
+
 // Walk ~/.xibe/threads/ and parse every thread JSON off the UI thread.
 // Dispatches `ThreadsLoaded{vec}` on completion. The directory walk +
 // parse can take seconds with hundreds of multi-MB files in real-world

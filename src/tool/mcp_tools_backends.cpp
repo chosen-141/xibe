@@ -16,6 +16,7 @@
 #include "xibe/util/user_root.hpp"
 #include "xibe/tool/mcp_tools_backends.hpp"
 #include "xibe/tool/bg_jobs.hpp"   // background-job notices in the run loop
+#include "xibe/tool/agent_jobs.hpp"   // background subagents, steering (#156)
 #include "xibe/runtime/app/wire_audit.hpp"
 #include "xibe/util/home_dir.hpp"
 
@@ -2101,6 +2102,14 @@ public:
 
     std::string run(const mt::Call& call, const mt::SubagentRequest& sreq,
                     bool& is_error) override {
+        const CallContext& ctx = context_of(call);
+        // Stop or message a run the registry knows (#156). Only the main
+        // conversation's runs are registered; anywhere else a session_id
+        // falls through to resuming a finished session, as it always did.
+        if (sreq.stop) return stop_run(ctx, sreq.session_id, is_error);
+        if (!sreq.session_id.empty() && ctx.cap.get())
+            if (auto sent = steer_run(ctx, sreq); !sent.empty()) return sent;
+
         // Every task run carries a RunStats: it is how the model choice goes
         // in and the finished conversation comes out (for resuming). Its
         // defaults change nothing else about the run.
@@ -2144,29 +2153,307 @@ public:
             st.session_id        = new_session_id();
         }
 
-        std::string report = run_with_stats(call, req, is_error, &st);
+        // The main conversation, in a host that can deliver a report later:
+        // the run gets a thread of its own and a place in the Agents panel,
+        // so it can be moved to the background, messaged and stopped.
+        if (ctx.depth == 0 && ctx.cap.get() && agent_jobs::host_delivers(ctx.capability()))
+            return run_managed(ctx, std::move(req), sreq, std::move(st), is_error);
 
-        // Keep the conversation so a follow-up continues it (Zed's
-        // spawn_agent session_id): a partial run is resumed with "what
-        // remains", not restarted with the whole task.
-        if (!st.final_thread.messages.empty()) {
-            auto s = std::make_shared<SubagentSession>();
-            s->agent_type = resolve_agent_type(req.agent_type)->name;
-            s->model      = st.model.empty() ? st.model_override : st.model;
-            s->provider   = st.provider_override;
-            s->effort     = st.effort;
-            s->messages   = std::move(st.final_thread.messages);
-            save_session(st.session_id, std::move(s));
-        }
+        std::string report = run_with_stats(call, req, is_error, &st);
+        save_finished(req, st);
+        if (sreq.background)
+            report = "(background runs aren't available here, so it ran to the end "
+                     "first)\n" + report;
         return report;
+    }
+
+    // Keep the conversation so a follow-up continues it (Zed's
+    // spawn_agent session_id): a partial run is resumed with "what
+    // remains", not restarted with the whole task.
+    static void save_finished(const mt::SubagentRequest& req, RunStats& st) {
+        if (st.final_thread.messages.empty()) return;
+        auto s = std::make_shared<SubagentSession>();
+        s->agent_type = resolve_agent_type(req.agent_type)->name;
+        s->model      = st.model.empty() ? st.model_override : st.model;
+        s->provider   = st.provider_override;
+        s->effort     = st.effort;
+        s->messages   = std::move(st.final_thread.messages);
+        save_session(st.session_id, std::move(s));
+    }
+
+    // ── Runs in the Agents registry (#156) ──────────────────────────────
+
+    // What a managed run takes to its own thread: plain data only (the
+    // calling context's sinks and capability stay with the call).
+    struct Launch {
+        mt::SubagentRequest          req;
+        std::vector<Message>         history;
+        std::string                  model_override;
+        std::string                  provider_override;
+        std::string                  model_source;
+        std::string                  session_id;
+        std::optional<Effort>        effort;
+        std::string                  reader;
+        std::string                  conversation;
+        std::vector<std::string>     commit_trailers;
+        std::string                  workspace;
+        std::vector<std::string>     extra_roots;
+        std::string                  project;
+        int                          depth = 0;
+        std::optional<std::chrono::steady_clock::time_point> deadline;
+        std::stop_token              stop;   // agent_jobs::stop()
+    };
+
+    static std::string title_of(const mt::SubagentRequest& r) {
+        std::string t = !r.description.empty() ? r.description
+                      : r.prompt.substr(0, r.prompt.find('\n'));
+        constexpr std::size_t kMax = 80;
+        if (t.size() > kMax) {
+            std::size_t cut = kMax;
+            while (cut > 0 && (static_cast<unsigned char>(t[cut]) & 0xC0) == 0x80) --cut;
+            t.resize(cut);
+            t += "\xe2\x80\xa6";
+        }
+        return t;
+    }
+
+    static std::string how_to_reach(const std::string& id) {
+        return "To add to its instructions: task(session_id: \"" + id
+             + "\", prompt: \"...\"). To stop it: task(session_id: \"" + id
+             + "\", stop: true).";
+    }
+
+    static std::string stop_run(const CallContext& ctx, const std::string& id, bool& is_error) {
+        if (!ctx.cap.get()) {
+            is_error = true;
+            return "task: there is no running subagent to stop here";
+        }
+        const auto& cap = ctx.capability();
+        if (agent_jobs::stop(cap, id))
+            return "Stopping " + id + ". It ends at its next step; what it found so "
+                   "far arrives as its report.";
+        is_error = true;
+        if (agent_jobs::find(cap, id))
+            return "task: " + id + " is not running; it already finished.";
+        return "task: no running subagent " + id + ".";
+    }
+
+    // A session_id that names a RUNNING subagent: the prompt is a message to
+    // it. Empty when it isn't running (the caller resumes it instead).
+    static std::string steer_run(const CallContext& ctx, const mt::SubagentRequest& sreq) {
+        const auto& cap = ctx.capability();
+        const auto info = agent_jobs::find(cap, sreq.session_id);
+        if (!info || info->state != agent_jobs::State::Running) return {};
+        if (agent_jobs::steer(cap, sreq.session_id, agent_jobs::From::Agent, sreq.prompt)
+            != agent_jobs::Sent::Ok)
+            return {};
+        return "Sent to " + sreq.session_id + " (" + info->agent_type + ", running for "
+             + agent_jobs::format_elapsed(std::chrono::steady_clock::now() - info->started)
+             + "). It reads your message before its next step"
+             + (info->background ? "; its report arrives when it finishes." : ".");
+    }
+
+    std::string run_managed(const CallContext& ctx, mt::SubagentRequest req,
+                            const mt::SubagentRequest& sreq, RunStats st, bool& is_error) {
+        const auto& cap = ctx.capability();
+        const std::string type_name{resolve_agent_type(req.agent_type)->name};
+        if (sreq.background
+            && agent_jobs::running_in_background(cap) >= agent_jobs::kMaxBackground) {
+            std::string ids;
+            for (const auto& i : agent_jobs::list(cap))
+                if (i.state == agent_jobs::State::Running && i.background)
+                    ids += (ids.empty() ? "" : ", ") + i.id;
+            is_error = true;
+            return "task: " + std::to_string(agent_jobs::kMaxBackground)
+                 + " background subagents are already running (" + ids + "). Wait "
+                   "for a report, or stop one with task(session_id, stop: true).";
+        }
+
+        const std::string id = st.session_id;
+        agent_jobs::Info info;
+        info.id         = id;
+        info.agent_type = type_name;
+        info.title      = title_of(sreq);
+        info.model      = st.model_override;   // auto: filled in at its first request
+        info.background = sreq.background;
+        std::stop_token stop = agent_jobs::begin(cap, std::move(info));
+
+        Launch l;
+        l.req               = std::move(req);
+        l.history           = std::move(st.history);
+        l.model_override    = std::move(st.model_override);
+        l.provider_override = std::move(st.provider_override);
+        l.model_source      = std::move(st.model_source);
+        l.session_id        = id;
+        l.effort            = st.effort;
+        l.reader            = ctx.reader;
+        l.conversation      = ctx.conversation;
+        l.commit_trailers   = ctx.commit_trailers;
+        l.workspace         = ctx.workspace;
+        l.extra_roots       = ctx.extra_roots;
+        l.project           = ctx.project;
+        l.depth             = ctx.depth;
+        l.deadline          = ctx.deadline;
+        l.stop              = std::move(stop);
+        ::xibe::util::run_isolated_detached("subagent.run",
+            [](const maya::unlocked& c, std::stop_token pool, Launch l) {
+                run_detached(c, std::move(pool), std::move(l));
+            }, std::move(l));
+
+        if (sreq.background)
+            return "Started " + id + " (" + type_name + ") in the background. Keep "
+                   "working or answer the user; its report arrives as a message when "
+                   "it finishes, so don't wait or poll for it. " + how_to_reach(id)
+                 + "\nsession_id: " + id;
+        return relay(ctx, id, is_error);
+    }
+
+    // An attached run: wait for it, showing its progress on this call's card,
+    // until it ends, the user moves it to the background, or the call is
+    // cancelled (which stops it, as Esc always has).
+    static std::string relay(const CallContext& ctx, const std::string& id, bool& is_error) {
+        using namespace std::chrono_literals;
+        const auto& cap = ctx.capability();
+        std::uint64_t seen = 0, grev = 0;
+        std::optional<std::chrono::steady_clock::time_point> stop_asked;
+        for (;;) {
+            const auto info = agent_jobs::find(cap, id);
+            if (!info) {
+                is_error = true;
+                return "task: the subagent run was lost";
+            }
+            if (info->rev != seen) {
+                seen = info->rev;
+                if (ctx.children && !info->children.empty()) ctx.children(info->children);
+                if (!info->feed.empty()) ctx.emit(info->feed);
+            }
+            if (info->state != agent_jobs::State::Running) {
+                is_error = info->state != agent_jobs::State::Done;
+                return info->report;
+            }
+            if (info->background)
+                return "The user moved " + id + " (" + info->agent_type + ") to the "
+                       "background; it keeps working. Its report arrives as a message "
+                       "when it finishes, so don't wait or poll for it. " + how_to_reach(id)
+                     + "\nsession_id: " + id;
+            if (!stop_asked && ctx.cancelled()) {
+                (void)agent_jobs::stop(cap, id);
+                stop_asked = std::chrono::steady_clock::now();
+            }
+            // A stopped run leaves within a step; one that doesn't (a tool
+            // stuck in a syscall) must not hold the cancelled turn.
+            if (stop_asked && std::chrono::steady_clock::now() - *stop_asked > 10s) {
+                is_error = true;
+                return "subagent cancelled: " + id + " is still winding down";
+            }
+            grev = agent_jobs::wait_past(cap, grev, 100ms);
+        }
+    }
+
+    // The run itself, on its own thread.
+    static void run_detached(const maya::unlocked& cap, std::stop_token pool, Launch l) {
+        const std::string id = l.session_id;
+        CallContext c;
+        c.cap.set(std::addressof(cap));
+        c.reader          = l.reader;
+        c.conversation    = l.conversation;
+        c.commit_trailers = l.commit_trailers;
+        c.workspace       = l.workspace;
+        c.extra_roots     = l.extra_roots;
+        c.project         = l.project;
+        c.depth           = l.depth;
+        c.deadline        = l.deadline;
+        c.cancel          = {l.stop, pool};
+        RunStats st;
+        st.history           = std::move(l.history);
+        st.model_override    = std::move(l.model_override);
+        st.provider_override = std::move(l.provider_override);
+        st.model_source      = std::move(l.model_source);
+        st.session_id        = id;
+        st.effort            = l.effort;
+
+        // The card's feed and nested calls go to the registry; whoever shows
+        // the run (its task card while attached, the Agents panel) reads
+        // them there. Both arrive on the run's thread, children first. The
+        // model it really runs on is known from its first request on.
+        auto kids = std::make_shared<std::vector<ToolUse::Child>>();
+        c.children = [kids](std::vector<ToolUse::Child> v) { *kids = std::move(v); };
+        c.progress = [kids, id, &st, shown = std::string{}](std::string_view feed) mutable {
+            maya::thread_root([&](const maya::unlocked& u) {
+                if (!st.model.empty() && st.model != shown) {
+                    shown = st.model;
+                    agent_jobs::set_model(u, id, shown);
+                }
+                agent_jobs::set_feed(u, id, std::string{feed}, *kids);
+            });
+        };
+
+        bool is_error = false;
+        std::string report;
+        try {
+            XibeSubagentRunner runner;
+            report = runner.run_with_stats(c, l.req, is_error, &st);
+        } catch (const std::exception& e) {
+            is_error = true;
+            report = std::string{"[subagent failed: "} + e.what() + "]";
+        }
+        if (!st.model.empty()) agent_jobs::set_model(cap, id, st.model);
+        save_finished(l.req, st);
+
+        using agent_jobs::State;
+        const State state = l.stop.stop_requested() ? State::Stopped
+                          : is_error                ? State::Failed
+                                                    : State::Done;
+        const auto info = agent_jobs::find(cap, id);
+        agent_jobs::finish(cap, id, state, report);
+        if (!info || !info->background) return;   // the call that waits reads it
+
+        // Detached: the report goes to the conversation that started it.
+        bg_jobs::Done d;
+        d.id         = id;
+        d.command    = info->agent_type + ": " + info->title;
+        d.code       = state == State::Done ? 0 : 1;
+        d.elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                           std::chrono::steady_clock::now() - info->started).count();
+        d.reader       = l.reader;
+        d.conversation = l.conversation;
+        d.notice       = background_notice(*info, state, report, d.elapsed_ms);
+        bg_jobs::post(cap, std::move(d));
+    }
+
+    static std::string background_notice(const agent_jobs::Info& info, agent_jobs::State state,
+                                         const std::string& report, std::int64_t elapsed_ms) {
+        using agent_jobs::State;
+        const char* verb = state == State::Done    ? "finished"
+                         : state == State::Stopped ? "was stopped"
+                                                   : "ended without finishing";
+        std::string out = "[background] subagent " + info.id + " (" + info.agent_type
+            + ": " + info.title + ") " + verb + " after "
+            + agent_jobs::format_elapsed(std::chrono::milliseconds{elapsed_ms}) + ".";
+        // What the user told it directly, so whoever reads the report knows
+        // why it may differ from what was asked.
+        std::string told;
+        for (const auto& n : info.notes) {
+            if (n.from != agent_jobs::From::User) continue;
+            std::string t = n.text.substr(0, 300);
+            if (t.size() < n.text.size()) t += "\xe2\x80\xa6";
+            told += "\n- " + t;
+        }
+        if (!told.empty()) out += "\nThe user messaged it while it ran:" + told;
+        out += "\n\n" + report;
+        return out;
     }
 
     std::string run_with_stats(const mt::Call& call, const mt::SubagentRequest& sreq,
                                bool& is_error, RunStats* stats) {
+        return run_with_stats(context_of(call), sreq, is_error, stats);
+    }
+
+    // `ctx` is the enclosing call's context: its progress card, cancel and
+    // the depth/deadline of the subagents around it.
+    std::string run_with_stats(const CallContext& ctx, const mt::SubagentRequest& sreq,
+                               bool& is_error, RunStats* stats) {
         is_error = false;
-        // The enclosing call's context: its progress card, cancel and the
-        // depth/deadline of the subagents around it.
-        const CallContext& ctx = context_of(call);
         auto cfg = subagent::current();
         if (!cfg.installed || cfg.model.empty()
             || (!cfg.stream && auth::is_empty(cfg.auth))) {
@@ -2506,6 +2793,37 @@ public:
                     note.role = Role::User;
                     note.text = std::move(text);
                     thread.messages.push_back(std::move(note));
+                }
+            }
+
+            // Messages sent to this run while it worked (#156): the parent's
+            // task(session_id, prompt), or the user's from the Agents panel.
+            // Read at a turn boundary, never mid-tool, like the user's own
+            // queued messages in the main conversation.
+            if (stats && !stats->session_id.empty()) {
+                auto notes = agent_jobs::take_unread(ctx.capability(), stats->session_id);
+                if (!notes.empty()) {
+                    std::string text = agent_jobs::format_notes(notes);
+                    if (!thread.messages.empty() && thread.messages.back().role == Role::User) {
+                        thread.messages.back().text += "\n\n" + text;
+                    } else {
+                        Message note;
+                        note.role = Role::User;
+                        note.text = std::move(text);
+                        thread.messages.push_back(std::move(note));
+                    }
+                    for (const auto& n : notes) {
+                        std::string first = n.text.substr(0, n.text.find('\n'));
+                        if (first.size() > 72) {
+                            std::size_t cut = 72;
+                            while (cut > 0 && (static_cast<unsigned char>(first[cut]) & 0xC0) == 0x80) --cut;
+                            first = first.substr(0, cut) + "\xe2\x80\xa6";
+                        }
+                        log += "\n  \xe2\x86\x90 ";   // ←
+                        log += n.from == agent_jobs::From::User ? "you: " : "parent: ";
+                        log += first;
+                    }
+                    live.emit(log);
                 }
             }
 
@@ -2947,7 +3265,16 @@ public:
                 }
             }
 
-            if (!ran_a_tool) break;   // final text answer (or nothing left to do)
+            if (!ran_a_tool) {
+                // A message arrived while it wrote what would have been its
+                // answer: it reads that first instead of ending on a reply
+                // that never saw it.
+                if (stats && !stats->session_id.empty() && !wrapup_nudged
+                    && !ctx.cancelled() && !run_reg.cancelled()
+                    && agent_jobs::has_unread(ctx.capability(), stats->session_id))
+                    continue;
+                break;   // final text answer (or nothing left to do)
+            }
         }
 
         // Extract the report. The AUTHORITATIVE report is the text of the

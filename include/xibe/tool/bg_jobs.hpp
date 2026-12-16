@@ -38,6 +38,11 @@ struct Done {
     std::int64_t       elapsed_ms = 0;
     std::string        tail;      // newest output, ~2 KB
     std::string        reader;    // who started it (CallContext::reader)
+    // A background subagent's report, already written for the model. Set:
+    // format_notice returns it as is (id is the run's "sa-…").
+    std::string        notice;
+    // The thread that started a background subagent; empty otherwise.
+    std::string        conversation;
 };
 
 // The observer handed to mcp-cpp (HostServices::job_observer).
@@ -48,6 +53,10 @@ struct Done {
                                           std::string_view reader);
 // Take whatever `reader` has now; never blocks.
 [[nodiscard]] std::vector<Done> take(const maya::unlocked& cap, std::string_view reader);
+
+// File a finished job's report for `d.reader` (a background subagent's
+// end, which no observer watches).
+void post(const maya::unlocked& cap, Done d);
 
 // Test seam: file a report as the observer would for an adopted job.
 void post_for_test(const maya::unlocked& cap, Done d);
@@ -119,6 +128,7 @@ namespace detail {
 }
 
 [[nodiscard]] inline std::string format_notice(const Done& d) {
+    if (!d.notice.empty()) return d.notice;
     return format_notice(d.id, d.command, d.code, d.elapsed_ms, d.tail);
 }
 

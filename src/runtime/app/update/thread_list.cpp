@@ -1094,7 +1094,16 @@ Cmd thread_list_update(Model& m, msg::ThreadListMsg tm) {
             // `\x1b[3J` cost (wipes the user's pre-xibe shell
             // scrollback) is acceptable because the user explicitly
             // asked for the content swap (picker select).
-            return cmd::swap_content_inline(m.d.ui().scrollback);
+            // Background subagent reports that landed while this thread
+            // wasn't open (#156) were parked for it: they arrive now.
+            Cmd parked = Cmd::none();
+            if (auto it = m.d.parked_agent_reports.find(m.d.current.id.value);
+                it != m.d.parked_agent_reports.end()) {
+                auto reports = std::move(it->second);
+                m.d.parked_agent_reports.erase(it);
+                parked = deliver_bg_notices_idle(m, std::move(reports));
+            }
+            return Cmd::batch(cmd::swap_content_inline(m.d.ui().scrollback), std::move(parked));
         },
     }, tm);
 }

@@ -1012,10 +1012,14 @@ Cmd finalize_turn(Model& m, StopReason stop_reason) {
     Cmd block_toast = Cmd::none();
 
     // Background-job notices that arrived during this turn and found no
-    // tool result to ride: deliver them now that the turn is over.
-    if (m.s.is_idle() && !m.d.pending_bg_notices.empty()) {
+    // tool result to ride, and background subagent reports (which never
+    // ride one): deliver them now that the turn is over.
+    if (m.s.is_idle()
+        && (!m.d.pending_bg_notices.empty() || !m.d.pending_agent_reports.empty())) {
         auto notices = std::move(m.d.pending_bg_notices);
         m.d.pending_bg_notices.clear();
+        for (auto& r : m.d.pending_agent_reports) notices.push_back(std::move(r));
+        m.d.pending_agent_reports.clear();
         return Cmd::batch(std::move(kp), deliver_bg_notices_idle(m, std::move(notices)));
     }
 
@@ -3373,14 +3377,19 @@ Cmd stream_update(Model& m, msg::StreamMsg sm) {
             m.s.phase = phase::Idle{};
             // Background-job notices held for this turn: the user stopped
             // it, so don't start another; leave them in the transcript.
-            if (!m.d.pending_bg_notices.empty()) {
+            if (!m.d.pending_bg_notices.empty() || !m.d.pending_agent_reports.empty()) {
                 Message note;
                 note.role = Role::User;
                 for (auto& n : m.d.pending_bg_notices) {
                     if (!note.text.empty()) note.text += "\n\n";
                     note.text += n;
                 }
+                for (auto& n : m.d.pending_agent_reports) {
+                    if (!note.text.empty()) note.text += "\n\n";
+                    note.text += n;
+                }
                 m.d.pending_bg_notices.clear();
+                m.d.pending_agent_reports.clear();
                 m.d.current.messages.push_back(std::move(note));
             }
             m.s.status = "cancelled";

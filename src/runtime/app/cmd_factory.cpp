@@ -18,6 +18,7 @@
 #include "xibe/domain/question.hpp"
 #include "xibe/tool/question_tool.hpp"
 #include "xibe/tool/bg_jobs.hpp"   // background_jobs_sub
+#include "xibe/tool/agent_jobs.hpp"   // agents_sub, the Agents panel's actions
 #include "xibe/domain/catalog.hpp"
 #include "xibe/runtime/app/deps.hpp"
 #include "xibe/runtime/app/update/internal.hpp"
@@ -3688,11 +3689,59 @@ Sub background_jobs_sub() {
     // wait_take wakes within half a second of a stop.
     return Sub::stream("bg/jobs",
         [](const maya::unlocked& cap, maya::Sink<Msg> out, std::stop_token stop) {
+            // While this stream drains the main conversation's inbox, a
+            // subagent may run in the background: its report has somewhere
+            // to go (tools/agent_jobs.hpp).
+            tools::agent_jobs::set_host_delivers(cap, true);
             while (!stop.stop_requested()) {
                 for (auto& d : tools::bg_jobs::wait_take(cap, stop, /*reader=*/""))
-                    out.send(Msg{BackgroundJobDone{d.id, tools::bg_jobs::format_notice(d)}});
+                    out.send(Msg{BackgroundJobDone{d.id, tools::bg_jobs::format_notice(d),
+                                                   !d.notice.empty(), d.conversation}});
+            }
+            tools::agent_jobs::set_host_delivers(cap, false);
+        });
+}
+
+Sub agents_sub() {
+    return Sub::stream("agents/watch",
+        [](const maya::unlocked& cap, maya::Sink<Msg> out, std::stop_token stop) {
+            // A running subagent updates its feed on every streamed token;
+            // the panel and the chip need a frame's worth, not each one.
+            // Coalesce: after a change, wait out a short window and send
+            // ONE snapshot of everything that happened in it.
+            constexpr auto kWindow = std::chrono::milliseconds{120};
+            std::uint64_t seen = 0;
+            while (!stop.stop_requested()) {
+                const auto rev = tools::agent_jobs::wait_past(cap, seen,
+                                                              std::chrono::milliseconds{500});
+                if (rev == seen) continue;
+                if (maya::delay_for(cap, stop, kWindow)) break;
+                seen = tools::agent_jobs::revision(cap);
+                out.send(Msg{AgentsChanged{tools::agent_jobs::list(cap)}});
             }
         });
+}
+
+Cmd agent_steer(std::string id, std::string text) {
+    return Cmd::task([](const maya::unlocked& cap, maya::Sink<Msg>, std::stop_token,
+                        std::string id, std::string text) {
+        (void)tools::agent_jobs::steer(cap, id, tools::agent_jobs::From::User,
+                                       std::move(text));
+    }, std::move(id), std::move(text));
+}
+
+Cmd agent_stop(std::string id) {
+    return Cmd::task([](const maya::unlocked& cap, maya::Sink<Msg>, std::stop_token,
+                        std::string id) {
+        (void)tools::agent_jobs::stop(cap, id);
+    }, std::move(id));
+}
+
+Cmd agent_to_background(std::string id) {
+    return Cmd::task([](const maya::unlocked& cap, maya::Sink<Msg>, std::stop_token,
+                        std::string id) {
+        (void)tools::agent_jobs::move_to_background(cap, id);
+    }, std::move(id));
 }
 
 namespace {

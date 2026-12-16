@@ -2034,6 +2034,91 @@ maya::Turn::Config turn_config(const Message& msg, std::size_t msg_idx,
         return cfg;
     }
 
+    // Background reports: a background subagent's report (#156) or a
+    // process_start job's exit, delivered as a User message the model reads
+    // in full. Without this it was a user bubble holding a whole report, as
+    // if the user had pasted it. Its own identity instead (◆ "Agent report"
+    // / ▶ "Background job"), the notice's first line, and the head of the
+    // report; the rest went to the agent.
+    if (msg.role == Role::User && std::string_view{msg.text}.starts_with("[background] ")) {
+        const std::string_view all = msg.text;
+        const bool agent = all.starts_with("[background] subagent ");
+        cfg.glyph      = agent ? ui::mark::diamond : ui::mark::play;
+        cfg.label      = agent ? "Agent report" : "Background job";
+        cfg.from_user  = false;
+        cfg.rail_color = agent ? role_brand_alt : status_info;
+        cfg.meta       = timestamp_hh_mm(msg.timestamp);
+        // Several reports can land together, one per "[background] " block.
+        constexpr std::string_view kSep = "\n\n[background] ";
+        std::vector<std::string_view> notices;
+        for (std::size_t at = 0;;) {
+            const auto p = all.find(kSep, at);
+            notices.push_back(all.substr(at, p == std::string_view::npos ? p : p - at));
+            if (p == std::string_view::npos) break;
+            at = p + 2;
+        }
+        for (std::string_view n : notices) {
+            n.remove_prefix(std::min(n.size(), std::string_view{"[background] "}.size()));
+            const auto nl = n.find('\n');
+            const std::string_view head = n.substr(0, nl);
+            const bool bad = head.find(" exited with code 0") == std::string_view::npos
+                && (head.find(" exited with code") != std::string_view::npos
+                    || head.find("ended without finishing") != std::string_view::npos);
+            cfg.body.emplace_back(maya::Turn::PlainText{
+                .content = std::string{head}, .color = bad ? status_error : fg});
+            if (nl == std::string_view::npos) continue;
+            // The prose: past a subagent report's header block ("Subagent
+            // report (…)", outcome, session_id, model), else the rest.
+            std::string_view body = n.substr(nl + 1);
+            if (const auto r = body.find("Subagent report ("); r != std::string_view::npos) {
+                std::string told;
+                const std::string_view raw_told = body.substr(0, r);
+                for (std::size_t at = 0; at < raw_told.size();) {
+                    const auto e = raw_told.find('\n', at);
+                    const auto line = raw_told.substr(at, e == std::string_view::npos ? e : e - at);
+                    if (!line.empty()) {
+                        if (!told.empty()) told += '\n';
+                        told += line;
+                    }
+                    if (e == std::string_view::npos) break;
+                    at = e + 1;
+                }
+                if (!told.empty())
+                    cfg.body.emplace_back(maya::Turn::PlainText{
+                        .content = std::move(told), .color = role_brand_alt});
+                body = body.substr(r);
+                const auto blank = body.find("\n\n");
+                body = blank == std::string_view::npos ? std::string_view{} : body.substr(blank + 2);
+            }
+            // One block, its lines together: the head of what it said.
+            constexpr int kRows = 5;
+            int shown = 0, more = 0;
+            std::string said;
+            for (std::size_t at = 0; at < body.size();) {
+                const auto e = body.find('\n', at);
+                const auto line = body.substr(at, e == std::string_view::npos ? e : e - at);
+                if (line.find_first_not_of(" \t") != std::string_view::npos) {
+                    if (shown < kRows) {
+                        if (!said.empty()) said += '\n';
+                        said += line;
+                        ++shown;
+                    } else {
+                        ++more;
+                    }
+                }
+                if (e == std::string_view::npos) break;
+                at = e + 1;
+            }
+            if (more > 0)
+                said += "\n" + std::string{ui::mark::more} + " " + std::to_string(more)
+                      + (more == 1 ? " more line" : " more lines") + " for the agent";
+            if (!said.empty())
+                cfg.body.emplace_back(maya::Turn::PlainText{.content = std::move(said),
+                                                            .color = text_secondary});
+        }
+        return cfg;
+    }
+
     // Smart Mode ROUTING card: a synthetic, wire-inert event surfacing the
     // per-turn routing DECISION (which model + effort the turn ran on, the
     // classified complexity that scaled it, and which layers are active).

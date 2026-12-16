@@ -206,6 +206,7 @@ set(XIBE_TOOL_SOURCES
     src/tool/util/partial_json.cpp
     src/tool/util/call_leak.cpp
     src/tool/subagent.cpp
+    src/tool/agent_jobs.cpp
     src/tool/skills.cpp
     src/tool/skills_screen.cpp
     src/tool/skills_cli.cpp
@@ -260,6 +261,7 @@ set(XIBE_RUNTIME_NOMAIN_SOURCES
     src/runtime/app/update/checkpoints.cpp
     src/runtime/app/update/rag.cpp
     src/runtime/app/update/stats.cpp
+    src/runtime/app/update/agents.cpp
     src/runtime/app/update/settings_list.cpp
     src/runtime/panel/settings_items.cpp
     src/runtime/panel/form.cpp
@@ -341,6 +343,7 @@ set(XIBE_RUNTIME_NOMAIN_SOURCES
     src/runtime/view/panels/todo.cpp
     src/runtime/view/panels/rag.cpp
     src/runtime/view/panels/stats.cpp
+    src/runtime/view/panels/agents.cpp
     src/runtime/view/panels/skills.cpp
     src/runtime/view/panels/settings_list.cpp
     src/runtime/view/panels/fork.cpp

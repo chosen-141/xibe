@@ -1,0 +1,330 @@
+// agents.cpp — the Agents panel (^D, #156).
+//
+// The subagents the conversation started: which are working, which are in
+// the background, what each is doing right now, and a message box to talk
+// to the selected one while it works. A finished run stays listed with its
+// report until the registry rolls it off.
+//
+//   ╭─────────────── Agents · 2 running ────────────────╮
+//   │  RUNNING                                          │
+//   │ ▌⠋ explorer  map the auth flow    ↗ bg · 2m 13s   │
+//   │  ⠋ coder     fix the login test        41s        │
+//   │  FINISHED                                         │
+//   │  ✓ reviewer  review the diff     done · 3m ago    │
+//   │ ───────────────────────────────────────────────── │
+//   │  map the auth flow                                │
+//   │  explorer · turn 7/64 · 14 tools · sa-1b1a8        │
+//   │  ✓ Read   src/auth/login.cpp              180ms   │
+//   │  ┃ The login flow starts in handle_login() …      │
+//   │  ← you  also check the refresh path · delivered   │
+//   │ ───────────────────────────────────────────────── │
+//   │  → explorer  also check the refresh path▌         │
+//   │  type message · ↵ send · ↑↓ agent · ^B bg · Esc   │
+//   ╰───────────────────────────────────────────────────╯
+//
+// The rows are the registry snapshot on the Model (AgentsChanged); nothing
+// here reads the registry itself.
+
+#include "panels_prologue.hpp"
+
+#include "xibe/runtime/panel/agents.hpp"
+#include "xibe/runtime/view/look.hpp"
+
+#include <maya/core/motion.hpp>
+#include <maya/widget/xibe/rows.hpp>
+
+#include <string>
+#include <string_view>
+
+namespace xibe::ui {
+
+namespace {
+
+namespace pa = xibe::ui::panel::agents;
+using pa::Info;
+using pa::State;
+
+std::string spinner() {
+    constexpr auto f = maya::detail::get_spinner_frames<maya::SpinnerStyle::Dots>();
+    return std::string{f.frames[maya::anim::frame_index(
+        static_cast<std::size_t>(f.count), static_cast<double>(f.interval) * 1000.0)]};
+}
+
+std::string elapsed(std::chrono::steady_clock::duration d) {
+    return tools::agent_jobs::format_elapsed(d);
+}
+
+// "3m ago" for a run that ended.
+std::string ago(std::chrono::steady_clock::time_point t, std::chrono::steady_clock::time_point now) {
+    const auto s = std::chrono::duration_cast<std::chrono::seconds>(now - t).count();
+    if (s < 10)   return "just now";
+    if (s < 60)   return std::to_string(s) + "s ago";
+    if (s < 3600) return std::to_string(s / 60) + "m ago";
+    return std::to_string(s / 3600) + "h ago";
+}
+
+std::size_t unread(const Info& a) {
+    std::size_t n = 0;
+    for (const auto& note : a.notes) if (!note.read) ++n;
+    return n;
+}
+
+// The feed's pieces: its first line is the runner's status header
+// ("◆ explorer · turn 3/64 · 14 tools · 2m 3s"); what the agent has written
+// follows a U+E01E marker.
+struct Feed {
+    std::string turn_tools;            // "turn 3/64 · 14 tools"
+    std::vector<std::string> said;     // its newest prose lines
+};
+
+Feed parse_feed(std::string_view feed) {
+    Feed f;
+    const auto nl = feed.find('\n');
+    const std::string_view head = feed.substr(0, nl);
+    constexpr std::string_view kDot = " \xc2\xb7 ";
+    std::vector<std::string_view> parts;
+    for (std::size_t at = 0;;) {
+        const auto p = head.find(kDot, at);
+        parts.push_back(head.substr(at, p == std::string_view::npos ? p : p - at));
+        if (p == std::string_view::npos) break;
+        at = p + kDot.size();
+    }
+    if (parts.size() >= 3)
+        f.turn_tools = std::string{parts[1]} + std::string{kDot} + std::string{parts[2]};
+
+    constexpr std::string_view kSaid = "\xee\x80\x9e";
+    if (const auto p = feed.rfind(kSaid); p != std::string_view::npos) {
+        std::string_view said = feed.substr(p + kSaid.size());
+        std::vector<std::string_view> lines;
+        for (std::size_t at = 0; at <= said.size();) {
+            const auto e = said.find('\n', at);
+            const auto line = said.substr(at, e == std::string_view::npos ? e : e - at);
+            if (line.find_first_not_of(" \t") != std::string_view::npos) lines.push_back(line);
+            if (e == std::string_view::npos) break;
+            at = e + 1;
+        }
+        constexpr std::size_t kSaidRows = 3;
+        const std::size_t from = lines.size() > kSaidRows ? lines.size() - kSaidRows : 0;
+        for (std::size_t i = from; i < lines.size(); ++i) f.said.emplace_back(lines[i]);
+    }
+    return f;
+}
+
+// The first lines of a finished run's report.
+std::vector<std::string> report_head(std::string_view r, std::size_t rows) {
+    std::vector<std::string> out;
+    // Past the runner's header block ("Subagent report (…)", outcome,
+    // session_id, model): that part is for the model.
+    if (const auto h = r.find("Subagent report ("); h != std::string_view::npos) {
+        const auto blank = r.find("\n\n", h);
+        r = blank == std::string_view::npos ? std::string_view{} : r.substr(blank + 2);
+    }
+    for (std::size_t at = 0; at <= r.size() && out.size() < rows;) {
+        const auto e = r.find('\n', at);
+        const auto line = r.substr(at, e == std::string_view::npos ? e : e - at);
+        if (line.find_first_not_of(" \t") != std::string_view::npos
+            && !line.starts_with("session_id:"))
+            out.emplace_back(line);
+        if (e == std::string_view::npos) break;
+        at = e + 1;
+    }
+    return out;
+}
+
+maya::Color state_hue(State s) {
+    switch (s) {
+        case State::Running: return info;
+        case State::Done:    return success;
+        case State::Failed:  return danger;
+        case State::Stopped: return muted;
+    }
+    return muted;
+}
+
+std::string state_badge(State s) {
+    switch (s) {
+        case State::Running: return spinner();
+        case State::Done:    return mark::ok;
+        case State::Failed:  return mark::fail;
+        case State::Stopped: return mark::stop;
+    }
+    return mark::off;
+}
+
+Panel::Item agent_row(const Info& a, std::chrono::steady_clock::time_point now,
+                      std::size_t type_w) {
+    Panel::Item row;
+    row.badge       = state_badge(a.state);
+    row.badge_style = fg_bold(state_hue(a.state));
+    std::string type = a.agent_type;
+    if (type.size() < type_w) type.append(type_w - type.size(), ' ');
+    row.leading = type + "  " + a.title;
+    // The agent type in the agents ink, the task in plain text: you pick by
+    // what it is doing, and the type says who is doing it.
+    for (int i = 0; i < static_cast<int>(a.agent_type.size()); ++i) row.highlight.push_back(i);
+    row.highlight_fg  = role_brand_alt;
+    row.leading_style = a.state == State::Running ? fg_of(fg) : fg_of(text_secondary);
+
+    // Most telling first: the cell is cut from the right when space runs out.
+    std::string tail;
+    if (a.state == State::Running) {
+        if (a.background) tail += std::string{mark::external} + " ";
+        tail += elapsed(now - a.started);
+        if (const auto n = unread(a); n > 0)
+            tail += " \xc2\xb7 " + std::to_string(n) + " queued";
+    } else {
+        tail += std::string{tools::agent_jobs::state_name(a.state)} + " \xc2\xb7 " + ago(a.ended, now);
+    }
+    row.trailing       = std::move(tail);
+    row.trailing_style = a.state == State::Running && a.background ? fg_of(info) : fg_dim(muted);
+    return row;
+}
+
+// The selected agent, under the list: what it's doing, what it said, what
+// it was told.
+void agent_detail(std::vector<Element>& out, const Info& a, std::chrono::steady_clock::time_point now) {
+    const Feed f = parse_feed(a.feed);
+    out.push_back(pane::Lede{a.title});
+    std::string facts = a.agent_type;
+    if (!a.model.empty()) facts += " \xc2\xb7 " + a.model;
+    if (a.state == State::Running && !f.turn_tools.empty()) facts += " \xc2\xb7 " + f.turn_tools;
+    out.push_back(pane::Note{std::move(facts)});
+    if (a.state == State::Running && !a.background)
+        out.push_back(pane::Note{"The turn is waiting on it. ^B moves it to the background.",
+                                 /*warn=*/true});
+
+    if (a.state == State::Running) {
+        // Its newest calls, one row each, exactly as its task card draws them.
+        constexpr std::size_t kCalls = 4;
+        const std::size_t n = a.children.size();
+        const std::size_t from = n > kCalls ? n - kCalls : 0;
+        if (from > 0)
+            out.push_back(pane::More{static_cast<int>(from), "earlier call"});
+        for (std::size_t k = from; k < n; ++k) {
+            const ToolUse kt = child_as_tool_use(a.children[k], a.started);
+            using CS = pane::ChildCall::State;
+            const auto st = a.children[k].state;
+            const std::int64_t ms = a.children[k].ms;
+            out.push_back(pane::ChildCall{
+                .state = st == ToolUse::Child::State::Done   ? CS::Done
+                       : st == ToolUse::Child::State::Failed ? CS::Failed : CS::Running,
+                .name = tool_display_name(kt.name.value),
+                .hue = tool_category_color(kt.name.value),
+                .detail = tool_timeline_detail(kt),
+                .duration = ms <= 0 ? std::string{}
+                          : ms < 1000 ? std::to_string(ms) + "ms"
+                          : std::to_string(ms / 1000) + "." + std::to_string((ms % 1000) / 100) + "s",
+            });
+        }
+        if (a.children.empty() && f.said.empty())
+            out.push_back(pane::Pending{"starting", spinner()});
+        // What it has written, on the rail its calls' output uses.
+        for (const auto& line : f.said)
+            out.push_back(pane::ChildOutput{.text = line});
+    } else {
+        const auto took = elapsed(a.ended - a.started);
+        using K = pane::Status::Kind;
+        out.push_back(a.state == State::Done
+            ? pane::Status{std::string{mark::ok} + " done", " in " + took, K::Ok}
+            : a.state == State::Failed
+            ? pane::Status{std::string{mark::fail} + " ended without finishing", " after " + took, K::Error}
+            : pane::Status{std::string{mark::stop} + " stopped", " after " + took, K::Quiet});
+        for (const auto& line : report_head(a.report, 4))
+            out.push_back(pane::ChildOutput{.text = line, .failed = a.state == State::Failed});
+        out.push_back(pane::Help{a.background
+            ? "Its report went to the conversation."
+            : "Its report went back to the agent that started it."});
+    }
+
+    // What it was told while it worked, newest last.
+    constexpr std::size_t kNotes = 3;
+    const std::size_t nn = a.notes.size();
+    for (std::size_t k = nn > kNotes ? nn - kNotes : 0; k < nn; ++k) {
+        const auto& note = a.notes[k];
+        std::string who = note.from == tools::agent_jobs::From::User ? "you" : "main agent";
+        out.push_back(pane::Words{{
+            {std::string{"  "} + mark::back + " " + who + "  ", pane::Words::Lead},
+            {note.text, pane::Words::Value},
+            {note.read ? "  \xc2\xb7 delivered" : "  \xc2\xb7 queued for its next step",
+             pane::Words::Plain},
+        }});
+    }
+    (void)now;
+}
+
+}  // namespace
+
+Element agents_panel(const Model& m) {
+    const auto* p = m.ui.panel.get<pn::Agents>();
+    if (!p) return maya::Panel::empty();
+    const auto now  = maya::anim_now();
+    const auto rows = pa::ordered(m.d.agents);
+    const std::size_t running = pa::running(m.d.agents, /*background_only=*/false);
+    const Info* sel = pa::find(m.d.agents, p->selected);
+
+    Panel::Config cfg;
+    cfg.header_rule = false;
+    cfg.title  = running > 0 ? " Agents \xc2\xb7 " + std::to_string(running) + " running "
+                             : std::string{" Agents "};
+    cfg.accent    = role_brand_alt;
+    cfg.min_width = kPanelWide;
+    cfg.scroll    = nullptr;
+
+    if (rows.empty()) {
+        cfg.prebuilt.push_back(pane::Empty{
+            "No agents yet.",
+            "Ask for work \"in the background\" and keep talking while it runs."});
+        cfg.viewport_h = 2;
+    } else {
+        std::size_t type_w = 0;
+        for (const auto* a : rows) type_w = std::max(type_w, a->agent_type.size());
+        bool in_finished = false;
+        if (rows.front()->state == State::Running)
+            cfg.items.push_back(section_header(SectionHeader{"Running", info}));
+        for (const auto* a : rows) {
+            if (a->state != State::Running && !in_finished) {
+                cfg.items.push_back(section_header(SectionHeader{"Finished", muted}));
+                in_finished = true;
+            }
+            if (sel == a) cfg.selected = static_cast<int>(cfg.items.size());
+            cfg.items.push_back(agent_row(*a, now, type_w));
+        }
+        cfg.viewport_h = std::min(static_cast<int>(cfg.items.size()), 9);
+    }
+    // The spinners and the elapsed clocks move on their own.
+    if (running > 0) maya::anim::keep_animating_after(100);
+
+    cfg.footer.push_back(pane::Rule{});
+    if (sel) agent_detail(cfg.footer, *sel, now);
+    if (sel) cfg.footer.push_back(pane::Rule{});
+
+    const bool live = sel && sel->state == State::Running;
+    if (live) {
+        cfg.footer.push_back(pane::Field{
+            .label = std::string{mark::arrow} + " " + sel->agent_type,
+            .text = p->input, .cursor = p->input_cursor,
+            .width = panel_terminal_cols() - 24, .accent = role_brand_alt});
+    } else if (sel) {
+        cfg.footer.push_back(pane::Help{
+            "It has finished. Ask the main agent to follow up and it picks up "
+            "where it left off."});
+    }
+    if (p->confirm_stop && sel)
+        cfg.note = "^X again to stop " + sel->agent_type + " \xc2\xb7 any other key cancels";
+
+    cfg.footer.push_back(pane::Gap{});
+    std::vector<Hint> keys;
+    if (live) {
+        keys.push_back({"type", "a message", 5});
+        keys.push_back({"Enter", "send", 5, role_brand_alt});
+    }
+    if (rows.size() > 1) keys.push_back({mark::updown, "agent", 4});
+    if (live && !sel->background) keys.push_back({"^B", "background", 4, info});
+    if (live) keys.push_back({"^X", p->confirm_stop ? "confirm stop" : "stop", 3, danger});
+    keys.push_back({"Esc", "close", 4});
+    cfg.footer.push_back(key_hints(std::move(keys)));
+
+    return Panel{std::move(cfg)}.build();
+}
+
+}  // namespace xibe::ui

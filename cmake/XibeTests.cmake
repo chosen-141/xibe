@@ -86,7 +86,7 @@ set(_XIBE_CONSOLIDATED
     theme_discipline_test
     key_routing_test
     native_visibility_test
-    palette_nav_test panel_test panel_nav_test status_bar_cache_test status_banner_test thread_switch_peek_test changes_strip_test
+    palette_nav_test agents_panel_test panel_test panel_nav_test status_bar_cache_test status_banner_test thread_switch_peek_test changes_strip_test
     appearance_rows_test
     issue37_terminal_respect_test
     param_tag_repair_test call_leak_test parallel_fanout_test shell_cmd_alias_test sandbox_escape_test sandbox_pane_test sandbox_broker_test handoff_gate_test spawn_work_budget_test handoff_shell_test scope_test table_render_test
@@ -567,6 +567,7 @@ if(MAYA_TARGET_POSIX)
 endif()
 xibe_fold_test(toolset_e2e_test         TIMEOUT 120)
 xibe_fold_test(subagent_report_test     TIMEOUT 60)
+xibe_fold_test(agent_jobs_test          TIMEOUT 60)
 xibe_fold_test(plugin_disabled_tools_test TIMEOUT 60)
 xibe_fold_test(tool_budget_env_test     TIMEOUT 60)
 xibe_fold_test(frozen_invariant_fuzz)
@@ -1147,7 +1148,7 @@ foreach(_s ${_TOOLCHAIN_SUITES})
     xibe_add_ctest(toolchain.${_s} TIMEOUT 120 LABELS "toolchain;rerun"
         COMMAND xibe_tests --source-file=*${_s}.cpp)
 endforeach()
-foreach(_f toolset_e2e_test tool_budget_env_test plugin_disabled_tools_test subagent_report_test)
+foreach(_f toolset_e2e_test tool_budget_env_test plugin_disabled_tools_test subagent_report_test agent_jobs_test)
     set_property(TEST ${_f} APPEND PROPERTY LABELS toolchain)
 endforeach()
 

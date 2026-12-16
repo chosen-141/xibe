@@ -1087,8 +1087,12 @@ std::vector<Done> take(const maya::unlocked& cap, std::string_view reader) {
                            std::string{reader});
 }
 
-void post_for_test(const maya::unlocked& cap, Done d) {
+void post(const maya::unlocked& cap, Done d) {
     bg_state().with(cap, [](BgJobsState& s, Done d) { s.deliver(std::move(d)); }, std::move(d));
+}
+
+void post_for_test(const maya::unlocked& cap, Done d) {
+    post(cap, std::move(d));
 }
 
 }  // namespace bg_jobs

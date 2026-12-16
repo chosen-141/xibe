@@ -8,6 +8,7 @@
 
 #include <optional>
 #include <limits>
+#include <map>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -44,6 +45,7 @@
 #include "xibe/runtime/library.hpp"      // Library: what is installed on disk
 #include "xibe/rag/embed_backend.hpp"    // Env::embed_defaults
 #include "xibe/io/clipboard.hpp"         // ClipboardWalk
+#include "xibe/tool/agent_jobs.hpp"      // Domain::agents (#156)
 
 namespace xibe {
 
@@ -443,6 +445,22 @@ struct Model {
         // (update/tool.cpp); if the turn ends with none, finalize_turn sends
         // them as a queued message. Not persisted.
         std::vector<std::string>         pending_bg_notices;
+        // Background subagent reports that arrived mid-turn. Too long to
+        // ride a tool result: finalize_turn sends them once the turn ends.
+        // Not persisted.
+        std::vector<std::string>         pending_agent_reports;
+        // Reports for a thread other than the open one (the agent was
+        // started there), by thread id; delivered when it is opened again.
+        // Not persisted: a background agent lives as long as the process.
+        std::map<std::string, std::vector<std::string>> parked_agent_reports;
+        // The Agents registry as the UI last saw it (AgentsChanged): the
+        // panel, the composer chip and background task cards read it.
+        // `agents_rev` bumps on every snapshot. Not persisted.
+        std::vector<tools::agent_jobs::Info> agents;
+        std::uint64_t                    agents_rev = 0;
+        // A Quit while background agents run arms this; a second Quit
+        // before it quits (update/meta.cpp).
+        std::chrono::steady_clock::time_point quit_armed_until{};
 
         // Session-scoped "always allow" grants, keyed by tool name
         // (e.g. "shell", "write"). Set by PermissionApproveAlways;

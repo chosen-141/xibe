@@ -5,6 +5,17 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
 ## [Unreleased]
 
 ### Added
+- **Subagents can work in the background (#156).** Ask for work "in the
+  background" and the agent starts a subagent with
+  `task(background: true)`, keeps talking with you, and reads its report
+  when it lands in the thread as an **Agent report**. [[Ctrl+D]] opens the
+  new **Agents** panel: what each subagent is doing right now, a message
+  box to steer the selected one (it reads your message before its next
+  step), [[Ctrl+B]] to move a subagent that's holding up the turn to the
+  background, and [[Ctrl+X]] to stop one. The agent can steer and stop
+  them too: `task(session_id, prompt)` on a running subagent sends it a
+  message, `task(session_id, stop: true)` stops it. Up to four run at
+  once; the composer shows **◆ N agents** while any work.
 - **Every request is about half the size.** A new `core` tool profile,
   now what `auto` picks for capable models, sends 17 everyday tools
   (read, edit, shell, grep, outline, search_code, repo_map, task, web
@@ -76,6 +87,11 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
   from there on it updates as xibe. The `agentty` command alias stays.
 
 ### Fixed
+- **Over ACP, background processes report back.** When a process the
+  agent started with `process_start` ended, the report was filed and never
+  read. It now rides the session's next tool result, as it does in the
+  TUI. Each ACP session also keeps its own "you already read this file"
+  memory instead of sharing one with every other session.
 - **Every Sandbox setting now does what it says.** A new check
   (`sandbox_settings_check`) sets each row and runs a real command to see
   the effect; it found three that didn't. **Time limit** was never

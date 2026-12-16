@@ -233,6 +233,29 @@ bool task_body(const ToolUse& tc, maya::ToolBodyPreview::Config& out) {
     if (!tc.is_terminal() || card_output(tc).empty()) return true;
 
     const std::string_view raw = card_output(tc);
+    // #156: the call didn't wait for a report. Its output is written for the
+    // model ("don't poll…"); the user gets what it means for them instead.
+    if (!tc.is_failed()) {
+        std::string said;
+        if (raw.starts_with("Started sa-"))
+            said = "Working in the background. Its report will arrive in this "
+                   "thread. ^D to watch it or send it a message.";
+        else if (raw.starts_with("The user moved sa-"))
+            said = "Moved to the background. Its report will arrive in this "
+                   "thread. ^D to watch it or send it a message.";
+        else if (raw.starts_with("Sent to sa-"))
+            said = "Delivered before its next step: " + safe_arg(tc.args, "prompt");
+        else if (raw.starts_with("Stopping sa-"))
+            said = "Asked to stop. What it found so far arrives as its report.";
+        if (!said.empty()) {
+            out.kind = Kind::CodeBlock;
+            out.text = std::move(said);
+            out.text_color = text_secondary;
+            out.colorize = false;
+            out.show_all = true;
+            return true;
+        }
+    }
     const bool partial = tc.is_failed()
         && (raw.find("turn budget") != std::string_view::npos
             || raw.find("wall-clock") != std::string_view::npos

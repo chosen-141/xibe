@@ -891,6 +891,16 @@ static std::string tool_timeline_detail_base(const ToolUse& tc) {
         // count parsed from the report header ("Subagent report (type, N
         // turns):") so the card doubles as a compact result log.
         std::string type = safe("agent_type");
+        // A call that talks to a RUNNING agent rather than starting one
+        // (#156): say which agent and what happened, not "general".
+        if (tc.is_terminal()) {
+            const std::string_view out = card_output(tc);
+            const std::string sid = safe("session_id");
+            if (out.starts_with("Sent to sa-"))
+                return std::string{"message "} + ui::mark::arrow + " " + sid;
+            if (out.starts_with("Stopping sa-"))
+                return "stop " + sid;
+        }
         // Still streaming its arguments: say so rather than name a type the
         // model hasn't picked (it was "general" for a second, then flipped
         // to "explorer"). Pending/args-streaming only; once the call runs
@@ -926,6 +936,12 @@ static std::string tool_timeline_detail_base(const ToolUse& tc) {
         // the first row of the live BODY instead (task_body.cpp).
         if (tc.is_terminal()) {
             const std::string_view out = card_output(tc);
+            // Started in (or moved to) the background: the card settles at
+            // once and the live view is the Agents panel (^D).
+            if (out.starts_with("Started sa-") || out.starts_with("The user moved sa-")) {
+                detail += ui::mark::gap_sep + std::string{ui::mark::external} + " background";
+                return detail;
+            }
             if (auto p = out.find("report ("); p != std::string::npos) {
                 if (auto end = out.find(')', p); end != std::string::npos) {
                     // "(type, N turns)" — keep only the "N turns" half; the

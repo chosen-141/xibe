@@ -233,6 +233,7 @@ namespace xibe::ui::panel {
         case Kind::Stats:           return Msg{CloseStats{}};
         case Kind::Skills:          return Msg{CloseSkills{}};
         case Kind::SkillsSettings:  return Msg{CloseSkillsSettings{}};
+        case Kind::Agents:          return Msg{CloseAgents{}};
         case Kind::SettingsList:    return Msg{CloseSettingsList{}};
         case Kind::PluginEdit:      return Msg{ClosePluginEdit{}};
         case Kind::Appearance:      return Msg{CloseAppearance{}};

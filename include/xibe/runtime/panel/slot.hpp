@@ -302,6 +302,16 @@ struct SkillsSettings : WithFrom {
         return s;
     }();
 };
+// The Agents panel (#156): subagents the conversation started, live. The
+// cursor is the selected run's ID, not a row: the list re-sorts as runs
+// start and end, and the selection must stay on the agent you picked.
+// `input` is the message being typed to it; `confirm_stop` arms ^X.
+struct Agents : WithFrom {
+    std::string selected;
+    std::string input;
+    int         input_cursor = 0;
+    bool        confirm_stop = false;
+};
 
 using Variant = std::variant<
     None,
@@ -309,7 +319,7 @@ using Variant = std::variant<
     Palette, Mention, Symbol,
     CodeBlocks, CodeBlockResult, ToolOutput, Checkpoints,
     Rag, SettingsList, PluginEdit, Appearance, Sandbox, SandboxList, Fork,
-    DiffReview, Stats, Skills, SkillsSettings>;
+    DiffReview, Stats, Skills, SkillsSettings, Agents>;
 
 // The one indirection that lets the type refer to itself: a stashed parent
 // is a whole slot value, from included.
@@ -552,6 +562,7 @@ enum class Kind {
     Stats,
     Skills,
     SkillsSettings,
+    Agents,
 };
 
 // Slot alternative → Kind. An exhaustive visitor: adding an alternative
@@ -584,6 +595,7 @@ enum class Kind {
         Kind operator()(const Stats&)           const { return Kind::Stats; }
         Kind operator()(const Skills&)          const { return Kind::Skills; }
         Kind operator()(const SkillsSettings&)  const { return Kind::SkillsSettings; }
+        Kind operator()(const Agents&)          const { return Kind::Agents; }
     };
     return std::visit(V{}, s.raw());
 }

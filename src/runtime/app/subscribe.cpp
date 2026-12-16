@@ -164,6 +164,11 @@ bool animation_demand(const Model& m) noexcept {
         // tick down. Without this the app goes fully idle after a failed
         // iteration and the loop silently never resumes until a keystroke.
         || m.ui.composer.loop_wait_until_ms > 0
+        // The Agents panel shows each running agent's elapsed time.
+        || (m.ui.panel.is<ui::panel::Agents>()
+            && std::any_of(m.d.agents.begin(), m.d.agents.end(), [](const auto& a) {
+                   return a.state == tools::agent_jobs::State::Running;
+               }))
         || reveal_draining(m);
 }
 
@@ -743,6 +748,33 @@ std::optional<Msg> on_thread_list(const KeyEvent& ev, bool renaming) {
     return nav::translate(s, ev);
 }
 
+// The Agents panel (#156). Typing writes a message to the selected agent and
+// Enter sends it, so letters type and only chords act: ^B moves an attached
+// run to the background, ^X (twice) stops it, ^D (the key that opened it)
+// or Esc closes.
+std::optional<Msg> on_agents_panel(const KeyEvent& ev) {
+    nav::NavSpec s;
+    s.close     = [] { return Msg{CloseAgents{}}; };
+    s.select    = [] { return Msg{AgentsSend{}}; };
+    s.move      = [](int d) { return Msg{AgentsMove{d}}; };
+    s.filter_bs = [] { return Msg{AgentsBackspace{}}; };
+    s.filter_ch = [](char32_t c) { return Msg{AgentsInput{c}}; };
+    s.jump      = [](nav::Jump j) {
+        return Msg{AgentsMove{j == nav::Jump::Home || j == nav::Jump::PageUp ? -1000 : 1000}};
+    };
+    s.toggle_close_chord = U'd';
+    s.extra = [](const KeyEvent& e) -> std::optional<Msg> {
+        const auto v = nav::char_view(e);
+        if (!v || !v->ctrl) return std::nullopt;   // chords only
+        switch (v->c) {
+            case U'b': return Msg{AgentsBackground{}};
+            case U'x': return Msg{AgentsStop{}};
+            default:   return std::nullopt;
+        }
+    };
+    return nav::translate(s, ev);
+}
+
 // Smart Mode config: shared grammar + vim nav; Space toggles the row,
 // x resets the selected slot to auto.
 // Smart Mode. Same three lines as Retrieval, by construction — that is what
@@ -1173,6 +1205,10 @@ std::optional<Msg> on_global(const KeyEvent& ev) {
                 case U'y': case U'Y': return RedrawScreen{};
                 case U'r': case U'R': return OpenDiffReview{};
                 case U'n': case U'N': return NewThread{};
+                // ^D — the Agents panel (#156): subagents running beside the
+                // conversation. Free here: the composer deletes forward with
+                // Delete, not ^D.
+                case U'd': case U'D': return OpenAgents{};
                 case U't': case U'T': return OpenTodoModal{};
                 case U'e': case U'E': return ComposerOpenEditor{};
                 // ^B — LOOP: send this message, then keep re-sending it after
@@ -1590,6 +1626,7 @@ std::optional<Msg> on_key(const Model& m, const KeyEvent& ev) {
                                        });
                     case OK::DiffReview:     return on_diff_review(ev);
                     case OK::Todo:           return on_todo_modal(ev);
+                    case OK::Agents:         return on_agents_panel(ev);
                     case OK::None:           break;
                 }
                 return std::nullopt;
@@ -1678,6 +1715,7 @@ Msg on_paste(const Model& m, const maya::PasteEvent& pe) {
     // composer hidden behind it.
     // A question's free answer is the composer, so a paste lands there (below).
     if (active_panel == ui::panel::Kind::Login) return LoginPaste{std::move(s)};
+    if (active_panel == ui::panel::Kind::Agents) return AgentsPaste{std::move(s)};
     if (so && so->input_active)                 return SettingsListPaste{std::move(s)};
     if (active_panel == ui::panel::Kind::ThreadList && tl && !tl->renaming.empty())
         return ThreadListRenamePaste{std::move(s)};
@@ -1796,6 +1834,8 @@ Sub subscribe(const Model& m) {
     // Background-job end reports (process_start): always on, one stream
     // for the life of the app. SubsKey::background_jobs keys it.
     Sub jobs_sub = cmd::background_jobs_sub();
+    // The Agents registry (#156): always on, like the jobs stream.
+    Sub agents_sub = cmd::agents_sub();
 
     // Tick drives every time-based animation. THREE gates must agree on
     // WHAT is animating, and animation_demand (subscribe.hpp) is now the
@@ -1805,8 +1845,9 @@ Sub subscribe(const Model& m) {
     // per-term rationale lives on animation_demand's definition above.
     if (animation_demand(m))
         return Sub::batch(Sub::every(streaming_tick_period(m.env), Tick{}),
-                          std::move(login_sub), std::move(jobs_sub));
-    return Sub::batch(std::move(login_sub), std::move(jobs_sub));
+                          std::move(login_sub), std::move(jobs_sub),
+                          std::move(agents_sub));
+    return Sub::batch(std::move(login_sub), std::move(jobs_sub), std::move(agents_sub));
 }
 
 // Everything subscribe() reads, and nothing else. See SubsKey.

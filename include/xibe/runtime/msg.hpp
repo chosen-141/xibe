@@ -481,6 +481,11 @@ struct RetryStream {};
 struct BackgroundJobDone {
     std::string id;
     std::string notice;
+    // A background subagent's report ("sa-…"): long, so it never rides a
+    // tool result; it waits for the turn to end, then goes in on its own.
+    bool agent = false;
+    // The thread that started it (agent reports only); empty: the open one.
+    std::string conversation;
 };
 
 // ── Tool execution (local) ───────────────────────────────────────────────
@@ -903,6 +908,22 @@ struct ToolOutputFind {
 
 // ── Todo modal ───────────────────────────────────────────────────────────
 struct OpenTodoModal {};
+
+// ── Agents panel (#156) ───────────────────────────────────────────────────
+// The subagents the conversation started: live status, a message box to
+// steer the selected one, ^B to move an attached one to the background,
+// ^X (twice) to stop it. AgentsChanged is the registry snapshot, posted by
+// the always-on "agents/watch" subscription.
+struct OpenAgents {};
+struct CloseAgents {};
+struct AgentsMove { int delta = 0; };
+struct AgentsInput { char32_t ch = 0; };
+struct AgentsBackspace {};
+struct AgentsPaste { std::string text; };
+struct AgentsSend {};
+struct AgentsStop {};
+struct AgentsBackground {};
+struct AgentsChanged { std::vector<tools::agent_jobs::Info> agents; };
 struct CloseTodoModal {};
 
 // ── Smart Mode overlay ───────────────────────────────────────────────────
@@ -1741,6 +1762,10 @@ using ForkMsg = std::variant<
 using TodoMsg = std::variant<
     OpenTodoModal, CloseTodoModal>;
 
+using AgentsMsg = std::variant<
+    OpenAgents, CloseAgents, AgentsMove, AgentsInput, AgentsBackspace,
+    AgentsPaste, AgentsSend, AgentsStop, AgentsBackground, AgentsChanged>;
+
 using LoginMsg = std::variant<
     OpenLogin, CloseLogin, LoginBack, SignOut,
     OpenAccounts, AccountMove, AccountSelect, AccountRemove,
@@ -1841,6 +1866,7 @@ using MsgBase = std::variant<
     msg::SettingsListMsg,
     msg::ForkMsg,
     msg::TodoMsg,
+    msg::AgentsMsg,
     msg::LoginMsg,
     msg::DiffReviewMsg,
     msg::SmartModeMsg,
@@ -1898,6 +1924,7 @@ consteval int leaf_domain_count() {
          + int{in_variant_v<L, msg::StatsMsg>}
          + int{in_variant_v<L, msg::ForkMsg>}
          + int{in_variant_v<L, msg::TodoMsg>}
+         + int{in_variant_v<L, msg::AgentsMsg>}
          + int{in_variant_v<L, msg::LoginMsg>}
          + int{in_variant_v<L, msg::DiffReviewMsg>}
          + int{in_variant_v<L, msg::SmartModeMsg>}
@@ -1973,7 +2000,7 @@ static_assert(leaf_domain_count<OpenSkillsSettings>()        == 1,
 // `std::visit(overload{...})` in update() that calls one detail::*_update per
 // domain, plus the matching XibeApp overload). Mismatch → the new domain
 // has no arm and dispatch loses it silently.
-static_assert(std::variant_size_v<MsgBase> == 28,
+static_assert(std::variant_size_v<MsgBase> == 29,
               "Msg domain count changed — update the dispatcher in "
               "src/runtime/app/update.cpp and this proof to match");
 

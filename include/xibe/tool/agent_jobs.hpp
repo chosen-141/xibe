@@ -1,0 +1,131 @@
+#pragma once
+// xibe::tools::agent_jobs — the live list of subagents the main conversation
+// started (#156).
+//
+// A `task` call used to be one blocking tool call: the parent waited, the user
+// waited, and nobody could say anything to the subagent until it was done.
+// With a host that can deliver a report later (the TUI), a top-level run lives
+// here instead, on a thread of its own:
+//
+//   * attached   the task call waits for it and relays its progress to the
+//                card, exactly as before. The user can move it to the
+//                background at any point (Agents panel); the call then
+//                returns and the run carries on.
+//   * background the call returned at once with the run's id. The report
+//                arrives through the background-jobs inbox (bg_jobs.hpp) as a
+//                message to the conversation that started it.
+//
+// Either way the run reads MESSAGES sent to it (the parent agent via
+// task(session_id, prompt), the user from the Agents panel) at the top of its
+// next turn, and can be stopped by id.
+//
+// One leaf lock over plain data. The UI reads snapshots (list()) and waits on
+// the revision; nothing here calls out while holding the lock.
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <stop_token>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <maya/runtime.hpp>
+
+#include "xibe/domain/conversation.hpp"
+
+namespace xibe::tools::agent_jobs {
+
+// Background runs at once. A fifth start is refused with a clear reason; the
+// model can wait for a report or stop one.
+inline constexpr std::size_t kMaxBackground = 4;
+
+enum class State : std::uint8_t { Running, Done, Failed, Stopped };
+enum class From  : std::uint8_t { User, Agent };
+
+// A message sent to a run while it works.
+struct Note {
+    From        from = From::User;
+    std::string text;
+    bool        read = false;   // handed to the run at a turn boundary
+};
+
+struct Info {
+    std::string id;           // the run's session id ("sa-…")
+    std::string agent_type;
+    std::string title;        // display_description, else the prompt's first line
+    std::string model;
+    bool        background = false;
+    State       state = State::Running;
+    std::chrono::steady_clock::time_point started{};
+    std::chrono::steady_clock::time_point ended{};
+    // The live card text, exactly what an attached task card gets as its
+    // progress (status line, activity, what it has said), and its nested
+    // tool calls. The panel draws a background run with the same card.
+    std::string feed;
+    std::vector<ToolUse::Child> children;
+    std::vector<Note> notes;  // oldest first
+    std::string report;       // the task result once it ended
+    std::uint64_t rev = 0;    // bumps on every change to this entry
+};
+
+[[nodiscard]] constexpr std::string_view state_name(State s) noexcept {
+    switch (s) {
+        case State::Running: return "running";
+        case State::Done:    return "done";
+        case State::Failed:  return "failed";
+        case State::Stopped: return "stopped";
+    }
+    return "running";
+}
+
+// ── Host capability ─────────────────────────────────────────────────────
+// Set by a host that delivers background reports (the TUI drains the
+// bg_jobs inbox). Off (xibe run, ACP, mcp-serve, tests by default): every
+// run stays attached to its call, as it always was, and `background` is
+// answered by running attached.
+void set_host_delivers(const maya::unlocked& cap, bool on);
+[[nodiscard]] bool host_delivers(const maya::unlocked& cap);
+
+// ── The runner's side ───────────────────────────────────────────────────
+// Register a run. A finished entry with the same id (a resumed session) is
+// replaced. Returns the token that stop() trips.
+[[nodiscard]] std::stop_token begin(const maya::unlocked& cap, Info info);
+void set_feed(const maya::unlocked& cap, const std::string& id, std::string feed,
+              std::vector<ToolUse::Child> children);
+void set_model(const maya::unlocked& cap, const std::string& id, std::string model);
+// Messages not yet handed to the run, marked read. Empty when none.
+[[nodiscard]] std::vector<Note> take_unread(const maya::unlocked& cap, const std::string& id);
+[[nodiscard]] bool has_unread(const maya::unlocked& cap, const std::string& id);
+void finish(const maya::unlocked& cap, const std::string& id, State state, std::string report);
+
+// ── Everyone else ───────────────────────────────────────────────────────
+enum class Sent : std::uint8_t { Ok, Ended, Unknown };
+[[nodiscard]] Sent steer(const maya::unlocked& cap, const std::string& id, From from,
+                         std::string text);
+// Ask a running run to stop. False when it isn't running.
+bool stop(const maya::unlocked& cap, const std::string& id);
+// Detach a running, attached run from its call. False when it isn't one.
+bool move_to_background(const maya::unlocked& cap, const std::string& id);
+
+[[nodiscard]] std::vector<Info> list(const maya::unlocked& cap);
+[[nodiscard]] std::optional<Info> find(const maya::unlocked& cap, const std::string& id);
+[[nodiscard]] std::size_t running_in_background(const maya::unlocked& cap);
+// The registry's revision: bumps on any change to any entry.
+[[nodiscard]] std::uint64_t revision(const maya::unlocked& cap);
+// Block until the revision passes `since`, `d` elapses, or `stop` is
+// requested. Returns the revision seen.
+[[nodiscard]] std::uint64_t wait_past(const maya::unlocked& cap, std::uint64_t since,
+                                      std::chrono::milliseconds d);
+
+// For tests: forget every entry.
+void reset_for_test(const maya::unlocked& cap);
+
+// The steer messages as the run reads them, one block.
+[[nodiscard]] std::string format_notes(const std::vector<Note>& notes);
+
+// "3m 12s", "45s".
+[[nodiscard]] std::string format_elapsed(std::chrono::steady_clock::duration d);
+
+} // namespace xibe::tools::agent_jobs

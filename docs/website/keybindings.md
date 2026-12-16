@@ -40,6 +40,7 @@ These work from the main screen.
 | [[Ctrl+P]] | Provider picker (add or switch backends, hosts, accounts) |
 | [[Ctrl+S]] | Smart Mode overlay (routing + learning) |
 | [[Ctrl+T]] | Todo / plan view |
+| [[Ctrl+D]] | [Agents](/docs/subagents#background-subagents): watch, message and stop the subagents this session started |
 | [[Ctrl+G]] | Run a code block from the newest reply on your real terminal |
 | [[Ctrl+R]] | [Review pending diffs](clip:diff-review) |
 | [[Ctrl+O]] | Tool output viewer: browse the full output of past tool calls |
@@ -174,6 +175,16 @@ When the agent has edited files, [[Ctrl+R]] opens the review pane. The edits are
 | [[Ctrl+O]] | Close |
 
 The thinking reader ([[Ctrl+U]]) uses the same keys; [[Ctrl+U]] closes it.
+
+## Agents ([[Ctrl+D]])
+
+| Key | Action |
+|---|---|
+| type, then [[Enter]] | Send a message to the selected agent. It reads it before its next step |
+| [[↑]] / [[↓]] | Select an agent |
+| [[Ctrl+B]] | Move the selected agent to the background, so the turn waiting on it carries on |
+| [[Ctrl+X]] | Stop the selected agent (press twice). Its report still arrives |
+| [[Esc]] or [[Ctrl+D]] | Close |
 
 ## Code blocks ([[Ctrl+G]])
 

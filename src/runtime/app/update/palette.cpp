@@ -103,6 +103,7 @@ template <class T, class V>
         // ── Go ──
         add(Command::OpenThreads,      emit<OpenThreadList>());
         add(Command::OpenPlan,         emit<OpenTodoModal>());
+        add(Command::OpenAgents,       emit<OpenAgents>());
         add(Command::InspectToolOutputs, emit<OpenToolOutput>());
         add(Command::ReadThinking,     emit<OpenThinking>());
         add(Command::RunCodeBlock,     emit<OpenCodeBlocks>());

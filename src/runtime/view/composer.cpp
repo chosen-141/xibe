@@ -18,6 +18,7 @@
 #include <maya/core/motion.hpp>   // anim::keep_animating_after (typing-window lapse wake)
 #include <maya/widget/xibe/line.hpp>
 #include "xibe/runtime/view/look.hpp"
+#include "xibe/runtime/panel/agents.hpp"   // the ◆ agents chip
 
 namespace xibe::ui {
 
@@ -261,6 +262,16 @@ maya::Composer::Config composer_config(const Model& m) {
     cfg.warn_color      = warn;
     cfg.highlight_color = highlight;
     cfg.queued          = m.ui.composer.queued.size();
+    // Subagents at work (#156): "◆ 2 agents", the door to ^D. Amber while
+    // one holds a message it hasn't read yet.
+    if (const auto n = ui::panel::agents::running(m.d.agents, /*background_only=*/false); n > 0) {
+        cfg.agents       = std::to_string(n) + (n == 1 ? " agent" : " agents");
+        bool queued_note = false;
+        for (const auto& a : m.d.agents)
+            if (a.state == tools::agent_jobs::State::Running)
+                for (const auto& note : a.notes) queued_note = queued_note || !note.read;
+        cfg.agents_color = queued_note ? warn : role_brand_alt;
+    }
     // LOOP (^B): armed → ⟳ chip + tinted border. `looping()` (not the raw
     // flag) so an armed-but-empty payload can't paint a loop that will
     // never fire.
@@ -455,6 +466,8 @@ maya::Composer::Config composer_config(const Model& m) {
         .add(static_cast<std::uint64_t>(cfg.state))
         .add(cfg.active_color)
         .add(static_cast<std::uint64_t>(cfg.queued))
+        .add(std::string_view{cfg.agents})
+        .add(cfg.agents_color)
         // Loop mode changes the border hue AND adds a chip whose label
         // carries the iteration count — both must move the hash or an
         // auto-send would repaint nothing.

@@ -1,0 +1,352 @@
+// agent_jobs_test — background subagents and steering (#156).
+//
+// Drives the REAL `task` tool and XibeSubagentRunner with a scripted stream,
+// in a host that delivers background reports (the TUI's role), and checks:
+//
+//   A. the registry: steer/read/finish/stop/background, row order, notes.
+//   B. task(background) returns at once with an id; a steer sent with
+//      task(session_id, prompt) reaches the run at its next turn, even one
+//      that was about to end; the report arrives in the bg_jobs inbox.
+//   C. an attached run moved to the background returns its call at once and
+//      still reports.
+//   D. task(session_id, stop) stops a running agent; its report says so.
+//   E. a fifth background agent is refused with the running ids.
+//   F. a host that can't deliver runs `background` attached.
+
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <filesystem>
+#include <functional>
+#include <string>
+#include <string_view>
+#include <thread>
+
+#include <unistd.h>
+
+#include <nlohmann/json.hpp>
+
+#include "xibe/provider/selection.hpp"
+#include "xibe/provider/stream_epilogue.hpp"
+#include "xibe/provider/anthropic/transport.hpp"
+#include "xibe/runtime/msg.hpp"
+#include "xibe/tool/agent_jobs.hpp"
+#include "xibe/tool/bg_jobs.hpp"
+#include "xibe/tool/mcp_tools_bridge.hpp"
+#include "xibe/tool/registry.hpp"
+#include "xibe/tool/subagent.hpp"
+#include "xibe/tool/tool.hpp"
+#include "agtest_cap.hpp"
+
+using nlohmann::json;
+using namespace xibe;
+namespace aj = xibe::tools::agent_jobs;
+namespace fs = std::filesystem;
+using namespace std::chrono_literals;
+
+namespace {
+
+int g_checks = 0;
+int g_fails  = 0;
+
+void check(bool ok, const std::string& what) {
+    ++g_checks;
+    if (ok) std::printf("ok:   %s\n", what.c_str());
+    else  { std::printf("FAIL: %s\n", what.c_str()); ++g_fails; }
+}
+
+bool has(std::string_view hay, std::string_view needle) {
+    return hay.find(needle) != std::string_view::npos;
+}
+
+struct TaskOut { std::string text; bool is_error = false; };
+
+TaskOut call_task(const json& args) {
+    const auto td = tool::DynamicDispatch::resolve("task");
+    if (!td) return {"[task tool missing]", true};
+    auto r = tool::DynamicDispatch::execute_with(agtest::cap(), td, "task", args, {});
+    if (!r) return {r.error().detail, true};
+    return {r->text, false};
+}
+
+std::string id_of(const std::string& out) {
+    const auto p = out.rfind("\nsession_id: ");
+    if (p == std::string::npos) return {};
+    std::string id = out.substr(p + 13);
+    return id.substr(0, id.find_first_of("\n "));
+}
+
+using Script = std::function<void(int turn, const provider::Request&, const provider::EventSink&)>;
+
+void install(Script script) {
+    auto counter = std::make_shared<std::atomic<int>>(0);
+    tools::subagent::Config cfg;
+    cfg.auth  = auth::ApiKeyHeader{"sk-test-not-real"};
+    cfg.model = "test-model";
+    cfg.stream = [counter, script](const maya::unlocked&, provider::Request req,
+                                   provider::EventSink sink) {
+        const int turn = counter->fetch_add(1);
+        provider::StreamResult result;
+        provider::EventSink recording = [&](Msg m) {
+            if (auto* sm = std::get_if<msg::StreamMsg>(&m))
+                if (auto* f = std::get_if<StreamFinished>(sm)) {
+                    result.end  = provider::StreamEnd::AlreadyTerminated;
+                    result.stop = f->stop_reason;
+                }
+            sink(std::move(m));
+        };
+        script(turn, req, recording);
+        return result;
+    };
+    tools::subagent::install(std::move(cfg));
+}
+
+void say(const provider::EventSink& sink, const std::string& t) {
+    sink(Msg{msg::StreamMsg{StreamTextDelta{t}}});
+    sink(Msg{msg::StreamMsg{StreamFinished{StopReason::EndTurn}}});
+}
+
+// Bounded: a scripted turn that waits on the test never hangs the suite.
+bool wait_for(const std::atomic<bool>& flag, std::chrono::milliseconds d = 10s) {
+    const auto until = std::chrono::steady_clock::now() + d;
+    while (!flag.load()) {
+        if (std::chrono::steady_clock::now() > until) return false;
+        std::this_thread::sleep_for(5ms);
+    }
+    return true;
+}
+
+std::string last_user(const provider::Request& req) {
+    for (auto it = req.messages.rbegin(); it != req.messages.rend(); ++it)
+        if (it->role == Role::User) return it->text;
+    return {};
+}
+
+// The main conversation's next report for `id`, within `d`. Reports for
+// other runs that turn up meanwhile are kept for their own call.
+std::vector<tools::bg_jobs::Done>& stash() {
+    static std::vector<tools::bg_jobs::Done> s;
+    return s;
+}
+std::string report_for(const std::string& id, std::chrono::milliseconds d = 15s) {
+    const auto until = std::chrono::steady_clock::now() + d;
+    while (true) {
+        for (auto& r : tools::bg_jobs::take(agtest::cap(), "")) stash().push_back(std::move(r));
+        for (auto it = stash().begin(); it != stash().end(); ++it)
+            if (it->id == id) {
+                std::string n = tools::bg_jobs::format_notice(*it);
+                stash().erase(it);
+                return n;
+            }
+        if (std::chrono::steady_clock::now() >= until) return {};
+        std::this_thread::sleep_for(10ms);
+    }
+}
+
+bool wait_state(const std::string& id, aj::State s, std::chrono::milliseconds d = 15s) {
+    const auto until = std::chrono::steady_clock::now() + d;
+    while (std::chrono::steady_clock::now() < until) {
+        if (auto i = aj::find(agtest::cap(), id); i && i->state == s) return true;
+        std::this_thread::sleep_for(5ms);
+    }
+    return false;
+}
+
+}  // namespace
+
+int main() {
+    {
+        std::error_code ec;
+        const auto dir = fs::temp_directory_path(ec) / ("xibe-agent-jobs-" + std::to_string(::getpid()));
+        fs::create_directories(dir, ec);
+        if (!ec) fs::current_path(dir, ec);
+    }
+    {
+        provider::Selection sel;
+        sel.kind = provider::Kind::OpenAI;
+        provider::select(::xibe::IoAccess::grant(), sel);
+    }
+    const auto& cap = agtest::cap();
+
+    // ── A. The registry ─────────────────────────────────────────────────
+    {
+        aj::reset_for_test(cap);
+        aj::Info a; a.id = "sa-a"; a.agent_type = "explorer"; a.title = "map it";
+        a.background = true;
+        auto tok = aj::begin(cap, a);
+        check(aj::steer(cap, "sa-a", aj::From::User, "look at auth too") == aj::Sent::Ok,
+              "A: a running agent takes a message");
+        check(aj::has_unread(cap, "sa-a"), "A: the message waits unread");
+        auto got = aj::take_unread(cap, "sa-a");
+        check(got.size() == 1 && got[0].text == "look at auth too", "A: the run reads it once");
+        check(!aj::has_unread(cap, "sa-a") && aj::take_unread(cap, "sa-a").empty(),
+              "A: then it's read");
+        check(has(aj::format_notes(got), "Message from the user"), "A: the run is told who sent it");
+        check(aj::running_in_background(cap) == 1, "A: one background agent counted");
+        check(aj::stop(cap, "sa-a") && tok.stop_requested(), "A: stop trips the run's token");
+        aj::finish(cap, "sa-a", aj::State::Stopped, "partial");
+        check(aj::steer(cap, "sa-a", aj::From::User, "x") == aj::Sent::Ended,
+              "A: a finished agent refuses messages");
+        check(aj::steer(cap, "sa-none", aj::From::User, "x") == aj::Sent::Unknown,
+              "A: an unknown id is unknown");
+        check(!aj::stop(cap, "sa-a"), "A: stopping a finished agent is a no-op");
+
+        aj::Info b; b.id = "sa-b"; b.agent_type = "coder";
+        (void)aj::begin(cap, b);
+        check(aj::move_to_background(cap, "sa-b"), "A: an attached run can be moved to the background");
+        check(!aj::move_to_background(cap, "sa-b"), "A: only once");
+        const auto rev = aj::revision(cap);
+        aj::set_feed(cap, "sa-b", "\xe2\x97\x86 coder \xc2\xb7 turn 1/80", {});
+        check(aj::revision(cap) > rev, "A: a feed update bumps the revision");
+        check(aj::wait_past(cap, rev, 1ms) > rev, "A: wait_past sees it");
+        aj::reset_for_test(cap);
+        check(aj::list(cap).empty(), "A: reset clears");
+    }
+
+    aj::set_host_delivers(cap, true);
+
+    // ── B. Background start + steer, including a run about to finish ────
+    {
+        aj::reset_for_test(cap);
+        std::atomic<bool> in_turn{false};
+        std::atomic<bool> steered{false};
+        std::atomic<bool> saw_steer{false};
+        install([&](int turn, const provider::Request& req, const provider::EventSink& sink) {
+            if (turn == 0) {
+                in_turn = true;
+                (void)wait_for(steered);
+                say(sink, "first draft, written before the message was read");
+                return;
+            }
+            const bool got = has(last_user(req), "STEER-TOKEN");
+            saw_steer = got;
+            say(sink, got ? "FINAL: covered the refresh path too" : "FINAL: missed it");
+        });
+        const auto t0 = std::chrono::steady_clock::now();
+        auto start = call_task({{"prompt", "map the auth flow"}, {"agent_type", "explorer"},
+                                {"background", true},
+                                {"display_description", "Map the auth flow"}});
+        const auto took = std::chrono::steady_clock::now() - t0;
+        const std::string id = id_of(start.text);
+        check(!start.is_error && start.text.starts_with("Started sa-"),
+              "B: background start returns at once: " + start.text.substr(0, 60));
+        check(took < 5s, "B: ... without waiting for the run");
+        check(!id.empty(), "B: ... and names its session_id");
+        auto info = aj::find(cap, id);
+        check(info && info->background && info->title == "Map the auth flow",
+              "B: it is listed as a background agent with its label");
+
+        // Sent while its first completion is streaming, the case that used
+        // to be lost: that completion ends the run with a final answer.
+        check(wait_for(in_turn), "B: the run is in its first completion");
+        auto sent = call_task({{"session_id", id}, {"prompt", "STEER-TOKEN also check refresh"}});
+        check(!sent.is_error && sent.text.starts_with("Sent to " + id),
+              "B: task(session_id, prompt) on a running agent sends a message");
+        steered = true;
+        const std::string rep = report_for(id);
+        check(saw_steer.load(), "B: the run read the message before it ended");
+        check(has(rep, "[background] subagent " + id) && has(rep, "finished"),
+              "B: the report arrives in the inbox");
+        check(has(rep, "covered the refresh path"), "B: ... with the steered answer");
+        info = aj::find(cap, id);
+        check(info && info->state == aj::State::Done && info->notes.size() == 1
+                  && info->notes[0].read && info->notes[0].from == aj::From::Agent,
+              "B: the registry keeps the run as done, with its delivered message");
+
+        auto late = call_task({{"session_id", id}, {"prompt", "one more thing"}});
+        check(!has(late.text, "Sent to"), "B: a finished agent is resumed, not messaged");
+    }
+
+    // ── C. Attached, then moved to the background ───────────────────────
+    {
+        aj::reset_for_test(cap);
+        std::atomic<bool> release{false};
+        install([&](int, const provider::Request&, const provider::EventSink& sink) {
+            (void)wait_for(release);
+            say(sink, "FINAL: attached work done");
+        });
+        std::string id;
+        std::thread mover([&] {
+            maya::thread_root([&](const maya::unlocked& c) {
+                const auto until = std::chrono::steady_clock::now() + 10s;
+                while (std::chrono::steady_clock::now() < until) {
+                    for (const auto& i : aj::list(c))
+                        if (i.state == aj::State::Running && !i.background) {
+                            id = i.id;
+                            (void)aj::move_to_background(c, i.id);
+                            return;
+                        }
+                    std::this_thread::sleep_for(5ms);
+                }
+            });
+        });
+        auto out = call_task({{"prompt", "long job"}, {"agent_type", "coder"}});
+        mover.join();
+        check(!out.is_error && out.text.starts_with("The user moved " + id),
+              "C: moving an attached agent returns its call: " + out.text.substr(0, 50));
+        release = true;
+        const std::string rep = report_for(id);
+        check(has(rep, "attached work done"), "C: ... and its report still arrives");
+    }
+
+    // ── D. Stop ─────────────────────────────────────────────────────────
+    {
+        aj::reset_for_test(cap);
+        std::atomic<bool> release{false};
+        install([&](int, const provider::Request&, const provider::EventSink& sink) {
+            (void)wait_for(release);
+            say(sink, "FINAL: what I had");
+        });
+        auto start = call_task({{"prompt", "slow"}, {"background", true}});
+        const std::string id = id_of(start.text);
+        auto stop = call_task({{"session_id", id}, {"stop", true}});
+        check(!stop.is_error && stop.text.starts_with("Stopping " + id), "D: stop is accepted");
+        release = true;
+        const std::string rep = report_for(id);
+        check(has(rep, "was stopped"), "D: the report says it was stopped");
+        check(wait_state(id, aj::State::Stopped), "D: the registry shows it stopped");
+        auto again = call_task({{"session_id", id}, {"stop", true}});
+        check(again.is_error && has(again.text, "already finished"),
+              "D: stopping it again explains it already finished");
+        auto bare = call_task({{"stop", true}});
+        check(bare.is_error && has(bare.text, "session_id"), "D: stop without an id is refused");
+    }
+
+    // ── E. The cap ──────────────────────────────────────────────────────
+    {
+        aj::reset_for_test(cap);
+        std::atomic<bool> release{false};
+        install([&](int, const provider::Request&, const provider::EventSink& sink) {
+            (void)wait_for(release);
+            say(sink, "FINAL: ok");
+        });
+        std::vector<std::string> ids;
+        for (std::size_t i = 0; i < aj::kMaxBackground; ++i)
+            ids.push_back(id_of(call_task({{"prompt", "job " + std::to_string(i)},
+                                           {"background", true}}).text));
+        auto fifth = call_task({{"prompt", "one too many"}, {"background", true}});
+        check(fifth.is_error && has(fifth.text, "already running") && has(fifth.text, ids[0]),
+              "E: a fifth background agent is refused, naming the running ones");
+        release = true;
+        int reports = 0;
+        for (const auto& id : ids) if (!report_for(id).empty()) ++reports;
+        check(reports == static_cast<int>(aj::kMaxBackground), "E: all four report");
+    }
+
+    // ── F. A host that can't deliver ────────────────────────────────────
+    {
+        aj::reset_for_test(cap);
+        aj::set_host_delivers(cap, false);
+        install([&](int, const provider::Request&, const provider::EventSink& sink) {
+            say(sink, "FINAL: ran attached");
+        });
+        auto out = call_task({{"prompt", "x"}, {"background", true}});
+        check(!out.is_error && has(out.text, "background runs aren't available here")
+                  && has(out.text, "ran attached"),
+              "F: without a host that delivers, background runs attached and says so");
+        check(aj::list(cap).empty(), "F: ... and isn't registered");
+    }
+
+    std::printf("\n%d checks, %d failed\n", g_checks, g_fails);
+    return g_fails == 0 ? 0 : 1;
+}

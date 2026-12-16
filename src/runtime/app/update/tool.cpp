@@ -33,6 +33,8 @@
 #include "xibe/tool/spec.hpp"
 #include "xibe/tool/util/utf8.hpp"
 #include "xibe/util/logx.hpp"
+#include "xibe/runtime/panel/agents.hpp"   // agent reports: who finished
+#include "xibe/runtime/view/look.hpp"      // ui::mark
 
 #if XIBE_MCP
 #include <mcp/tools/util/shell_detour.hpp>
@@ -1123,8 +1125,36 @@ Cmd tool_update(Model& m, msg::ToolMsg tm) {
         },
         [&](BackgroundJobDone& b) -> Cmd {
             const auto& mode = m.d.persisted.background_notify;
+            AGT_LOG(Tool, Info, "bg_job.done", "id={} idle={} agent={}", b.id,
+                    m.s.is_idle(), b.agent);
+            // A subagent's report is the work the model asked for, not a
+            // process exit: "off" silences exits, but a report still lands
+            // in the thread (without starting a turn).
+            if (b.agent) {
+                // Started in another thread: it waits for that thread, and
+                // the user hears where it went.
+                if (!b.conversation.empty() && b.conversation != m.d.current.id.value) {
+                    std::string where = "another thread";
+                    for (const auto& t : m.d.threads)
+                        if (t.id.value == b.conversation && !t.title.empty()) {
+                            where = "\u201c" + t.title + "\u201d";
+                            break;
+                        }
+                    std::string who = b.id;
+                    if (const auto* a = ui::panel::agents::find(m.d.agents, b.id))
+                        who = a->agent_type;
+                    m.d.parked_agent_reports[b.conversation].push_back(std::move(b.notice));
+                    return set_status_toast(m, std::string{ui::mark::diamond} + " " + who
+                        + " finished \xc2\xb7 its report is waiting in " + where,
+                        std::chrono::seconds{6});
+                }
+                if (!m.s.is_idle()) {
+                    m.d.pending_agent_reports.push_back(std::move(b.notice));
+                    return Cmd::none();
+                }
+                return deliver_bg_notices_idle(m, {std::move(b.notice)});
+            }
             if (mode == "off") return Cmd::none();
-            AGT_LOG(Tool, Info, "bg_job.done", "id={} idle={}", b.id, m.s.is_idle());
             // A turn is in flight: never interrupt it. The notice rides the
             // next tool result, or goes out when the turn ends.
             if (!m.s.is_idle()) {

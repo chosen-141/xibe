@@ -133,6 +133,7 @@ struct XibeApp {
     XIBE_FWD_UPDATE(SettingsListMsg)
     XIBE_FWD_UPDATE(ForkMsg)
     XIBE_FWD_UPDATE(TodoMsg)
+    XIBE_FWD_UPDATE(AgentsMsg)
     XIBE_FWD_UPDATE(LoginMsg)
     XIBE_FWD_UPDATE(DiffReviewMsg)
     XIBE_FWD_UPDATE(SmartModeMsg)
@@ -414,6 +415,10 @@ struct XibeApp {
             visual::mix_any(mix, m.d.provider_catalogs);
             visual::mix_any(mix, m.d.fused_rows);
         }
+        //   • the Agents registry snapshot (#156): the Agents panel, the
+        //     composer's ◆ chip and a background task card's live line all
+        //     read it. Every snapshot bumps agents_rev.
+        mix(m.d.agents_rev);
         //   • the ^J list and its peek, which read the thread list and the
         //     peek cache from outside the slot. A load landing changes what
         //     the peek shows, so it has to move the hash.

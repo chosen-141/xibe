@@ -469,6 +469,15 @@ inline auto visual_parts(const SkillsSettings& p) {
 }
 static_assert(visual::parts_cover_all<SkillsSettings>);
 
+// The live registry snapshot it draws is outside the slot (m.d.agents) and
+// is mixed in by program.hpp while the panel is open.
+inline auto visual_parts(const Agents& p) {
+    return std::make_tuple(visual::ref(static_cast<const WithFrom&>(p)),
+                           visual::ref(p.selected), visual::ref(p.input),
+                           p.input_cursor, p.confirm_stop);
+}
+static_assert(visual::parts_cover_all<Agents>);
+
 } // namespace xibe::ui::panel
 
 namespace xibe::tool_output {

@@ -34,5 +34,6 @@ namespace xibe::ui {
 [[nodiscard]] maya::Element settings_list_panel(const Model& m);
 [[nodiscard]] maya::Element fork_panel(const Model& m);
 [[nodiscard]] maya::Element todo_panel(const Model& m);
+[[nodiscard]] maya::Element agents_panel(const Model& m);
 
 } // namespace xibe::ui

@@ -68,6 +68,7 @@ std::optional<maya::Element> pick_panel(const Model& m) {
         case OK::SandboxList:    return sandbox_list_panel(m);
         case OK::DiffReview:     return diff_review(m);
         case OK::Todo:           return todo_panel(m);
+        case OK::Agents:         return agents_panel(m);
         case OK::None:           return std::nullopt;
     }
     return std::nullopt;

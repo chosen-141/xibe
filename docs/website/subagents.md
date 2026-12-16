@@ -88,6 +88,20 @@ A project agent's `model` and `effort` apply only once you have approved that fi
 
 `xibe run` is this same loop with your prompt as the task, so everything here applies to it too. See [xibe run](/docs/cli#xibe-run).
 
+## Background subagents
+
+A subagent doesn't have to hold up the conversation. Ask for work "in the background" and the agent starts it with `task(background: true)`: the call returns at once, the agent keeps talking with you, and the report arrives in the thread as an **Agent report** when the subagent finishes. The agent then reads it and carries on, the same way it reacts to a finished background process (`process_start`).
+
+- **Watch and steer them.** [[Ctrl+D]] opens the **Agents** panel: every subagent this session started, what each is doing right now (its newest tool calls and what it has written), and how long it has run. Type a message and press [[Enter]] to send it to the selected agent. It reads the message before its next step, even if it was about to finish.
+- **Move one to the background.** A subagent that is holding up the turn can be sent to the background from the panel with [[Ctrl+B]]. The turn carries on, and the report arrives later like any other.
+- **Stop one.** [[Ctrl+X]] twice in the panel stops the selected agent. What it found so far still arrives as its report.
+- **The agent can steer them too.** `task(session_id, prompt)` on a running subagent sends it a message instead of starting a new one, and `task(session_id, stop: true)` stops it.
+- **Up to four at once.** A fifth background start is refused with the ids of the running ones. A subagent can't start background subagents of its own.
+- The composer shows **◆ N agents** while any subagent is working, and turns amber while one has a message it hasn't read yet. A report for another thread waits there and arrives when you open it.
+- [[Esc]] cancels the turn, not the background agents. A subagent the turn was *waiting* on is stopped, as before.
+
+Background runs need somewhere for the report to go, so they are a TUI feature. In `xibe run` and over ACP a `background` call runs to the end first, as an ordinary subagent.
+
 ## Which model a subagent runs on
 
 The first of these that applies wins (the same order Claude Code and Zed use):

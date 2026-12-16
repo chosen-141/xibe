@@ -51,6 +51,7 @@
 #include "xibe/runtime/msg.hpp"
 #include "xibe/runtime/view/helpers.hpp"
 #include "xibe/tool/policy.hpp"
+#include "xibe/tool/bg_jobs.hpp"   // background-job reports ride tool results
 #include "xibe/tool/registry.hpp"
 #include "xibe/tool/tool_loading.hpp"
 #include "xibe/tool/tool_plan.hpp"
@@ -3364,6 +3365,11 @@ bool AgentServer::run_tools(const Cap& cap, const std::string& session_id, bool&
         tools::CallContext call_ctx;
         call_ctx.active_skills = std::move(active_skills);
         call_ctx.conversation  = ctx.thread_id;
+        // Whose call this is: this session. Keys the read dedup (another
+        // session never got these bytes) and the background-job inbox, so a
+        // process this session started reports back to it.
+        call_ctx.reader = "acp:" + ctx.id;
+        const std::string jobs_reader = call_ctx.reader;
         if (tools::plan::reads_scope(tc.name.value)) call_ctx.search_scope = ctx.search_scope;
         // The session's cancel reaches the running tool itself (a shell is
         // stopped), not only this wait.
@@ -3599,7 +3605,13 @@ bool AgentServer::run_tools(const Cap& cap, const std::string& session_id, bool&
             // client. tool_start is stamped above at the pool submit that is
             // this path's actual dispatch, and the timeout branch already
             // uses it. The two terminal paths now agree.
-            settle_tool(cap, ctx, tc, ToolUse::Done{{}, {}, result->text}, tool_start);
+            // Background jobs this session started that ended meanwhile ride
+            // this result, as in the TUI: the model hears of them without
+            // polling. They used to pile up unread.
+            std::string model_text = result->text;
+            for (auto& d : tools::bg_jobs::take(cap, jobs_reader))
+                model_text += "\n\n" + tools::bg_jobs::format_notice(d);
+            settle_tool(cap, ctx, tc, ToolUse::Done{{}, {}, std::move(model_text)}, tool_start);
         } else {
             std::string detail = result.error().render();
             a::List<a::ToolCallContent> content;
