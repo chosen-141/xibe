@@ -21,7 +21,9 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
   [[x]] stops one. The agent can message and stop them too:
   `task(session_id, prompt)` on a running subagent, `task(session_id,
   stop: true)`. Up to four run in the background at once; the composer
-  shows **◆ N agents** while any work.
+  shows **◆ N agents** while any work. A finished agent's card shows its
+  report the way a reply looks (headings, tables, code), not the
+  bookkeeping written for the model, with the rest one [[Ctrl+O]] away.
 - **Every request is about half the size.** A new `core` tool profile,
   now what `auto` picks for capable models, sends 17 everyday tools
   (read, edit, shell, grep, outline, search_code, repo_map, task, web

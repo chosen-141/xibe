@@ -299,6 +299,7 @@ set(XIBE_RUNTIME_NOMAIN_SOURCES
     src/runtime/view/thread/turn/agent_timeline/web_fetch_body.cpp
     src/runtime/view/thread/turn/agent_timeline/list_body.cpp
     src/runtime/view/thread/turn/agent_timeline/task_body.cpp
+    src/runtime/view/agent_report.cpp
     src/runtime/view/thread/turn/agent_timeline/todo_body.cpp
     src/runtime/view/thread/turn/agent_timeline/tool_body_preview.cpp
     src/runtime/view/thread/turn/agent_timeline/agent_timeline.cpp

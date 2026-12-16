@@ -18,6 +18,7 @@
 #include <format>
 
 #include "xibe/runtime/panel/tool_output.hpp"
+#include "xibe/runtime/view/agent_report.hpp"
 #include "xibe/runtime/view/look.hpp"
 #include <maya/widget/xibe/rows.hpp>
 
@@ -550,6 +551,9 @@ Element tool_output_panel(const Model& m) {
             }
 
             if (!e.is_live && !shown.empty()) {
+                // The report, past the runner's header block (outcome,
+                // session_id, model): the card header says that part.
+                const std::string rep = ui::agent_report_markdown(shown);
                 if (!kids.empty()) cache.rows.push_back(ui::pane::Rule{});
                 const Style prose  = e.failed ? fg_of(danger) : fg_of(fg);
                 const Style strong = fg_bold(fg);
@@ -583,17 +587,12 @@ Element tool_output_panel(const Model& m) {
                     pending_blank = false;
                     any = true;
                 };
-                for (std::size_t p = 0; p <= shown.size();) {
-                    auto nl = shown.find('\n', p);
-                    if (nl == std::string::npos) nl = shown.size();
-                    std::string_view ln{shown.data() + p, nl - p};
+                for (std::size_t p = 0; p <= rep.size();) {
+                    auto nl = rep.find('\n', p);
+                    if (nl == std::string::npos) nl = rep.size();
+                    std::string_view ln{rep.data() + p, nl - p};
                     p = nl + 1;
                     while (!ln.empty() && (ln.back() == '\r' || ln.back() == ' ')) ln.remove_suffix(1);
-                    // The runner's own header lines: the card header says it.
-                    if (ln.starts_with("Subagent report (") || ln.starts_with("tools: ")) {
-                        if (nl == shown.size()) break;
-                        continue;
-                    }
                     std::string_view t = ln;
                     while (!t.empty() && t.front() == ' ') t.remove_prefix(1);
                     const std::size_t indent = ln.size() - t.size();
@@ -641,7 +640,7 @@ Element tool_output_panel(const Model& m) {
                         flush_blank();
                         emit(lead, mark_st, md, base);
                     }
-                    if (nl == shown.size()) break;
+                    if (nl == rep.size()) break;
                 }
             }
         } else if (structured) {

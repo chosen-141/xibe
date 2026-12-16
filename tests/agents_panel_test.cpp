@@ -16,6 +16,8 @@
 #include "xibe/runtime/view/status_bar/title_chip.hpp"
 #include "xibe/runtime/view/status_bar/phase_chip.hpp"
 #include "xibe/runtime/view/shown.hpp"
+#include "xibe/runtime/view/agent_report.hpp"
+#include "xibe/runtime/view/thread/conversation.hpp"
 
 #include <maya/widget/xibe/turn.hpp>
 
@@ -417,6 +419,62 @@ TEST_CASE("agents: a report lands as an Agent report card, not a user bubble") {
     CHECK_FALSE(has(out, "[background]"));
     CHECK(has(out, "l7"));                 // short reports are shown whole
     CHECK_FALSE(has(out, "more line"));
+}
+
+TEST_CASE("agents: a finished agent's card shows its report as markdown, not the runner's header") {
+    install_stub_deps();
+    const std::string raw =
+        "Subagent report (explorer, 6 turns):\noutcome: complete\nsession_id: sa-2961f\n"
+        "model: claude-sonnet-5-5\n\n"
+        "## agent_timeline\n\nThree parts: a **timeline builder**, a dispatcher, `*_body` renderers.\n\n"
+        "| File | Purpose |\n|---|---|\n| agent_timeline.cpp | the panel |\n| task_body.cpp | the card |\n\n"
+        "## Findings\n\n- one\n- two\n\n## Risks\n\n- r1\n- r2\n- r3\n- r4\n- r5\n- r6\n\nlast words";
+    // The helpers, on their own.
+    const std::string md = ui::agent_report_markdown(raw);
+    CHECK(md.starts_with("## agent_timeline"));
+    CHECK_FALSE(has(md, "session_id"));
+    const auto [head, more] = ui::report_window(md, 12);
+    CHECK(more > 0);
+    CHECK_FALSE(head.ends_with("\n"));
+    CHECK(ui::agent_report_markdown("[subagent hit its turn budget]\n\nfound\n\nLast steps:\n  x", true)
+          == "found");
+
+    Model m;
+    Message u; u.role = Role::User; u.text = "map it";
+    m.d.current.messages.push_back(u);
+    Message a; a.role = Role::Assistant;
+    ToolUse t;
+    t.id = ToolCallId{"t1"};
+    t.name = ToolName{"task"};
+    t.args = nlohmann::json{{"agent_type", "explorer"}, {"display_description", "Map it"}, {"prompt", "map"}};
+    const auto now = std::chrono::steady_clock::now();
+    t.status = ToolUse::Done{now - 30s, now, raw};
+    a.tool_calls.push_back(std::move(t));
+    m.d.current.messages.push_back(std::move(a));
+    const auto out = maya::render_to_string(maya::Conversation{ui::conversation_config(m)}.build(), 100);
+    if (std::getenv("XIBE_SHOW_FRAMES")) std::printf("%s\n", out.c_str());
+    CHECK_FALSE(has(out, "outcome:"));
+    CHECK_FALSE(has(out, "session_id"));
+    CHECK_FALSE(has(out, "## "));                 // headings drawn, not printed
+    CHECK_FALSE(has(out, "**"));
+    CHECK_FALSE(has(out, "|---"));
+    CHECK(has(out, "agent_timeline"));
+    CHECK(has(out, "timeline builder"));
+    CHECK(has(out, "task_body.cpp"));            // the table's rows
+    CHECK(has(out, "more lines \xc2\xb7 ^O to read"));
+    CHECK_FALSE(has(out, "last words"));          // past the glance
+
+    // A table of long cells wraps to several rows each: the glance is
+    // budgeted in drawn rows, not source lines.
+    std::string wordy = "Subagent report (explorer, 5 turns):\noutcome: complete\n\n| File | Purpose |\n|---|---|\n";
+    for (int i = 0; i < 8; ++i)
+        wordy += "| file" + std::to_string(i) + ".cpp | " + std::string(200, 'w') + " |\n";
+    const auto [glance, hidden] = ui::report_window(ui::agent_report_markdown(wordy), 16);
+    CHECK(hidden > 0);
+    int table_rows = 0;
+    for (std::size_t p = 0; (p = glance.find("| file", p)) != std::string::npos; ++p) ++table_rows;
+    CHECK(table_rows >= 1);
+    CHECK(table_rows <= 4);
 }
 
 // XIBE_PROBE_REPORT=<file>: render that report text as its card (by hand).

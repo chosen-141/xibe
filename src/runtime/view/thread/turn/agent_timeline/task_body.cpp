@@ -5,13 +5,12 @@
 // "✗ ... — why"), the model's current narration as the last row. The status
 // line (turn N/M, tools, time) lives in the card HEADER, not here.
 //
-// SETTLED: the report, cleaned for a 5-row glance. The runner's bracketed
-// banner ("[subagent hit its turn budget ...]") already shows as the header's
-// failure reason, so it is dropped here; markdown punctuation that would print
-// literally (`**`, `##`, table pipes) is stripped; and the model's OUTCOME
-// line leads. A partial report (out of turns / time) is shown like a success,
-// in the warning colour: it carries real findings, and hiding it behind a
-// bare "failed" body was the worst part of the old card.
+// SETTLED: the report, drawn as markdown like a reply (headings, lists,
+// tables, code), past the runner's header block that is for the model, cut
+// at a paragraph break with "⋯ N more lines · ^O to read" under it. The
+// runner's bracketed banner already shows as the header's failure reason.
+// A partial report (out of turns / time) is shown like a success with
+// warning chrome: it carries real findings.
 
 #include "tool_body_common.hpp"
 
@@ -20,6 +19,7 @@
 #include <string>
 #include <string_view>
 
+#include "xibe/runtime/view/agent_report.hpp"
 #include "xibe/runtime/view/palette.hpp"
 #include "xibe/runtime/view/look.hpp"
 
@@ -89,31 +89,6 @@ std::string clean_report_line(std::string_view ln) {
     return out;
 }
 
-// The report minus the runner's header/banner lines, cleaned, blank runs
-// collapsed, the incomplete-note label dropped.
-std::string clean_report(std::string_view body) {
-    std::string out;
-    bool last_blank = true;
-    std::size_t i = 0;
-    while (i <= body.size()) {
-        const auto j = body.find('\n', i);
-        std::string_view ln = body.substr(i, (j == std::string_view::npos ? body.size() : j) - i);
-        i = j == std::string_view::npos ? body.size() + 1 : j + 1;
-        if (ln.starts_with("Subagent report (") || ln.starts_with("tools: ")) continue;
-        if (ln.starts_with("[subagent ")) continue;                       // banner: in the header
-        if (ln.starts_with("Last text the subagent produced")) continue;  // label noise
-        std::string c = clean_report_line(ln);
-        if (c == kDropLine) continue;
-        const bool blank = c.find_first_not_of(' ') == std::string::npos;
-        if (blank) { if (!last_blank) out += '\n'; last_blank = true; continue; }
-        out += c;
-        out += '\n';
-        last_blank = false;
-    }
-    while (!out.empty() && out.back() == '\n') out.pop_back();
-    return out;
-}
-
 // "◆ coder · turn 7/80 · 9 tools · 1m 12s" -> "▰▱▱▱▱▱▱▱  1m 12s · turn 7/80 · 9 tools".
 // The bar shows how much of the turn budget is spent, so a run nearing its
 // cap is visible at a glance. The elapsed time leads: in a narrow terminal
@@ -157,7 +132,7 @@ bool task_body(const ToolUse& tc, maya::ToolBodyPreview::Config& out) {
     // subagent is doing, and it's transient); the settled report stays a
     // tight glance -- the full report is in the transcript and Ctrl+O.
     constexpr std::size_t kTaskLiveRows   = 7;
-    constexpr std::size_t kTaskReportRows = 5;
+    constexpr int         kTaskReportRows = 16;   // drawn rows
     if (tc.is_running()) {
         std::string_view feed = tc.progress_text();
         // The runner's status line leads every snapshot. It is shown as the
@@ -299,31 +274,15 @@ bool task_body(const ToolUse& tc, maya::ToolBodyPreview::Config& out) {
         return true;
     }
 
-    std::string body = clean_report(raw);
+    std::string body = agent_report_markdown(raw, /*drop_steps=*/partial);
     if (body.empty()) return true;
-    // Partial reports drop their "Last steps" log from the glance: the
-    // findings above it are what the user wants first.
-    if (partial)
-        if (auto p = body.find("Last steps:"); p != std::string::npos) {
-            body.resize(p);
-            while (!body.empty() && body.back() == '\n') body.pop_back();
-        }
-    out.kind = Kind::CodeBlock;
-    // content lines + 1 "⋯ N more" marker = the row ceiling.
-    out.text = head_window(body, kTaskReportRows - 1);
-    // The rest is one key away: say which. Same phrasing reasoning blocks
-    // use ("⋯ 17 lines above · ^U to read").
-    if (const auto nl = out.text.rfind('\n');
-        nl != std::string::npos
-        && std::string_view{out.text}.substr(nl + 1).starts_with("\xe2\x8b\xaf ")
-        && (out.text.ends_with(" more lines") || out.text.ends_with(" more line")))
-        out.text += " \xc2\xb7 ^O to read";
-    out.text_color = partial ? status_warn : text_primary;
+    // A glance, cut where a paragraph ends; the rest is one key away.
+    auto [shown, more] = report_window(body, kTaskReportRows);
+    out.kind = Kind::Markdown;
+    out.text = std::move(shown);
+    // Indented to the prose: the markdown renderer sets its text in by two.
+    if (more > 0) out.footer = "  " + report_more_row(more, "^O to read");
     if (partial) out.chrome_color = status_warn;
-    out.colorize = !partial;
-    // Pre-sliced to the ceiling; render verbatim (no head+tail elision that
-    // would fight the marker).
-    out.show_all = true;
     return true;
 }
 

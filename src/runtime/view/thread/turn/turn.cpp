@@ -33,6 +33,7 @@
 #include "xibe/domain/model_name.hpp"
 #include "xibe/domain/retrieved_context.hpp"
 #include "xibe/runtime/composer_attachment.hpp"
+#include "xibe/runtime/view/agent_report.hpp"
 #include "xibe/runtime/view/thread/turn/agent_timeline/agent_timeline.hpp"
 #include "xibe/runtime/view/thread/turn/agent_timeline/tool_args.hpp"
 #include "agent_timeline/tool_body_common.hpp"   // stream_card_rows_bound
@@ -2001,42 +2002,6 @@ std::string background_headline(std::string_view head) {
          + " \xc2\xb7 " + std::string{took};
 }
 
-// The head of a report, about `rows` lines, cut at a paragraph break when
-// one is near so a list item or a code fence is not split; and how many
-// non-blank lines were left out.
-std::pair<std::string, int> report_window(std::string_view body, int rows) {
-    std::vector<std::string_view> lines;
-    for (std::size_t at = 0; at <= body.size();) {
-        const auto e = body.find('\n', at);
-        lines.push_back(body.substr(at, e == std::string_view::npos ? e : e - at));
-        if (e == std::string_view::npos) break;
-        at = e + 1;
-    }
-    while (!lines.empty() && lines.back().find_first_not_of(" \t") == std::string_view::npos)
-        lines.pop_back();
-    std::size_t cut = lines.size();
-    if (static_cast<int>(lines.size()) > rows + 4) {
-        cut = static_cast<std::size_t>(rows);
-        for (std::size_t i = cut; i > static_cast<std::size_t>(rows / 2); --i)
-            if (lines[i - 1].find_first_not_of(" \t") == std::string_view::npos) { cut = i - 1; break; }
-    }
-    // An open code fence would swallow the rest of the card.
-    int fences = 0;
-    for (std::size_t i = 0; i < cut; ++i)
-        if (lines[i].find_first_not_of(" ") != std::string_view::npos
-            && lines[i].substr(lines[i].find_first_not_of(" ")).starts_with("```")) ++fences;
-    std::string out;
-    for (std::size_t i = 0; i < cut; ++i) {
-        if (i) out += '\n';
-        out += lines[i];
-    }
-    if (fences % 2) out += "\n```";
-    int more = 0;
-    for (std::size_t i = cut; i < lines.size(); ++i)
-        if (lines[i].find_first_not_of(" \t") != std::string_view::npos) ++more;
-    return {std::move(out), more};
-}
-
 }  // namespace
 
 maya::Turn::Config turn_config(const Message& msg, std::size_t msg_idx,
@@ -2211,17 +2176,13 @@ maya::Turn::Config turn_config(const Message& msg, std::size_t msg_idx,
                 // The report itself is markdown, written to be read: draw it
                 // like a reply, past the header block that is for the model
                 // ("Subagent report (…)", outcome, session_id, model).
-                body = body.substr(r);
-                const auto blank = body.find("\n\n");
-                body = blank == std::string_view::npos ? std::string_view{} : body.substr(blank + 2);
-                const auto [shown_md, more] = report_window(body, 16);
+                const std::string md = ui::agent_report_markdown(body.substr(r));
+                const auto [shown_md, more] = ui::report_window(md, 20);
                 if (!shown_md.empty())
                     cfg.body.emplace_back(maya::Turn::MarkdownText{.content = shown_md});
                 if (more > 0)
                     cfg.body.emplace_back(maya::Turn::PlainText{
-                        .content = std::string{ui::mark::more} + " " + std::to_string(more)
-                                 + (more == 1 ? " more line" : " more lines")
-                                 + " \xc2\xb7 ^D to open its conversation",
+                        .content = ui::report_more_row(more, "^D to open its conversation"),
                         .color = muted});
                 continue;
             }

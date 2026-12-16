@@ -26,6 +26,7 @@
 #include "panels_prologue.hpp"
 
 #include "xibe/runtime/panel/agents.hpp"
+#include "xibe/runtime/view/agent_report.hpp"
 #include "xibe/runtime/view/look.hpp"
 
 #include <maya/core/motion.hpp>
@@ -137,19 +138,18 @@ std::string plain_line(std::string_view line) {
 }
 
 // The first lines of a finished run's report.
-std::vector<std::string> report_head(std::string_view r, std::size_t rows) {
+std::vector<std::string> report_head(std::string_view raw, std::size_t rows) {
     std::vector<std::string> out;
-    // Past the runner's header block ("Subagent report (…)", outcome,
-    // session_id, model): that part is for the model.
-    if (const auto h = r.find("Subagent report ("); h != std::string_view::npos) {
-        const auto blank = r.find("\n\n", h);
-        r = blank == std::string_view::npos ? std::string_view{} : r.substr(blank + 2);
-    }
+    // Past the runner's header block: that part is for the model.
+    const std::string md = agent_report_markdown(raw, /*drop_steps=*/true);
+    const std::string_view r = md;
     for (std::size_t at = 0; at <= r.size() && out.size() < rows;) {
         const auto e = r.find('\n', at);
         const auto line = r.substr(at, e == std::string_view::npos ? e : e - at);
-        if (line.find_first_not_of(" \t") != std::string_view::npos
-            && !line.starts_with("session_id:"))
+        // Table rules and code fences say nothing on one row.
+        const auto t = line.find_first_not_of(" \t");
+        if (t != std::string_view::npos && !line.substr(t).starts_with("```")
+            && line.find_first_not_of(" |-:") != std::string_view::npos)
             out.push_back(plain_line(line));
         if (e == std::string_view::npos) break;
         at = e + 1;

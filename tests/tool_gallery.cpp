@@ -573,9 +573,25 @@ void render_agents(int cols) {
     {
         ToolUse ok = task("s1", "coder", "Add a glob test");
         ok.status = ToolUse::Done{now - seconds{8}, now,
-            "Subagent report (coder, 3 turns):\n\nI added `check(m(\"docs/**\", \"docs/a/b.md\"))` at "
-            "`tests/glob_path_test.cpp:35`.\n- Built `mcp_glob_path_test`: passed.\n- No other files changed."};
+            "Subagent report (coder, 3 turns):\noutcome: complete\nsession_id: sa-1ed51\n"
+            "model: claude-sonnet-5-5 (settings)\n\nI added `check(m(\"docs/**\", \"docs/a/b.md\"))` at "
+            "`tests/glob_path_test.cpp:35`.\n- Built `mcp_glob_path_test`: **passed**.\n- No other files changed."};
         scene("agent \xc2\xb7 done", "add a glob test", {std::move(ok)});
+
+        // A long report: headings, a table, code; cut where a paragraph ends.
+        ToolUse longr = task("s4", "explorer", "Map agent_timeline dir");
+        longr.status = ToolUse::Done{now - seconds{32}, now,
+            "Subagent report (explorer, 6 turns):\noutcome: complete\nsession_id: sa-2961f\n"
+            "model: claude-sonnet-5-5\n\n"
+            "## agent_timeline\n\n15 files in three parts: a **timeline builder** with caches, a tool-body "
+            "dispatcher, and one `*_body` renderer per tool.\n\n"
+            "| File | Purpose |\n|---|---|\n| `agent_timeline.cpp` | builds the ACTIONS panel |\n"
+            "| `tool_body_preview.cpp` | picks a body per tool |\n| `task_body.cpp` | the subagent card |\n\n"
+            "## Findings\n\n- Settled bodies are cached by tool id + output size.\n"
+            "- Running cards keep header rows byte-stable.\n\n"
+            "```cpp\nbody_key += tc.id.value;\n```\n\n"
+            "## Risks\n\n- `tool_helpers.cpp` is 1k lines.\n- Nothing tests narrow widths."};
+        scene("agent \xc2\xb7 done (long report)", "map the timeline", {std::move(longr)});
 
         ToolUse partial = task("s2", "explorer", "Map src/tool/util");
         partial.status = ToolUse::Failed{now - seconds{6}, now,
