@@ -910,20 +910,23 @@ struct ToolOutputFind {
 struct OpenTodoModal {};
 
 // ── Agents panel (#156) ───────────────────────────────────────────────────
-// The subagents the conversation started: live status, a message box to
-// steer the selected one, ^B to move an attached one to the background,
-// ^X (twice) to stop it. AgentsChanged is the registry snapshot, posted by
+// The subagents the conversation started, as a tree: live status and a
+// preview of the selected one, Enter to go inside it (AgentsSend), ^B to
+// move an attached one to the background, ^X (twice) to stop it. AgentsChanged is the registry snapshot, posted by
 // the always-on "agents/watch" subscription.
 struct OpenAgents {};
 struct CloseAgents {};
 struct AgentsMove { int delta = 0; };
-struct AgentsInput { char32_t ch = 0; };
-struct AgentsBackspace {};
-struct AgentsPaste { std::string text; };
 struct AgentsSend {};
 struct AgentsStop {};
 struct AgentsBackground {};
 struct AgentsChanged { std::vector<tools::agent_jobs::Info> agents; };
+// Go inside an agent: the screen shows its conversation, the composer talks
+// to it. CloseAgentView steps back out one level (Esc).
+struct OpenAgentView { std::string id; };
+struct CloseAgentView {};
+// The agent on screen's transcript changed ("agents/view/<id>" stream).
+struct AgentTranscript { std::string id; tools::agent_jobs::Transcript t; };
 struct CloseTodoModal {};
 
 // ── Smart Mode overlay ───────────────────────────────────────────────────
@@ -1763,8 +1766,8 @@ using TodoMsg = std::variant<
     OpenTodoModal, CloseTodoModal>;
 
 using AgentsMsg = std::variant<
-    OpenAgents, CloseAgents, AgentsMove, AgentsInput, AgentsBackspace,
-    AgentsPaste, AgentsSend, AgentsStop, AgentsBackground, AgentsChanged>;
+    OpenAgents, CloseAgents, AgentsMove, AgentsSend, AgentsStop, AgentsBackground, AgentsChanged,
+    OpenAgentView, CloseAgentView, AgentTranscript>;
 
 using LoginMsg = std::variant<
     OpenLogin, CloseLogin, LoginBack, SignOut,

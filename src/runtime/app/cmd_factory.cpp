@@ -3722,6 +3722,29 @@ Sub agents_sub() {
         });
 }
 
+Sub agent_view_sub(std::string id) {
+    // Keyed by the agent: going inside another one restarts it; leaving
+    // stops it. Same coalescing as agents_sub; the first snapshot goes out
+    // at once so the view is never blank.
+    return Sub::stream("agents/view/" + id,
+        [](const maya::unlocked& cap, maya::Sink<Msg> out, std::stop_token stop, std::string id) {
+            constexpr auto kWindow = std::chrono::milliseconds{80};
+            std::uint64_t sent = static_cast<std::uint64_t>(-1);
+            std::uint64_t seen = 0;
+            bool live = true;
+            while (!stop.stop_requested()) {
+                if (auto t = tools::agent_jobs::transcript(cap, id);
+                    t && (t->rev != sent || t->live != live)) {
+                    sent = t->rev;
+                    live = t->live;
+                    out.send(Msg{AgentTranscript{id, std::move(*t)}});
+                }
+                seen = tools::agent_jobs::wait_past(cap, seen, std::chrono::milliseconds{500});
+                if (maya::delay_for(cap, stop, kWindow)) break;
+            }
+        }, std::move(id));
+}
+
 Cmd agent_steer(std::string id, std::string text) {
     return Cmd::task([](const maya::unlocked& cap, maya::Sink<Msg>, std::stop_token,
                         std::string id, std::string text) {

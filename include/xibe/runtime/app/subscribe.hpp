@@ -112,6 +112,8 @@ struct SubsKey {
     // The always-on background-job stream (cmd::background_jobs_sub). A
     // constant today; keyed so turning it conditional can't go unnoticed.
     bool background_jobs = true;
+    // The agent on screen (#156): its transcript stream. Empty: main thread.
+    std::string agent_view;
 
     [[nodiscard]] bool operator==(const SubsKey&) const = default;
 };

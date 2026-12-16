@@ -39,6 +39,8 @@
 #include "xibe/runtime/view/cache.hpp"
 #include "xibe/runtime/view/helpers.hpp"
 #include "xibe/runtime/view/palette.hpp"
+#include "xibe/runtime/view/shown.hpp"
+#include "xibe/runtime/panel/agents.hpp"   // who an agent's task came from
 #include "xibe/runtime/view/thread/turn/permission.hpp"
 #include "xibe/runtime/view/thread/seam.hpp"
 #include "xibe/runtime/view/look.hpp"
@@ -155,7 +157,7 @@ maya::Element cached_markdown_for(const Message& msg, const Model& m,
         !msg.text.empty() || !msg.streaming_text.empty()
         || !msg.tool_calls.empty() || msg.text_block_closed;
     const bool reasoning_active =
-        m.s.is_streaming() && !reasoning_produced_output;
+        shown_streaming(m) && !reasoning_produced_output;
     const bool has_live_bytes = reasoning_view
         ? (!msg.streaming_text.empty() || !msg.pending_stream.empty()
            || reasoning_active)
@@ -166,13 +168,13 @@ maya::Element cached_markdown_for(const Message& msg, const Model& m,
         // pinned from last frame we keep pinning until it drains (checked
         // post-update below via the same accessor). If it's settled or
         // absent we only pin when the message carries live bytes.
-        return probe.is_pinned(m.d.current.id, slot_id);
+        return probe.is_pinned(shown(m).id, slot_id);
     }();
     const bool want_pin = has_live_bytes || widget_animating;
 
     auto& cache = want_pin
-        ? m.ui.view_cache.message_md_live(m.d.current.id, slot_id)
-        : m.ui.view_cache.message_md    (m.d.current.id, slot_id);
+        ? m.ui.view_cache.message_md_live(shown(m).id, slot_id)
+        : m.ui.view_cache.message_md    (shown(m).id, slot_id);
 
     bool fresh_widget = false;
     if (!cache.streaming) {
@@ -477,7 +479,7 @@ maya::Element cached_markdown_for(const Message& msg, const Model& m,
         // (not a reference into the slot), so the migrate that follows
         // can safely move the Entry. Idempotent: no-op once settled.
         if (want_pin)
-            (void)m.ui.view_cache.message_md(m.d.current.id, slot_id);
+            (void)m.ui.view_cache.message_md(shown(m).id, slot_id);
         // Reasoning has its own rail and its own measure; the cap is a
         // READING measure for answer prose.
         return reasoning_view ? built : prose_capped(std::move(built));
@@ -793,7 +795,7 @@ maya::Element cached_markdown_for(const Message& msg, const Model& m,
     // glide out — reveal_in_progress() below already covers that, but the
     // window catches a stale-phase beat without re-introducing the race
     // (it only EXTENDS arming, never cuts it short while is_streaming()).
-    const bool wire_streaming_here = !settled && m.s.is_streaming();
+    const bool wire_streaming_here = !settled && shown_streaming(m);
     constexpr std::int64_t kRevealActiveMs = 3000;
     const std::int64_t now3 = ::maya::anim_now_ms();
     const std::int64_t since_grow_ms =
@@ -1026,8 +1028,8 @@ maya::Element cached_markdown_for(const Message& msg, const Model& m,
                     ? 0
                     : defer_now - cache.card_defer_since_ms;
             const bool is_tail_bottom =
-                !m.d.current.messages.empty()
-                && &msg == &m.d.current.messages.back();
+                !shown(m).messages.empty()
+                && &msg == &shown(m).messages.back();
             // Hidden-height budget: every card must be Pending, and the
             // worst-case hidden rows must fit well inside the viewport so
             // the unhide grow can never push the mutated seam row past the
@@ -1646,22 +1648,22 @@ std::optional<float> assistant_elapsed(const Message& msg, const Model& m) {
     // in whichever home it already lives — message_md_live() if pinned
     // (preserves the pin), message_md() otherwise — so the write never
     // moves the entry across the partition.
-    if (const auto* mc = m.ui.view_cache.peek(m.d.current.id, msg.id);
+    if (const auto* mc = m.ui.view_cache.peek(shown(m).id, msg.id);
         mc && mc->elapsed_valid)
         return mc->elapsed_cached;
     std::optional<float> result;
-    for (std::size_t i = m.d.current.messages.size(); i-- > 0;) {
-        if (&m.d.current.messages[i] == &msg) continue;
-        if (m.d.current.messages[i].role == Role::User) {
+    for (std::size_t i = shown(m).messages.size(); i-- > 0;) {
+        if (&shown(m).messages[i] == &msg) continue;
+        if (shown(m).messages[i].role == Role::User) {
             auto dt = std::chrono::duration<float>(
-                msg.timestamp - m.d.current.messages[i].timestamp).count();
+                msg.timestamp - shown(m).messages[i].timestamp).count();
             if (dt > 0.0f && dt < 3600.0f) result = dt;
             break;
         }
     }
-    auto& cache = m.ui.view_cache.is_pinned(m.d.current.id, msg.id)
-        ? m.ui.view_cache.message_md_live(m.d.current.id, msg.id)
-        : m.ui.view_cache.message_md     (m.d.current.id, msg.id);
+    auto& cache = m.ui.view_cache.is_pinned(shown(m).id, msg.id)
+        ? m.ui.view_cache.message_md_live(shown(m).id, msg.id)
+        : m.ui.view_cache.message_md     (shown(m).id, msg.id);
     cache.elapsed_cached = result;
     cache.elapsed_valid  = true;
     return result;
@@ -1773,15 +1775,15 @@ std::optional<maya::Element> reasoning_slot(const Message& msg, const Model& m) 
     //                  running a tool or answering? That is what the HEADER
     //                  says and what the elapsed meter ticks on.
     //
-    // m.s.active() rather than is_streaming() because a tool executing is
+    // shown_active() rather than shown_streaming() because a tool executing is
     // the same turn in flight, and msg.thinking_open() rather than a peek at
     // whether the reveal is mid-glide because the wire's own thinking phase
     // survives a quiet gap — an animation flag does not, and keying the
     // header off one made it flip to "Reasoned" at every pause.
-    const auto& msgs = m.d.current.messages;
+    const auto& msgs = shown(m).messages;
     const bool is_live_tail =
         !msgs.empty() && msgs.back().id == msg.id;
-    const bool in_flight    = is_live_tail && m.s.active();
+    const bool in_flight    = is_live_tail && shown_active(m);
     const bool thinking_now = in_flight && msg.thinking_open();
 
     // The reasoning body streams through the CENTRAL streaming-markdown path
@@ -1926,7 +1928,7 @@ void append_assistant_body_slots(maya::Turn::Config& cfg,
             tool_calls.begin(), tool_calls.end(),
             [](const ToolUse& tc){ return !tc.is_pending(); });
         if (!any_executing) {
-            if (const auto* mc = m.ui.view_cache.peek(m.d.current.id, msg.id);
+            if (const auto* mc = m.ui.view_cache.peek(shown(m).id, msg.id);
                 mc && mc->defer_tool_panel)
                 return;
         }
@@ -1934,7 +1936,101 @@ void append_assistant_body_slots(maya::Turn::Config& cfg,
     append_assistant_tool_panel(cfg, msg, tool_calls, m, style);
 }
 
+// The runner prefixes a message relayed into a subagent with a header for
+// the agent's benefit. The person reading the transcript already knows who
+// sent it, so the view drops the header; the message itself keeps it.
+std::string strip_relay_headers(std::string s) {
+    static constexpr std::string_view kHeads[] = {
+        "[Message from the user, sent while you work.",
+        "[Message from the agent that gave you this task, sent while you work.",
+    };
+    for (const auto head : kHeads) {
+        std::size_t at = 0;
+        while ((at = s.find(head, at)) != std::string::npos) {
+            if (at > 0 && s[at - 1] != '\n') { at += head.size(); continue; }
+            const std::size_t close = s.find(']', at + head.size());
+            if (close == std::string::npos) break;
+            s.erase(at, close + 1 - at);
+        }
+    }
+    std::string out;
+    out.reserve(s.size());
+    std::size_t nl = 0;
+    for (const char c : s) {
+        nl = c == '\n' ? nl + 1 : 0;
+        if (nl <= 2) out.push_back(c);
+    }
+    const auto first = out.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) return {};
+    const auto last = out.find_last_not_of(" \t\r\n");
+    return out.substr(first, last + 1 - first);
+}
+
 } // namespace
+
+namespace {
+
+// "subagent sa-29977 (reviewer: Review server + protocol) finished after
+// 2m 15s." → "reviewer finished · Review server + protocol · 2m 15s". A job's
+// line ("job proc-3 (`npm test`) exited with code 1 after 12.3s; …") and
+// anything unexpected pass through unchanged.
+std::string background_headline(std::string_view head) {
+    constexpr std::string_view kSub = "subagent ";
+    if (!head.starts_with(kSub)) return std::string{head};
+    const auto open = head.find(" (");
+    const auto colon = head.find(": ", open == std::string_view::npos ? 0 : open);
+    const auto close = head.rfind(") ");
+    const auto after = head.rfind(" after ");
+    if (open == std::string_view::npos || colon == std::string_view::npos
+        || close == std::string_view::npos || after == std::string_view::npos
+        || !(open < colon && colon < close && close < after))
+        return std::string{head};
+    const auto type  = head.substr(open + 2, colon - open - 2);
+    const auto title = head.substr(colon + 2, close - colon - 2);
+    const auto verb  = head.substr(close + 2, after - close - 2);
+    auto took = head.substr(after + 7);
+    if (took.ends_with('.')) took.remove_suffix(1);
+    return std::string{type} + " " + std::string{verb} + " \xc2\xb7 " + std::string{title}
+         + " \xc2\xb7 " + std::string{took};
+}
+
+// The head of a report, about `rows` lines, cut at a paragraph break when
+// one is near so a list item or a code fence is not split; and how many
+// non-blank lines were left out.
+std::pair<std::string, int> report_window(std::string_view body, int rows) {
+    std::vector<std::string_view> lines;
+    for (std::size_t at = 0; at <= body.size();) {
+        const auto e = body.find('\n', at);
+        lines.push_back(body.substr(at, e == std::string_view::npos ? e : e - at));
+        if (e == std::string_view::npos) break;
+        at = e + 1;
+    }
+    while (!lines.empty() && lines.back().find_first_not_of(" \t") == std::string_view::npos)
+        lines.pop_back();
+    std::size_t cut = lines.size();
+    if (static_cast<int>(lines.size()) > rows + 4) {
+        cut = static_cast<std::size_t>(rows);
+        for (std::size_t i = cut; i > static_cast<std::size_t>(rows / 2); --i)
+            if (lines[i - 1].find_first_not_of(" \t") == std::string_view::npos) { cut = i - 1; break; }
+    }
+    // An open code fence would swallow the rest of the card.
+    int fences = 0;
+    for (std::size_t i = 0; i < cut; ++i)
+        if (lines[i].find_first_not_of(" ") != std::string_view::npos
+            && lines[i].substr(lines[i].find_first_not_of(" ")).starts_with("```")) ++fences;
+    std::string out;
+    for (std::size_t i = 0; i < cut; ++i) {
+        if (i) out += '\n';
+        out += lines[i];
+    }
+    if (fences % 2) out += "\n```";
+    int more = 0;
+    for (std::size_t i = cut; i < lines.size(); ++i)
+        if (lines[i].find_first_not_of(" \t") != std::string_view::npos) ++more;
+    return {std::move(out), more};
+}
+
+}  // namespace
 
 maya::Turn::Config turn_config(const Message& msg, std::size_t msg_idx,
                                int turn_num, const Model& m,
@@ -1951,7 +2047,7 @@ maya::Turn::Config turn_config(const Message& msg, std::size_t msg_idx,
     // Tool-batch merge plumbing: when the caller passes an override
     // span, treat it as the effective tool_calls for this turn. Saves
     // an O(N) deep-copy of `msg` every frame on the live tail's merged
-    // path — the originals stay in `m.d.current.messages[*]` and we
+    // path — the originals stay in `shown(m).messages[*]` and we
     // borrow them through the span.
     std::span<const ToolUse> tool_calls = tool_calls_override.empty()
         ? std::span<const ToolUse>{msg.tool_calls}
@@ -1978,6 +2074,21 @@ maya::Turn::Config turn_config(const Message& msg, std::size_t msg_idx,
     // reads down the right-hand gutter: "strategist · 12:34 · 4.2s · turn 3".
     if (!style.role_label.empty())
         cfg.meta = style.role_label + ui::mark::gap_sep + cfg.meta;
+
+    // Inside a subagent, its task and follow-ups came from the agent that
+    // started it, not from you: say who. Only your own messages (relayed
+    // with their header) keep your name.
+    if (msg.role == Role::User && ui::viewing_agent(m)
+        && msg.text.find("[Message from the user, sent while you work.") == std::string::npos) {
+        const auto& v = *m.ui.agent_view;
+        std::string from = "xibe";
+        if (!v.path.empty())
+            if (const auto* p = ui::panel::agents::find(m.d.agents, v.path.back()))
+                from = p->agent_type;
+        cfg.label      = from;
+        cfg.glyph      = ui::mark::diamond;
+        cfg.rail_color = role_brand_alt;
+    }
 
     // Compact-boundary turn: rendered as a real, minimal SYSTEM turn
     // rather than a bare full-width divider (which read as chrome / a
@@ -2065,12 +2176,11 @@ maya::Turn::Config turn_config(const Message& msg, std::size_t msg_idx,
                 && (head.find(" exited with code") != std::string_view::npos
                     || head.find("ended without finishing") != std::string_view::npos);
             cfg.body.emplace_back(maya::Turn::PlainText{
-                .content = std::string{head}, .color = bad ? status_error : fg});
+                .content = background_headline(head), .color = bad ? status_error : fg});
             if (nl == std::string_view::npos) continue;
-            // The prose: past a subagent report's header block ("Subagent
-            // report (…)", outcome, session_id, model), else the rest.
             std::string_view body = n.substr(nl + 1);
             if (const auto r = body.find("Subagent report ("); r != std::string_view::npos) {
+                // What the user told it while it ran, in the agents ink.
                 std::string told;
                 const std::string_view raw_told = body.substr(0, r);
                 for (std::size_t at = 0; at < raw_told.size();) {
@@ -2086,11 +2196,24 @@ maya::Turn::Config turn_config(const Message& msg, std::size_t msg_idx,
                 if (!told.empty())
                     cfg.body.emplace_back(maya::Turn::PlainText{
                         .content = std::move(told), .color = role_brand_alt});
+                // The report itself is markdown, written to be read: draw it
+                // like a reply, past the header block that is for the model
+                // ("Subagent report (…)", outcome, session_id, model).
                 body = body.substr(r);
                 const auto blank = body.find("\n\n");
                 body = blank == std::string_view::npos ? std::string_view{} : body.substr(blank + 2);
+                const auto [shown_md, more] = report_window(body, 16);
+                if (!shown_md.empty())
+                    cfg.body.emplace_back(maya::Turn::MarkdownText{.content = shown_md});
+                if (more > 0)
+                    cfg.body.emplace_back(maya::Turn::PlainText{
+                        .content = std::string{ui::mark::more} + " " + std::to_string(more)
+                                 + (more == 1 ? " more line" : " more lines")
+                                 + " \xc2\xb7 ^D to open its conversation",
+                        .color = muted});
+                continue;
             }
-            // One block, its lines together: the head of what it said.
+            // A job's exit: the tail of its output, as plain lines.
             constexpr int kRows = 5;
             int shown = 0, more = 0;
             std::string said;
@@ -2395,6 +2518,7 @@ maya::Turn::Config turn_config(const Message& msg, std::size_t msg_idx,
                 display.push_back(msg.text[i++]);
             }
         }
+        if (viewing_agent(m)) display = strip_relay_headers(std::move(display));
         cfg.body.emplace_back(maya::Turn::PlainText{.content = std::move(display), .color = fg});
     } else if (msg.role == Role::Assistant) {
         append_assistant_body_slots(cfg, msg, tool_calls, m, style);
@@ -2408,7 +2532,7 @@ maya::Turn::Config turn_config_for_assistant_run(
     std::size_t run_first, std::size_t run_end,
     int turn_num, const Model& m)
 {
-    const auto& msgs = m.d.current.messages;
+    const auto& msgs = shown(m).messages;
     // Pre-conditions defended at the only two call sites (build_live_tail
     // / freeze_range), but guard anyway so this function can be reused
     // without subtle row-shape corruption if the range ever turns out empty.
@@ -2483,7 +2607,7 @@ maya::Turn::Config turn_config_for_assistant_run(
             // out of the pinned set, un-pinning the very edge we just
             // protected. peek() reads from whichever home it lives in
             // without perturbing the partition.
-            if (const auto* mc = m.ui.view_cache.peek(m.d.current.id, m_i.id))
+            if (const auto* mc = m.ui.view_cache.peek(shown(m).id, m_i.id))
                 defer_panel = mc->defer_tool_panel;
             // Never defer once a tool is actually EXECUTING — same guard as
             // append_assistant_body_slots. Deferral only smooths the brief
@@ -2599,7 +2723,7 @@ maya::Turn::Config turn_config_for_assistant_run(
         // into the settled map — exactly the un-pin we must avoid. A slot
         // that doesn't exist yet is trivially not animating (no widget),
         // so nullptr → keyable-so-far.
-        const auto* mc = m.ui.view_cache.peek(m.d.current.id, mj.id);
+        const auto* mc = m.ui.view_cache.peek(shown(m).id, mj.id);
         if (mc && (mc->defer_tool_panel || mc->defer_exit_finished
                 || mc->card_defer_since_ms != 0))
             return false;
@@ -2620,7 +2744,7 @@ maya::Turn::Config turn_config_for_assistant_run(
         // typewriter FREEZES ("reasoning shows up fully, not streaming"). Must
         // stay inline while the reasoning reveal is live/animating too.
         const auto* rc =
-            m.ui.view_cache.peek(m.d.current.id, MessageId{mj.id.value + "#r"});
+            m.ui.view_cache.peek(shown(m).id, MessageId{mj.id.value + "#r"});
         if (rc && rc->streaming && rc->streaming->is_animating())
             return false;
         return true;
@@ -2734,7 +2858,7 @@ bool gap_before_run(const std::vector<Message>& messages, std::size_t i,
 maya::CacheId assistant_run_hash_id(
     const Model& m, std::size_t run_start, std::size_t run_end)
 {
-    const auto& msgs = m.d.current.messages;
+    const auto& msgs = shown(m).messages;
     maya::CacheIdBuilder kb;
     kb.add(std::string_view{"xibe.turn.assistant_run"})
       .add(static_cast<std::uint64_t>(run_end - run_start))

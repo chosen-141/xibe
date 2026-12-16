@@ -564,8 +564,9 @@ Cmd composer_update(Model& m, msg::ComposerMsg cm) {
             }
             return Cmd::none();
         },
-        [&](ComposerEnter)  { return submit_message(m); },
-        [&](ComposerSubmit) { return submit_message(m); },
+        // Inside a subagent the composer talks to it (#156).
+        [&](ComposerEnter)  { return m.ui.agent_view ? agent_view_send(m) : submit_message(m); },
+        [&](ComposerSubmit) { return m.ui.agent_view ? agent_view_send(m) : submit_message(m); },
         [&](ComposerNewline) -> Cmd {
             begin_edit(m.ui.composer);
             m.ui.composer.text.insert(m.ui.composer.cursor, "\n");

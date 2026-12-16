@@ -1,5 +1,6 @@
 #include "xibe/runtime/view/thread/thread.hpp"
 
+#include "xibe/runtime/view/shown.hpp"
 #include "xibe/runtime/view/thread/conversation.hpp"
 #include "xibe/runtime/view/thread/welcome_screen.hpp"
 
@@ -7,7 +8,7 @@ namespace xibe::ui {
 
 maya::Thread::Config thread_config(const Model& m) {
     maya::Thread::Config cfg;
-    if (m.d.current.messages.empty()) {
+    if (shown(m).messages.empty()) {
         cfg.is_empty = true;
         cfg.welcome  = welcome_screen_config(m);
         return cfg;

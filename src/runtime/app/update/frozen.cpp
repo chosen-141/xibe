@@ -868,6 +868,10 @@ void freeze_range(Model& m, std::size_t from, std::size_t to,
 } // namespace
 
 void freeze_through(Model& m, std::size_t live_start) {
+    // Inside a subagent the screen isn't the main thread's: the blocks would
+    // be built from the agent's transcript (the views read ui::shown) and
+    // sealed into the main ledger. Leaving the view rebuilds the ledger.
+    if (m.ui.agent_view) return;
     if (live_start <= m.ui.frozen_through) return;
     freeze_range(m, m.ui.frozen_through, live_start);
 }
@@ -887,6 +891,8 @@ std::size_t history_end(const Model& m) {
 }
 
 std::vector<maya::ReplayBlock> build_history_blocks(const Model& m) {
+    // Inside a subagent there is no sealed history above the canvas.
+    if (m.ui.agent_view) return {};
     // Replay is a VIEW of the model: it reads messages and writes only the
     // view cache, which is mutable for exactly this (view() does the same).
     std::vector<maya::ReplayBlock> out;
@@ -977,6 +983,7 @@ std::pair<int, std::size_t> scrollback_replay_limits(const Model& m) {
 // chunk covers whole runs ending at `cursor`, about kChunkRuns of them.
 maya::ScrollbackReplay::Chunk history_chunk(const Model& m, std::size_t cursor) {
     maya::ScrollbackReplay::Chunk out;
+    if (m.ui.agent_view) return out;   // see build_history_blocks
     const auto& msgs = m.d.current.messages;
     const std::size_t live = std::min(history_end(m), msgs.size());
     const std::size_t hi = std::min(cursor, live);
@@ -1163,6 +1170,8 @@ void clear_frozen(Model& m) {
 }
 
 void rehydrate_frozen(Model& m) {
+    // Inside a subagent: drop the main ledger; leaving the view rebuilds it.
+    if (m.ui.agent_view) { clear_frozen(m); return; }
     clear_frozen(m);
     const auto& msgs = m.d.current.messages;
     const std::size_t total = msgs.size();
@@ -1295,6 +1304,9 @@ void rehydrate_frozen(Model& m) {
 }
 
 Cmd trim_frozen_if_oversized(Model& m) {
+    // A trim commits rows of the CANVAS to scrollback; inside a subagent
+    // the canvas is the agent's, not this ledger's.
+    if (m.ui.agent_view) return Cmd::none();
     // Soft cap on the sealed prefix. Above it, the oldest blocks are
     // dropped — maya's row diff sees a shorter live tree and the
     // already-overflowed rows naturally commit to native scrollback.

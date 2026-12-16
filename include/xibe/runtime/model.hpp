@@ -807,6 +807,24 @@ struct Model {
         // rebuilds each frame (bounded by the active turn).
         mutable ui::ViewCache view_cache;
 
+        // Inside a subagent (#156): the screen shows ITS conversation with
+        // the same transcript UI, and the composer talks to it. Engaged
+        // while viewing; `thread` is its live transcript (AgentTranscript),
+        // `path` the agents above it (outermost first) for the breadcrumb
+        // and for Esc, which steps up one level. `queued` are messages the
+        // user sent that it hasn't read yet; `main_draft` is the main
+        // composer's text, given back on the way out.
+        struct AgentView {
+            std::string              id;
+            std::vector<std::string> path;
+            Thread                   thread;
+            bool                     live = false;
+            std::uint64_t            rev = 0;
+            std::vector<std::string> queued;
+            std::string              main_draft;
+        };
+        std::optional<AgentView> agent_view;
+
         // Scrollback replay: history blocks already built, per thread, per
         // chunk start (message index), with a key over that chunk's content
         // + turn number. A second resize (or switching back to a recent

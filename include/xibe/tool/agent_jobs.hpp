@@ -53,6 +53,7 @@ struct Note {
 
 struct Info {
     std::string id;           // the run's session id ("sa-…")
+    std::string parent;       // the agent that started it; empty: the main conversation
     std::string agent_type;
     std::string title;        // display_description, else the prompt's first line
     std::string model;
@@ -68,6 +69,16 @@ struct Info {
     std::vector<Note> notes;  // oldest first
     std::string report;       // the task result once it ended
     std::uint64_t rev = 0;    // bumps on every change to this entry
+    std::uint64_t transcript_rev = 0;   // bumps when its transcript changes
+};
+
+// A run's conversation so far, for drawing it like the main one. Kept apart
+// from Info: it is big, and only the agent on screen needs it.
+struct Transcript {
+    std::uint64_t            rev = 0;
+    std::vector<Message>     messages;
+    bool                     live = false;   // still running
+    std::vector<std::string> queued;         // sent to it, not read yet
 };
 
 [[nodiscard]] constexpr std::string_view state_name(State s) noexcept {
@@ -95,6 +106,7 @@ void set_host_delivers(const maya::unlocked& cap, bool on);
 void set_feed(const maya::unlocked& cap, const std::string& id, std::string feed,
               std::vector<ToolUse::Child> children);
 void set_model(const maya::unlocked& cap, const std::string& id, std::string model);
+void set_transcript(const maya::unlocked& cap, const std::string& id, std::vector<Message> messages);
 // Messages not yet handed to the run, marked read. Empty when none.
 [[nodiscard]] std::vector<Note> take_unread(const maya::unlocked& cap, const std::string& id);
 [[nodiscard]] bool has_unread(const maya::unlocked& cap, const std::string& id);
@@ -111,6 +123,7 @@ bool move_to_background(const maya::unlocked& cap, const std::string& id);
 
 [[nodiscard]] std::vector<Info> list(const maya::unlocked& cap);
 [[nodiscard]] std::optional<Info> find(const maya::unlocked& cap, const std::string& id);
+[[nodiscard]] std::optional<Transcript> transcript(const maya::unlocked& cap, const std::string& id);
 [[nodiscard]] std::size_t running_in_background(const maya::unlocked& cap);
 // The registry's revision: bumps on any change to any entry.
 [[nodiscard]] std::uint64_t revision(const maya::unlocked& cap);

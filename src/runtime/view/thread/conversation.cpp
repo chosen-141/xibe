@@ -36,6 +36,7 @@
 
 #include "xibe/runtime/view/palette.hpp"
 #include "xibe/runtime/view/helpers.hpp"   // ui::reasoning_shown
+#include "xibe/runtime/view/shown.hpp"
 #include "xibe/runtime/view/thread/activity_indicator.hpp"
 #include "xibe/runtime/view/thread/seam.hpp"
 #include "xibe/runtime/view/thread/turn/permission.hpp"
@@ -64,6 +65,33 @@ namespace {
         && !mm.tool_calls.empty();
 }
 
+// Inside a subagent there is no sealed scrollback: its transcript is
+// rebuilt from the thread every frame, so it shows only the last turns.
+constexpr std::size_t kAgentWindowTurns = 12;
+
+// Where the agent window starts: the 12th user message from the end,
+// or 0 when there are fewer. A user message always opens a run.
+std::size_t agent_window_start(const std::vector<Message>& msgs) {
+    std::size_t users = 0;
+    for (std::size_t i = msgs.size(); i-- > 0;) {
+        if (msgs[i].role != Role::User) continue;
+        if (++users == kAgentWindowTurns) return i;
+    }
+    return 0;
+}
+
+// One quiet row above the window saying what it leaves out.
+maya::Element hidden_messages_row(std::size_t n) {
+    std::string label = std::to_string(n)
+        + (n == 1 ? " earlier message" : " earlier messages") + " not shown";
+    return maya::Conversation::section_break({
+        .glyph = ui::mark::more,                     // ⋯
+        .label = label,
+        .from  = {},
+        .cache_tag = {"xibe.agent.window.v1", label},
+        .accent = muted, .secondary = text_secondary, .muted = muted});
+}
+
 // Build the live-tail Elements. One Turn per speaker-run: a User
 // message is its own Turn; a run of consecutive Assistant messages
 // (one logical agent turn, possibly split across N sub-turns by
@@ -73,10 +101,12 @@ namespace {
 // builder uses (`freeze_range` calls the same `turn_run_end` /
 // `turn_config_for_assistant_run` helpers), so the live and frozen
 // row sequences are byte-identical for the same input.
-void build_live_tail(const Model& m, int& running_turn,
+void build_live_tail(const Model& m, std::size_t from, int& running_turn,
                      std::vector<maya::Element>& out) {
-    const std::size_t total = m.d.current.messages.size();
-    const std::size_t start = std::min(m.ui.frozen_through, total);
+    const Thread& t = shown(m);
+    const bool viewing = viewing_agent(m);
+    const std::size_t total = t.messages.size();
+    const std::size_t start = std::min(from, total);
     if (start >= total) return;
 
     out.reserve(out.size() + (total - start) * 2);
@@ -87,16 +117,16 @@ void build_live_tail(const Model& m, int& running_turn,
     // pushed before it — same predicate, same Element, one definition
     // site for both builders.
     auto compaction_boundary = [&](std::size_t idx) {
-        return compaction_boundary_at(m.d.current.compactions, idx, total);
+        return compaction_boundary_at(t.compactions, idx, total);
     };
-    const std::size_t seam_at = import_seam_index(m.d.current);
-    const std::string seam_from = m.d.current.imported
-        ? foreign::display_name(m.d.current.imported->source) : std::string{};
+    const std::size_t seam_at = import_seam_index(t);
+    const std::string seam_from = t.imported
+        ? foreign::display_name(t.imported->source) : std::string{};
 
     bool first_in_tail = true;
     std::size_t i = start;
     while (i < total) {
-        std::size_t run_end = turn_run_end(m.d.current.messages, i);
+        std::size_t run_end = turn_run_end(t.messages, i);
 
         // No mid-stream prefix-split and no mid-run continuation. The
         // whole live run renders as ONE Turn (matching agent_session,
@@ -113,7 +143,10 @@ void build_live_tail(const Model& m, int& running_turn,
         // ordering — leading gap, divider, trailing gap — is emitted
         // identically by freeze_range, so the live and frozen row
         // sequences stay byte-identical across the freeze seam.
-        const bool first_overall = m.ui.frozen.empty() && first_in_tail && i == 0;
+        // An agent's view has no frozen prefix above it (m.ui.frozen is
+        // the main thread's).
+        const bool first_overall = (viewing || m.ui.frozen.empty())
+                                   && first_in_tail && i == 0;
         if (compaction_boundary(i)) {
             if (!first_overall) out.push_back(gap_row());   // space ABOVE
             out.push_back(compaction_divider_row());
@@ -125,12 +158,12 @@ void build_live_tail(const Model& m, int& running_turn,
 
         if (!first_overall
             && (compaction_boundary(i) || i == seam_at
-                || gap_before_run(m.d.current.messages, i))) {
+                || gap_before_run(t.messages, i))) {
             out.push_back(gap_row());
         }
         first_in_tail = false;
 
-        const Message& head = m.d.current.messages[i];
+        const Message& head = t.messages[i];
         int turn_num = running_turn;
 
         if (head.role == Role::Assistant) {
@@ -153,7 +186,7 @@ void build_live_tail(const Model& m, int& running_turn,
             // Thread's trailing spacer can't absorb the shrink when
             // the transcript already fills the viewport, and Composer
             // jumps up by the indicator's height.
-            const Message& tail = m.d.current.messages[run_end - 1];
+            const Message& tail = t.messages[run_end - 1];
             // "Empty placeholder" == nothing VISIBLE yet. Deliberately
             // does NOT require pending_stream to be empty: the first
             // content_block_delta lands its bytes in pending_stream
@@ -182,7 +215,7 @@ void build_live_tail(const Model& m, int& running_turn,
             // and force a full repaint of their (possibly huge) bodies
             // every frame for the whole duration of the active run.
             const bool is_last_run     = (run_end >= total);
-            const bool reserve_slot   = m.s.active() && is_last_run;
+            const bool reserve_slot   = shown_active(m) && is_last_run;
             // ...and nothing else is already saying "still working". A live
             // reasoning block has its own spinner, its own meter and text
             // arriving in it; the hex tape under that is a second animation
@@ -197,7 +230,9 @@ void build_live_tail(const Model& m, int& running_turn,
                 ind.label         = "thinking";
                 ind.words         = activity_indicator_words();
 
-                if (const auto* a = active_ctx(m.s.phase)) {
+                // The stream stats are the main turn's; an agent's
+                // indicator goes without them.
+                if (const auto* a = viewing ? nullptr : active_ctx(m.s.phase)) {
                     // One episode, one animation (Thinking animation: random).
                     ind.seed = static_cast<std::uint64_t>(a->started.time_since_epoch().count());
                     ind.stream_bytes = a->live_delta_bytes;
@@ -256,7 +291,7 @@ void build_live_tail(const Model& m, int& running_turn,
             // mutate per frame and must miss).
             const bool run_terminal = [&] {
                 for (std::size_t j = i; j < run_end; ++j)
-                    for (const auto& tc : m.d.current.messages[j].tool_calls)
+                    for (const auto& tc : t.messages[j].tool_calls)
                         if (!tc.is_terminal()) return false;
                 return true;
             }();
@@ -280,8 +315,8 @@ void build_live_tail(const Model& m, int& running_turn,
             // scramble settle, fully covered by the pending_settle_freeze
             // RAF clock, so this costs at most a few extra rebuilds.
             const bool reveal_settled = [&] {
-                for (std::size_t j = i; j < run_end && j < m.d.current.messages.size(); ++j) {
-                    const auto& mj = m.d.current.messages[j];
+                for (std::size_t j = i; j < run_end && j < t.messages.size(); ++j) {
+                    const auto& mj = t.messages[j];
                     if (mj.role != Role::Assistant) continue;
                     // Sibling REASONING slot (mj.id + "#r"): reasoning streams
                     // through its own reveal even when the answer body is
@@ -289,7 +324,7 @@ void build_live_tail(const Model& m, int& running_turn,
                     // unconditionally — skipping it when mj.text is empty is
                     // exactly what froze the "Thinking" typewriter.
                     if (const auto* rc = m.ui.view_cache.peek(
-                            m.d.current.id, MessageId{mj.id.value + "#r"});
+                            t.id, MessageId{mj.id.value + "#r"});
                         rc && rc->streaming && rc->streaming->is_animating())
                         return false;
                     if (mj.text.empty()) continue;
@@ -297,7 +332,7 @@ void build_live_tail(const Model& m, int& running_turn,
                     // live edge, and message_md() would migrate it out of
                     // the pinned set. peek() reads from either home.
                     const auto* mc = m.ui.view_cache.peek(
-                        m.d.current.id, mj.id);
+                        t.id, mj.id);
                     if (!mc || !mc->streaming) continue;
                     // One authoritative predicate (see is_animating() in
                     // maya) — MUST stay the exact mirror of
@@ -361,32 +396,37 @@ void build_live_tail(const Model& m, int& running_turn,
 // turn ends". The first row's meta now states the promise; the rest stay
 // numbered, because saying it once is informing and saying it three times is
 // nagging.
-void build_queued_previews(const Model& m, int& running_turn,
+void build_queued_previews(const Model& m,
+                           const std::vector<ComposerState::QueuedMessage>& queued,
+                           int& running_turn,
                            std::vector<maya::Element>& out) {
-    if (m.ui.composer.queued.empty()) return;
-    out.reserve(out.size() + m.ui.composer.queued.size() * 2);
+    if (queued.empty()) return;
+    out.reserve(out.size() + queued.size() * 2);
     const auto now = m.wall_at(maya::anim_now());
-    const std::size_t base_idx = m.d.current.messages.size();
-    const std::size_t n = m.ui.composer.queued.size();
+    const std::size_t base_idx = shown(m).messages.size();
+    const std::size_t n = queued.size();
+    // Peeking edits the main composer's queue; an agent's has no peek.
+    const std::optional<int> peek = viewing_agent(m)
+        ? std::nullopt : m.ui.composer.queue_peek_index();
     for (std::size_t qi = 0; qi < n; ++qi) {
         Message synthetic;
         synthetic.role        = Role::User;
-        synthetic.text        = m.ui.composer.queued[qi].text;
-        synthetic.attachments = m.ui.composer.queued[qi].attachments;
+        synthetic.text        = queued[qi].text;
+        synthetic.attachments = queued[qi].attachments;
         synthetic.timestamp   = now;
         std::string meta = "queued #" + std::to_string(qi + 1)
                          + " / "     + std::to_string(n);
         // Only on the first, and only while a turn is actually running --
         // idle, there is no "this turn" to end and the claim would be a lie
         // (the queue drains on the next submit instead).
-        if (qi == 0 && m.s.active())
+        if (qi == 0 && shown_active(m))
             meta += " \xc2\xb7 sends when this turn ends";
-        if (m.ui.composer.queue_peek_index() == static_cast<int>(qi))
+        if (peek == static_cast<int>(qi))
             meta = std::string{ui::mark::edit} + " editing " + ui::mark::dash + " " + meta;   // ✎
         // The first preview sits under the live run: no gap when that ends
         // with a tool panel (a filled shape stacks panel on panel). Later
         // previews follow a prompt panel, so the same rule drops theirs.
-        const auto& msgs = m.d.current.messages;
+        const auto& msgs = shown(m).messages;
         const bool gap = qi > 0 ? maya::Conversation::gap_between(true, true)
                                 : gap_before_run(msgs, msgs.size(), /*next_is_prompt=*/true);
         if (gap) out.push_back(gap_row());
@@ -403,7 +443,7 @@ void build_queued_previews(const Model& m, int& running_turn,
 const ToolUse* find_pending_tool(const Model& m) {
     if (!m.d.pending_permission) return nullptr;
     const auto& pp_id = m.d.pending_permission->id;
-    const auto& msgs  = m.d.current.messages;
+    const auto& msgs  = shown(m).messages;
     for (std::size_t i = m.ui.frozen_through; i < msgs.size(); ++i) {
         for (const auto& tc : msgs[i].tool_calls) {
             if (tc.id == pp_id) return &tc;
@@ -437,15 +477,43 @@ maya::Conversation::Config conversation_config(const Model& m) {
     // the trims' commit accounting is minted from (Witness Chain,
     // Trim Accounting). Maya's hash_id-keyed cell cache makes
     // already-painted blocks hit on every subsequent frame.
-    cfg.ledger = &m.ui.frozen;
+    //
+    // Inside an agent there is none: m.ui.frozen is the main thread's.
+    const bool viewing = viewing_agent(m);
+    cfg.ledger = viewing ? nullptr : &m.ui.frozen;
+    // An empty sealed prefix still selects the host-owned rows path (the
+    // live tail, our own gaps, no widget dividers).
+    static const std::vector<maya::Element> kNoSealedRows;
+    if (viewing) cfg.frozen = &kNoSealedRows;
 
     // ── Live tail. ─────────────────────────────────
     // The only thing rebuilt per frame. Bounded by one in-flight
     // agent turn (one User + possibly several Assistant continuations)
     // plus any queued-message previews.
+    //
+    // An agent's whole transcript is the tail, cut to its last
+    // kAgentWindowTurns turns; numbering carries on from the cut.
+    if (viewing) {
+        const auto& msgs = shown(m).messages;
+        const std::size_t from = agent_window_start(msgs);
+        int running_turn = 1;
+        for (std::size_t i = 0; i < from; ++i)
+            if (msgs[i].role == Role::User) ++running_turn;
+        if (from > 0) cfg.live_tail.push_back(hidden_messages_row(from));
+        build_live_tail(m, from, running_turn, cfg.live_tail);
+        std::vector<ComposerState::QueuedMessage> queued;
+        queued.reserve(m.ui.agent_view->queued.size());
+        for (const auto& q : m.ui.agent_view->queued)
+            queued.push_back({.text = q, .attachments = {}});
+        build_queued_previews(m, queued, running_turn, cfg.live_tail);
+        // The permission, git review and question cards are the main
+        // turn's; they stay with the main conversation.
+        cfg.in_flight = std::nullopt;
+        return cfg;
+    }
     int running_turn = m.ui.frozen_turn + 1;
-    build_live_tail(m, running_turn, cfg.live_tail);
-    build_queued_previews(m, running_turn, cfg.live_tail);
+    build_live_tail(m, m.ui.frozen_through, running_turn, cfg.live_tail);
+    build_queued_previews(m, m.ui.composer.queued, running_turn, cfg.live_tail);
 
     // Pending permission floats as its own live_tail row below the
     // active assistant Turn (agent_session pattern). Keeps the
@@ -470,15 +538,16 @@ maya::Conversation::Config conversation_config(const Model& m) {
     // surfaces it — trace, because it is one line per view build.
     if (::xibe::logx::enabled(::xibe::logx::Channel::Perf,
                                  ::xibe::logx::Level::Trace)) {
-        std::size_t live_msgs = (m.d.current.messages.size()
+        const auto& msgs = shown(m).messages;
+        std::size_t live_msgs = (msgs.size()
             > m.ui.frozen_through)
-            ? (m.d.current.messages.size() - m.ui.frozen_through)
+            ? (msgs.size() - m.ui.frozen_through)
             : 0;
         std::size_t live_text_bytes = 0;
         std::size_t live_tool_count = 0;
         for (std::size_t i = m.ui.frozen_through;
-             i < m.d.current.messages.size(); ++i) {
-            const auto& msg = m.d.current.messages[i];
+             i < msgs.size(); ++i) {
+            const auto& msg = msgs[i];
             live_text_bytes += msg.text.size() + msg.streaming_text.size();
             live_tool_count += msg.tool_calls.size();
         }
@@ -487,7 +556,7 @@ maya::Conversation::Config conversation_config(const Model& m) {
                 "live_text={} live_tools={} frozen_through={} msgs={}",
                 m.ui.frozen.size(), cfg.live_tail.size(), live_msgs,
                 live_text_bytes, live_tool_count, m.ui.frozen_through,
-                m.d.current.messages.size());
+                msgs.size());
     }
 
     // No separate in_flight indicator — the empty-placeholder

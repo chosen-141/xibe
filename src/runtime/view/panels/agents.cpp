@@ -1,25 +1,23 @@
 // agents.cpp — the Agents panel (^D, #156).
 //
-// The subagents the conversation started: which are working, which are in
-// the background, what each is doing right now, and a message box to talk
-// to the selected one while it works. A finished run stays listed with its
-// report until the registry rolls it off.
+// The switcher for subagents, the way ^J is for threads: every agent this
+// session started, as a tree (an agent's own subagents under it), what the
+// selected one is doing right now, and Enter to go inside it. Inside, the
+// screen is its conversation, drawn by the main transcript code, and the
+// composer talks to it.
 //
 //   ╭─────────────── Agents · 2 running ────────────────╮
 //   │  RUNNING                                          │
-//   │ ▌⠋ explorer  map the auth flow    ↗ bg · 2m 13s   │
-//   │  ⠋ coder     fix the login test        41s        │
+//   │ ▌⠋ explorer   map the auth flow      ↗ 2m 13s     │
+//   │  ⠋ └ reviewer check the parser            41s     │
 //   │  FINISHED                                         │
-//   │  ✓ reviewer  review the diff     done · 3m ago    │
+//   │  ✓ coder      fix the login test  done · 3m ago   │
 //   │ ───────────────────────────────────────────────── │
 //   │  map the auth flow                                │
-//   │  explorer · turn 7/64 · 14 tools · sa-1b1a8        │
+//   │  explorer · sonnet · turn 7/64 · 14 tools         │
 //   │  ✓ Read   src/auth/login.cpp              180ms   │
-//   │  ┃ The login flow starts in handle_login() …      │
-//   │  ← you  also check the refresh path · delivered   │
-//   │ ───────────────────────────────────────────────── │
-//   │  → explorer  also check the refresh path▌         │
-//   │  type message · ↵ send · ↑↓ agent · ^B bg · Esc   │
+//   │     ┊ The login flow starts in handle_login() …   │
+//   │  Enter go inside · ↑↓ agent · b bg · x stop · Esc │
 //   ╰───────────────────────────────────────────────────╯
 //
 // The rows are the registry snapshot on the Model (AgentsChanged); nothing
@@ -152,16 +150,22 @@ std::string state_badge(State s) {
 }
 
 Panel::Item agent_row(const Info& a, std::chrono::steady_clock::time_point now,
-                      std::size_t type_w) {
+                      std::size_t type_w, int depth) {
     Panel::Item row;
     row.badge       = state_badge(a.state);
     row.badge_style = fg_bold(state_hue(a.state));
+    // A subagent's own subagents hang under it, like its calls nest.
+    std::string indent;
+    std::size_t indent_cols = 0;
+    for (int d = 1; d < depth; ++d) { indent += "   "; indent_cols += 3; }
+    if (depth > 0) { indent += mark::branch_end; indent_cols += 3; }   // └─
     std::string type = a.agent_type;
-    if (type.size() < type_w) type.append(type_w - type.size(), ' ');
-    row.leading = type + "  " + a.title;
+    if (type.size() + indent_cols < type_w) type.append(type_w - type.size() - indent_cols, ' ');
+    row.leading = indent + type + "  " + a.title;
     // The agent type in the agents ink, the task in plain text: you pick by
     // what it is doing, and the type says who is doing it.
-    for (int i = 0; i < static_cast<int>(a.agent_type.size()); ++i) row.highlight.push_back(i);
+    for (int i = 0; i < static_cast<int>(a.agent_type.size()); ++i)
+        row.highlight.push_back(static_cast<int>(indent.size()) + i);
     row.highlight_fg  = role_brand_alt;
     row.leading_style = a.state == State::Running ? fg_of(fg) : fg_of(text_secondary);
 
@@ -190,7 +194,7 @@ void agent_detail(std::vector<Element>& out, const Info& a, std::chrono::steady_
     if (a.state == State::Running && !f.turn_tools.empty()) facts += " \xc2\xb7 " + f.turn_tools;
     out.push_back(pane::Note{std::move(facts)});
     if (a.state == State::Running && !a.background)
-        out.push_back(pane::Note{"The turn is waiting on it. ^B moves it to the background.",
+        out.push_back(pane::Note{"The turn is waiting on it. b moves it to the background.",
                                  /*warn=*/true});
 
     if (a.state == State::Running) {
@@ -231,7 +235,7 @@ void agent_detail(std::vector<Element>& out, const Info& a, std::chrono::steady_
             : pane::Status{std::string{mark::stop} + " stopped", " after " + took, K::Quiet});
         for (const auto& line : report_head(a.report, 4))
             out.push_back(pane::ChildOutput{.text = line, .failed = a.state == State::Failed});
-        out.push_back(pane::Help{a.background
+        out.push_back(pane::Help{a.parent.empty() && a.background
             ? "Its report went to the conversation."
             : "Its report went back to the agent that started it."});
     }
@@ -277,50 +281,43 @@ Element agents_panel(const Model& m) {
         cfg.viewport_h = 2;
     } else {
         std::size_t type_w = 0;
-        for (const auto* a : rows) type_w = std::max(type_w, a->agent_type.size());
+        for (const auto* a : rows)
+            type_w = std::max(type_w, a->agent_type.size()
+                                      + 3 * static_cast<std::size_t>(pa::depth(m.d.agents, *a)));
         bool in_finished = false;
         if (rows.front()->state == State::Running)
             cfg.items.push_back(section_header(SectionHeader{"Running", info}));
         for (const auto* a : rows) {
-            if (a->state != State::Running && !in_finished) {
+            if (a->state != State::Running && !in_finished && pa::depth(m.d.agents, *a) == 0) {
                 cfg.items.push_back(section_header(SectionHeader{"Finished", muted}));
                 in_finished = true;
             }
             if (sel == a) cfg.selected = static_cast<int>(cfg.items.size());
-            cfg.items.push_back(agent_row(*a, now, type_w));
+            auto row = agent_row(*a, now, type_w, pa::depth(m.d.agents, *a));
+            // The one you are inside right now.
+            row.active = m.ui.agent_view && m.ui.agent_view->id == a->id;
+            cfg.items.push_back(std::move(row));
         }
         cfg.viewport_h = std::min(static_cast<int>(cfg.items.size()), 9);
     }
     // The spinners and the elapsed clocks move on their own.
     if (running > 0) maya::anim::keep_animating_after(100);
 
-    cfg.footer.push_back(pane::Rule{});
-    if (sel) agent_detail(cfg.footer, *sel, now);
-    if (sel) cfg.footer.push_back(pane::Rule{});
+    if (sel) {
+        cfg.footer.push_back(pane::Rule{});
+        agent_detail(cfg.footer, *sel, now);
+    }
 
     const bool live = sel && sel->state == State::Running;
-    if (live) {
-        cfg.footer.push_back(pane::Field{
-            .label = std::string{mark::arrow} + " " + sel->agent_type,
-            .text = p->input, .cursor = p->input_cursor,
-            .width = panel_terminal_cols() - 24, .accent = role_brand_alt});
-    } else if (sel) {
-        cfg.footer.push_back(pane::Help{
-            "It has finished. Ask the main agent to follow up and it picks up "
-            "where it left off."});
-    }
     if (p->confirm_stop && sel)
-        cfg.note = "^X again to stop " + sel->agent_type + " \xc2\xb7 any other key cancels";
+        cfg.note = "x again to stop " + sel->agent_type + " \xc2\xb7 any other key cancels";
 
     cfg.footer.push_back(pane::Gap{});
     std::vector<Hint> keys;
-    if (live) {
-        keys.push_back({"type", "a message", 5});
-        keys.push_back({"Enter", "send", 5, role_brand_alt});
-    }
+    if (sel) keys.push_back({"Enter", "go inside", 5, role_brand_alt});
     if (rows.size() > 1) keys.push_back({mark::updown, "agent", 4});
-    if (live && !sel->background) keys.push_back({"^B", "background", 4, info});
-    if (live) keys.push_back({"^X", p->confirm_stop ? "confirm stop" : "stop", 3, danger});
+    if (live && !sel->background) keys.push_back({"b", "background", 4, info});
+    if (live) keys.push_back({"x", p->confirm_stop ? "confirm stop" : "stop", 3, danger});
     keys.push_back({"Esc", "close", 4});
     cfg.footer.push_back(key_hints(std::move(keys)));
 

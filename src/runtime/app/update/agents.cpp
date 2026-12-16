@@ -23,27 +23,25 @@ namespace xibe::app::detail {
 
 using namespace xibe::msg;
 
-namespace {
-
-// The message box holds one line; a pasted or typed newline becomes a space
-// (the agent reads prose, and a line break here would only hide the caret).
-std::string flat(std::string s) {
-    for (auto& c : s)
-        if (c == '\n' || c == '\r' || c == '\t') c = ' ';
-    return s;
+Cmd agent_view_send(Model& m) {
+    auto& v = m.ui.agent_view;
+    if (!v) return Cmd::none();
+    std::string text = m.ui.composer.text;
+    while (!text.empty() && (text.back() == ' ' || text.back() == '\n')) text.pop_back();
+    std::size_t lead = 0;
+    while (lead < text.size() && (text[lead] == ' ' || text[lead] == '\n')) ++lead;
+    text.erase(0, lead);
+    if (text.empty()) return Cmd::none();
+    const auto* a = pa::find(m.d.agents, v->id);
+    if (!a || a->state != pa::State::Running)
+        return set_status_toast(m, (a ? a->agent_type : std::string{"It"})
+            + " has finished \xc2\xb7 Esc, then ask xibe to follow up and it picks up where it left off");
+    reset_composer_draft(m.ui.composer);
+    // Shown at once as queued under its transcript; the stream replaces it
+    // with the real turn when the agent reads it.
+    v->queued.push_back(text);
+    return cmd::agent_steer(v->id, std::move(text));
 }
-
-// A message is short by nature; this only stops a runaway paste.
-constexpr std::size_t kInputMax = 4000;
-
-void insert(pn::Agents& p, const std::string& add) {
-    if (p.input.size() + add.size() > kInputMax) return;
-    p.input.insert(static_cast<std::size_t>(p.input_cursor), add);
-    p.input_cursor += static_cast<int>(add.size());
-    p.confirm_stop = false;
-}
-
-}  // namespace
 
 Cmd agents_update(Model& m, msg::AgentsMsg am) {
     return std::visit(maya::overload{
@@ -71,44 +69,11 @@ Cmd agents_update(Model& m, msg::AgentsMsg am) {
             p->confirm_stop = false;
             return Cmd::none();
         },
-        [&](AgentsInput e) -> Cmd {
-            auto* p = m.ui.panel.get<pn::Agents>();
-            if (!p) return Cmd::none();
-            insert(*p, flat(ui::utf8_encode(e.ch)));
-            return Cmd::none();
-        },
-        [&](AgentsPaste& e) -> Cmd {
-            auto* p = m.ui.panel.get<pn::Agents>();
-            if (!p) return Cmd::none();
-            insert(*p, flat(std::move(e.text)));
-            return Cmd::none();
-        },
-        [&](AgentsBackspace) -> Cmd {
-            auto* p = m.ui.panel.get<pn::Agents>();
-            if (!p || p->input_cursor <= 0) return Cmd::none();
-            const int at = ui::utf8_prev(p->input, p->input_cursor);
-            p->input.erase(static_cast<std::size_t>(at),
-                           static_cast<std::size_t>(p->input_cursor - at));
-            p->input_cursor = at;
-            p->confirm_stop = false;
-            return Cmd::none();
-        },
         [&](AgentsSend) -> Cmd {
+            // Enter: go inside the selected agent.
             auto* p = m.ui.panel.get<pn::Agents>();
-            if (!p) return Cmd::none();
-            p->confirm_stop = false;
-            std::string text = p->input;
-            while (!text.empty() && text.back() == ' ') text.pop_back();
-            while (!text.empty() && text.front() == ' ') text.erase(text.begin());
-            if (text.empty()) return Cmd::none();
-            const auto* a = pa::find(m.d.agents, p->selected);
-            if (!a) return set_status_toast(m, "Pick an agent to message first");
-            if (a->state != pa::State::Running)
-                return set_status_toast(m, a->agent_type + " already finished; "
-                                           "ask the main agent to follow up on it");
-            p->input.clear();
-            p->input_cursor = 0;
-            return cmd::agent_steer(a->id, std::move(text));
+            if (!p || !pa::find(m.d.agents, p->selected)) return Cmd::none();
+            return agents_update(m, msg::AgentsMsg{OpenAgentView{p->selected}});
         },
         [&](AgentsStop) -> Cmd {
             auto* p = m.ui.panel.get<pn::Agents>();
@@ -140,6 +105,65 @@ Cmd agents_update(Model& m, msg::AgentsMsg am) {
             if (auto* p = m.ui.panel.get<pn::Agents>())
                 if (!pa::find(m.d.agents, p->selected))
                     p->selected = pa::default_selection(m.d.agents);
+            if (auto& v = m.ui.agent_view)
+                if (const auto* a = pa::find(m.d.agents, v->id))
+                    v->live = a->state == pa::State::Running;
+            return Cmd::none();
+        },
+        [&](OpenAgentView& e) -> Cmd {
+            if (!pa::find(m.d.agents, e.id)) return Cmd::none();
+            m.ui.panel.close<pn::Agents>();
+            if (m.ui.agent_view && m.ui.agent_view->id == e.id) return Cmd::none();
+            // The main composer's draft waits for the way back out.
+            std::string main_draft = m.ui.agent_view ? std::move(m.ui.agent_view->main_draft)
+                                                     : std::move(m.ui.composer.text);
+            reset_composer_draft(m.ui.composer);
+            Model::UI::AgentView v;
+            v.id         = e.id;
+            v.path       = pa::ancestors(m.d.agents, e.id);
+            v.thread.id  = ThreadId{e.id};
+            v.live       = pa::find(m.d.agents, e.id)->state == pa::State::Running;
+            v.main_draft = std::move(main_draft);
+            m.ui.agent_view = std::move(v);
+            return cmd::swap_content_inline(m.d.ui().scrollback);
+        },
+        [&](CloseAgentView) -> Cmd {
+            if (!m.ui.agent_view) return Cmd::none();
+            // One level up: to the agent that started this one, or home.
+            if (!m.ui.agent_view->path.empty()) {
+                const std::string parent = m.ui.agent_view->path.back();
+                if (pa::find(m.d.agents, parent)) {
+                    auto& v = *m.ui.agent_view;
+                    reset_composer_draft(m.ui.composer);
+                    v.id = parent;
+                    v.path.pop_back();
+                    v.thread = Thread{};
+                    v.thread.id = ThreadId{parent};
+                    v.rev = 0;
+                    v.queued.clear();
+                    v.live = pa::find(m.d.agents, parent)->state == pa::State::Running;
+                    return cmd::swap_content_inline(m.d.ui().scrollback);
+                }
+            }
+            std::string draft = std::move(m.ui.agent_view->main_draft);
+            m.ui.agent_view.reset();
+            reset_composer_draft(m.ui.composer);
+            m.ui.composer.text   = std::move(draft);
+            m.ui.composer.cursor = static_cast<int>(m.ui.composer.text.size());
+            // Back to the main thread exactly as a thread switch shows one:
+            // its sealed history rebuilt, then the screen swapped.
+            rehydrate_frozen(m);
+            m.ui.needs_warmup_render    = !m.ui.frozen.empty();
+            m.ui.pending_rehydrate_trim = !m.ui.frozen.empty();
+            return cmd::swap_content_inline(m.d.ui().scrollback);
+        },
+        [&](AgentTranscript& e) -> Cmd {
+            auto& v = m.ui.agent_view;
+            if (!v || v->id != e.id) return Cmd::none();
+            v->thread.messages = std::move(e.t.messages);
+            v->rev    = e.t.rev;
+            v->live   = e.t.live;
+            v->queued = std::move(e.t.queued);
             return Cmd::none();
         },
     }, am);

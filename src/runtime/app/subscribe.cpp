@@ -748,17 +748,16 @@ std::optional<Msg> on_thread_list(const KeyEvent& ev, bool renaming) {
     return nav::translate(s, ev);
 }
 
-// The Agents panel (#156). Typing writes a message to the selected agent and
-// Enter sends it, so letters type and only chords act: ^B moves an attached
-// run to the background, ^X (twice) stops it, ^D (the key that opened it)
-// or Esc closes.
+// The Agents panel (#156). Enter goes inside the selected agent; ^B moves an
+// attached run to the background, ^X (twice) stops it, ^D (the key that
+// opened it) or Esc closes. A pure list, so b / x work bare too.
 std::optional<Msg> on_agents_panel(const KeyEvent& ev) {
     nav::NavSpec s;
     s.close     = [] { return Msg{CloseAgents{}}; };
     s.select    = [] { return Msg{AgentsSend{}}; };
     s.move      = [](int d) { return Msg{AgentsMove{d}}; };
-    s.filter_bs = [] { return Msg{AgentsBackspace{}}; };
-    s.filter_ch = [](char32_t c) { return Msg{AgentsInput{c}}; };
+    s.letter_verbs = {{U'b', [] { return Msg{AgentsBackground{}}; }},
+                      {U'x', [] { return Msg{AgentsStop{}}; }}};
     s.jump      = [](nav::Jump j) {
         return Msg{AgentsMove{j == nav::Jump::Home || j == nav::Jump::PageUp ? -1000 : 1000}};
     };
@@ -1650,6 +1649,12 @@ std::optional<Msg> on_key(const Model& m, const KeyEvent& ev) {
             // and the global chords. A second Esc still cancels.
             if (active_panel == OK::None)
                 if (auto msg = on_slash_menu(composer_state, ev)) return msg;
+            // Inside a subagent Esc steps back out one level. It never
+            // stops the agent or the main turn: that is ^X in ^D.
+            if (m.ui.agent_view
+                && std::holds_alternative<SpecialKey>(ev.key)
+                && std::get<SpecialKey>(ev.key) == SpecialKey::Escape)
+                return CloseAgentView{};
             // Esc during a live stream cancels the request rather than
             // quitting the app. Modals above swallow Esc themselves, so this
             // only fires from the bare composer view.
@@ -1664,7 +1669,7 @@ std::optional<Msg> on_key(const Model& m, const KeyEvent& ev) {
             // while no agent turn is running — mid-turn the key falls
             // through to the composer so it can't yank the thread out
             // from under a live stream.
-            if (!turn_active && composer_state.text_empty
+            if (!turn_active && !m.ui.agent_view && composer_state.text_empty
                 && ev.mods.ctrl && !ev.mods.alt
                 && std::holds_alternative<SpecialKey>(ev.key)) {
                 switch (std::get<SpecialKey>(ev.key)) {
@@ -1715,7 +1720,6 @@ Msg on_paste(const Model& m, const maya::PasteEvent& pe) {
     // composer hidden behind it.
     // A question's free answer is the composer, so a paste lands there (below).
     if (active_panel == ui::panel::Kind::Login) return LoginPaste{std::move(s)};
-    if (active_panel == ui::panel::Kind::Agents) return AgentsPaste{std::move(s)};
     if (so && so->input_active)                 return SettingsListPaste{std::move(s)};
     if (active_panel == ui::panel::Kind::ThreadList && tl && !tl->renaming.empty())
         return ThreadListRenamePaste{std::move(s)};
@@ -1836,6 +1840,9 @@ Sub subscribe(const Model& m) {
     Sub jobs_sub = cmd::background_jobs_sub();
     // The Agents registry (#156): always on, like the jobs stream.
     Sub agents_sub = cmd::agents_sub();
+    // Inside an agent: its transcript, keyed by the agent.
+    if (m.ui.agent_view)
+        agents_sub = Sub::batch(std::move(agents_sub), cmd::agent_view_sub(m.ui.agent_view->id));
 
     // Tick drives every time-based animation. THREE gates must agree on
     // WHAT is animating, and animation_demand (subscribe.hpp) is now the
@@ -1863,6 +1870,7 @@ SubsKey subs_key(const Model& m) noexcept {
         k.login_worker = {dw->attempt_id, dw->provider};
     else if (const auto* cw = std::get_if<ui::login::ChatGptWaiting>(&m.ui.login))
         k.login_worker = {cw->attempt_id, std::string{"codex"}};
+    if (m.ui.agent_view) k.agent_view = m.ui.agent_view->id;
 
     return k;
 }

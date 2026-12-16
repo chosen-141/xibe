@@ -12,10 +12,20 @@
 #include "xibe/runtime/panel/agents.hpp"
 #include "xibe/runtime/view/look.hpp"
 #include "xibe/runtime/view/thread/turn/turn.hpp"
+#include "xibe/runtime/view/thread/thread.hpp"
+#include "xibe/runtime/view/status_bar/title_chip.hpp"
+#include "xibe/runtime/view/shown.hpp"
 
 #include <maya/widget/xibe/turn.hpp>
 
 #include <maya/print.hpp>
+#include <maya/render/canvas.hpp>
+#include <maya/render/renderer.hpp>
+#include <maya/style/theme.hpp>
+#include <maya/widget/xibe/app_layout.hpp>
+#include "xibe/runtime/view/changes_strip.hpp"
+#include "xibe/runtime/view/status_bar/status_bar.hpp"
+#include "xibe/runtime/view/helpers.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -91,6 +101,34 @@ std::vector<aj::Info> sample() {
     return v;
 }
 
+// The whole screen (transcript, composer, status bar), as text.
+std::string screen(const Model& m, int width = 100) {
+    auto root = maya::AppLayout{{
+        .thread        = ui::thread_config(m),
+        .changes_strip = ui::changes_strip_config(m),
+        .composer      = ui::composer_config(m),
+        .status_bar    = ui::status_bar_config(m),
+        .overlay       = std::nullopt,
+    }}.build();
+    maya::StylePool pool;
+    maya::Canvas canvas(width, 400, &pool);
+    canvas.clear();
+    maya::render_tree(root, canvas, pool, maya::theme::native, true);
+    std::string out;
+    for (int y = 0; y <= canvas.max_content_row(); ++y) {
+        std::string line;
+        for (int x = 0; x < width; ++x) {
+            const char32_t ch = canvas.get(x, y).character;
+            if (ch) line += ui::utf8_encode(ch);
+            else line += ' ';
+        }
+        while (!line.empty() && line.back() == ' ') line.pop_back();
+        out += line + "\n";
+    }
+    if (std::getenv("XIBE_SHOW_FRAMES")) std::printf("%s\n", out.c_str());
+    return out;
+}
+
 Model open_with(std::vector<aj::Info> agents) {
     Model m;
     auto [m1, c1] = app::update(std::move(m), Msg{AgentsChanged{std::move(agents)}});
@@ -131,9 +169,9 @@ TEST_CASE("agents panel: rows, detail, message box") {
     CHECK(has(f, "also check the refresh path"));
     CHECK(has(f, "delivered"));
     CHECK(has(f, "queued for its next step"));
-    CHECK(has(f, "\xe2\x86\x92 explorer"));   // → explorer
-    CHECK(has(f, "^X"));
-    CHECK_FALSE(has(f, "^B"));             // already in the background
+    CHECK(has(f, "go inside"));
+    CHECK(has(f, "x stop"));
+    CHECK_FALSE(has(f, "b background"));   // already in the background
 }
 
 TEST_CASE("agents panel: an attached runner offers ^B, a finished one its report") {
@@ -142,7 +180,7 @@ TEST_CASE("agents panel: an attached runner offers ^B, a finished one its report
     auto [m1, c1] = app::update(std::move(m), Msg{AgentsMove{+1}});
     CHECK(m1.ui.panel.get<pn::Agents>()->selected == "sa-2c2b9");
     const auto f = frame(m1);
-    CHECK(has(f, "^B"));
+    CHECK(has(f, "b background"));
     CHECK(has(f, "starting"));
     auto [m2, c2] = app::update(std::move(m1), Msg{AgentsMove{+1}});
     CHECK(m2.ui.panel.get<pn::Agents>()->selected == "sa-3d3ca");
@@ -150,38 +188,91 @@ TEST_CASE("agents panel: an attached runner offers ^B, a finished one its report
     CHECK(has(g, "done"));
     CHECK(has(g, "No blocking issues"));
     CHECK_FALSE(has(g, "outcome:"));       // the header block isn't the report
-    CHECK(has(g, "follow up"));
-    CHECK_FALSE(has(g, "^X"));
+    CHECK_FALSE(has(g, "x stop"));
     auto [m3, c3] = app::update(std::move(m2), Msg{AgentsMove{+9}});
     CHECK(m3.ui.panel.get<pn::Agents>()->selected == "sa-3d3ca");   // clamped
 }
 
-TEST_CASE("agents panel: typing, sending and the two-press stop") {
+TEST_CASE("agents panel: the two-press stop") {
     install_stub_deps();
     Model m = open_with(sample());
-    for (char32_t ch : std::u32string{U"look é"}) {
-        auto [n, c] = app::update(std::move(m), Msg{AgentsInput{ch}});
-        m = std::move(n);
-    }
-    auto [m0, c0] = app::update(std::move(m), Msg{AgentsBackspace{}});
-    CHECK(m0.ui.panel.get<pn::Agents>()->input == "look ");
-    auto [m1, c1] = app::update(std::move(m0), Msg{AgentsPaste{"at\nthis"}});
-    CHECK(m1.ui.panel.get<pn::Agents>()->input == "look at this");
-    CHECK(has(frame(m1), "look at this"));
-    auto [m2, c2] = app::update(std::move(m1), Msg{AgentsSend{}});
-    CHECK(m2.ui.panel.get<pn::Agents>()->input.empty());
-    CHECK_FALSE(c2.is_none());
-
-    auto [m3, c3] = app::update(std::move(m2), Msg{AgentsStop{}});
+    auto [m3, c3] = app::update(std::move(m), Msg{AgentsStop{}});
     CHECK(m3.ui.panel.get<pn::Agents>()->confirm_stop);
     CHECK(c3.is_none());
-    CHECK(has(frame(m3), "^X again to stop explorer"));
+    CHECK(has(frame(m3), "x again to stop explorer"));
     auto [m4, c4] = app::update(std::move(m3), Msg{AgentsStop{}});
     CHECK_FALSE(m4.ui.panel.get<pn::Agents>()->confirm_stop);
     CHECK_FALSE(c4.is_none());
-
     auto [m5, c5] = app::update(std::move(m4), Msg{CloseAgents{}});
     CHECK_FALSE(m5.ui.panel.get<pn::Agents>());
+}
+
+TEST_CASE("agents: going inside an agent shows its conversation, and Esc comes back") {
+    install_stub_deps();
+    Model m = open_with(sample());
+    m.ui.composer.text = "half-written main draft";
+    // Enter in ^D goes inside the selected agent.
+    auto [m1, c1] = app::update(std::move(m), Msg{AgentsSend{}});
+    REQUIRE(m1.ui.agent_view);
+    CHECK(m1.ui.agent_view->id == "sa-1b1a8");
+    CHECK_FALSE(m1.ui.panel.get<pn::Agents>());
+    CHECK(m1.ui.composer.text.empty());                 // the agent's own box
+    CHECK_FALSE(c1.is_none());                          // the screen swap
+    CHECK(ui::title_chip_config(m1).title == "Map the auth flow");
+    CHECK(has(screen(m1), "xibe \xe2\x80\xba explorer \xc2\xb7 Map the auth flow"));
+    CHECK(has(ui::composer_config(m1).placeholder_text, "message explorer"));
+
+    // Its transcript arrives and is what the conversation draws.
+    tools::agent_jobs::Transcript t;
+    t.rev = 3; t.live = true;
+    Message ask; ask.role = Role::User; ask.text = "Map the auth flow in src/auth.";
+    Message said; said.role = Role::Assistant; said.text = "Starting with login.cpp.";
+    t.messages = {ask, said};
+    auto [m2, c2] = app::update(std::move(m1), Msg{AgentTranscript{"sa-1b1a8", t}});
+    CHECK(ui::shown(m2).messages.size() == 2);
+    const auto conv = screen(m2);
+    CHECK(has(conv, "Map the auth flow in src/auth."));
+    CHECK(has(conv, "Starting with login.cpp."));
+
+    // The composer talks to it: the message queues under its transcript.
+    m2.ui.composer.text = "also check the refresh path";
+    m2.ui.composer.cursor = static_cast<int>(m2.ui.composer.text.size());
+    auto [m3, c3] = app::update(std::move(m2), Msg{ComposerEnter{}});
+    CHECK(m3.ui.composer.text.empty());
+    CHECK(m3.ui.agent_view->queued.size() == 1);
+    CHECK_FALSE(c3.is_none());
+    CHECK(m3.d.current.messages.empty());               // nothing went to the main thread
+
+    // Esc steps back out and gives the main draft back.
+    auto [m4, c4] = app::update(std::move(m3), Msg{CloseAgentView{}});
+    CHECK_FALSE(m4.ui.agent_view);
+    CHECK(m4.ui.composer.text == "half-written main draft");
+}
+
+TEST_CASE("agents: Esc inside a nested agent goes up to its parent") {
+    install_stub_deps();
+    auto agents = sample();
+    aj::Info kid;
+    kid.id = "sa-kid"; kid.parent = "sa-1b1a8"; kid.agent_type = "reviewer";
+    kid.title = "Check the parser"; kid.state = aj::State::Running;
+    kid.started = std::chrono::steady_clock::now();
+    agents.push_back(kid);
+    Model m;
+    auto [m0, c0] = app::update(std::move(m), Msg{AgentsChanged{agents}});
+    auto [m1, c1] = app::update(std::move(m0), Msg{OpenAgentView{"sa-kid"}});
+    REQUIRE(m1.ui.agent_view);
+    CHECK(m1.ui.agent_view->path == std::vector<std::string>{"sa-1b1a8"});
+    CHECK(has(screen(m1), "xibe \xe2\x80\xba explorer \xe2\x80\xba reviewer"));
+    auto [m2, c2] = app::update(std::move(m1), Msg{CloseAgentView{}});
+    REQUIRE(m2.ui.agent_view);
+    CHECK(m2.ui.agent_view->id == "sa-1b1a8");
+    auto [m3, c3] = app::update(std::move(m2), Msg{CloseAgentView{}});
+    CHECK_FALSE(m3.ui.agent_view);
+
+    // The tree: the reviewer sits under the explorer.
+    auto [m4, c4] = app::update(std::move(m3), Msg{OpenAgents{}});
+    const auto f = frame(m4);
+    CHECK(has(f, "\xe2\x94\x94\xe2\x94\x80 reviewer"));
 }
 
 TEST_CASE("agents panel: the selection follows its agent across snapshots") {
@@ -243,12 +334,33 @@ TEST_CASE("agents: a report lands as an Agent report card, not a user bubble") {
     CHECK_FALSE(cfg.from_user);
     const auto out = maya::render_to_string(maya::Turn{cfg}.build(), 100);
     if (std::getenv("XIBE_SHOW_FRAMES")) std::printf("%s\n", out.c_str());
-    CHECK(has(out, "subagent sa-1b1a8 (explorer: Map the auth flow) finished"));
+    CHECK(has(out, "explorer finished \xc2\xb7 Map the auth flow \xc2\xb7 3m 12s"));
     CHECK(has(out, "also check the refresh path"));
     CHECK(has(out, "handle_login()"));
     CHECK_FALSE(has(out, "outcome:"));
     CHECK_FALSE(has(out, "[background]"));
-    CHECK(has(out, "2 more lines for the agent"));
+    CHECK(has(out, "l7"));                 // short reports are shown whole
+    CHECK_FALSE(has(out, "more line"));
+}
+
+// XIBE_PROBE_REPORT=<file>: render that report text as its card (by hand).
+TEST_CASE("agents: probe a real report card") {
+    const char* path = std::getenv("XIBE_PROBE_REPORT");
+    if (!path) return;
+    install_stub_deps();
+    std::FILE* f = std::fopen(path, "rb");
+    REQUIRE(f);
+    std::string text;
+    char buf[4096];
+    for (std::size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) text.append(buf, n);
+    std::fclose(f);
+    Model m;
+    Message u;
+    u.role = Role::User;
+    u.text = text;
+    m.d.current.messages.push_back(u);
+    const auto cfg = ui::turn_config(m.d.current.messages[0], 0, 1, m);
+    std::printf("%s\n", maya::render_to_string(maya::Turn{cfg}.build(), 100).c_str());
 }
 
 TEST_CASE("agents: a report goes to the thread that started the agent") {

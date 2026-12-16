@@ -12,6 +12,7 @@
 #include "xibe/domain/model_name.hpp"
 #include "xibe/runtime/view/helpers.hpp"
 #include "xibe/runtime/view/palette.hpp"
+#include "xibe/runtime/view/shown.hpp"
 #include "xibe/runtime/view/thread/activity_indicator_words.hpp"
 
 namespace xibe::ui {
@@ -55,9 +56,9 @@ const std::vector<std::string_view>& activity_indicator_words() {
 
 std::optional<maya::ActivityIndicator::Config>
 activity_indicator_config(const Model& m) {
-    if (!m.s.active()) return std::nullopt;
-    if (m.d.current.messages.empty()) return std::nullopt;
-    const auto& last = m.d.current.messages.back();
+    if (!shown_active(m)) return std::nullopt;
+    if (shown(m).messages.empty()) return std::nullopt;
+    const auto& last = shown(m).messages.back();
     if (last.role != Role::Assistant) return std::nullopt;
     bool tl_visible =
         !last.tool_calls.empty()
@@ -73,10 +74,13 @@ activity_indicator_config(const Model& m) {
     // collision proofs::no_family_uses_a_status_hue() now forbids at compile
     // time. One decode, one table. See domain/model_name.hpp.
     const maya::Color edge = model_name::decode(m.d.model_id.value).color;
+    // The phase is the main turn's: an agent's row just says it is working.
+    const bool viewing = viewing_agent(m);
     maya::ActivityIndicator::Config cfg;
     cfg.edge_color    = edge;
     cfg.spinner_glyph = std::string{m.s.spinner.current_frame()};
-    cfg.label         = soft_verb(phase_verb(m.s.phase));
+    cfg.label         = viewing ? std::string{"thinking"}
+                                : soft_verb(phase_verb(m.s.phase));
     cfg.words         = activity_indicator_words();
 
     // Elapsed seconds since the active phase started — same source the
@@ -84,7 +88,7 @@ activity_indicator_config(const Model& m) {
     // user gets a sense of how long the model has been working without
     // having to glance up at the status bar. Skipped when the phase
     // just started (< 1s) to avoid "0.0s" flicker on the first frame.
-    if (const auto* a = active_ctx(m.s.phase);
+    if (const auto* a = viewing ? nullptr : active_ctx(m.s.phase);
         a && a->started.time_since_epoch().count() != 0) {
         // One episode, one animation (Thinking animation: random).
         cfg.seed = static_cast<std::uint64_t>(a->started.time_since_epoch().count());

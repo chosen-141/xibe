@@ -5,17 +5,20 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
 ## [Unreleased]
 
 ### Added
-- **Subagents can work in the background (#156).** Ask for work "in the
-  background" and the agent starts a subagent with
-  `task(background: true)`, keeps talking with you, and reads its report
-  when it lands in the thread as an **Agent report**. [[Ctrl+D]] opens the
-  new **Agents** panel: what each subagent is doing right now, a message
-  box to steer the selected one (it reads your message before its next
-  step), [[Ctrl+B]] to move a subagent that's holding up the turn to the
-  background, and [[Ctrl+X]] to stop one. The agent can steer and stop
-  them too: `task(session_id, prompt)` on a running subagent sends it a
-  message, `task(session_id, stop: true)` stops it. Up to four run at
-  once; the composer shows **◆ N agents** while any work.
+- **Subagents are xibe inside xibe (#156).** [[Ctrl+D]] lists every
+  subagent this session started, as a tree, with what each is doing right
+  now. [[Enter]] goes inside one: the screen shows its conversation with the
+  same cards as the main thread, the status bar shows where you are
+  (`xibe › explorer · Map the auth flow`), and the composer talks to it. It
+  reads your message before its next step. [[Esc]] steps back out.
+  Subagents can also run in the background: ask for that and the agent
+  starts one with `task(background: true)`, keeps talking with you, and
+  reads its report when it lands as an **Agent report**. In [[Ctrl+D]],
+  [[b]] moves a subagent that's holding up the turn to the background and
+  [[x]] stops one. The agent can message and stop them too:
+  `task(session_id, prompt)` on a running subagent, `task(session_id,
+  stop: true)`. Up to four run in the background at once; the composer
+  shows **◆ N agents** while any work.
 - **Every request is about half the size.** A new `core` tool profile,
   now what `auto` picks for capable models, sends 17 everyday tools
   (read, edit, shell, grep, outline, search_code, repo_map, task, web

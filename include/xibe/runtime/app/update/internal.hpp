@@ -652,6 +652,8 @@ Cmd  settings_list_update (Model& m, msg::SettingsListMsg   sm);
 Cmd  fork_update          (Model& m, msg::ForkMsg           fm);
 Cmd  todo_update          (Model& m, msg::TodoMsg           tm);
 Cmd  agents_update        (Model& m, msg::AgentsMsg         am);
+// Inside a subagent: send the composer's text to it (update/agents.cpp).
+[[nodiscard]] Cmd agent_view_send(Model& m);
 Cmd  login_update         (Model& m, msg::LoginMsg          lm);
 Cmd  diff_review_update   (Model& m, msg::DiffReviewMsg     dm);
 Cmd  smart_mode_update    (Model& m, msg::SmartModeMsg      sm);

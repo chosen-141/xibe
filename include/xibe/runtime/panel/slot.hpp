@@ -305,11 +305,9 @@ struct SkillsSettings : WithFrom {
 // The Agents panel (#156): subagents the conversation started, live. The
 // cursor is the selected run's ID, not a row: the list re-sorts as runs
 // start and end, and the selection must stay on the agent you picked.
-// `input` is the message being typed to it; `confirm_stop` arms ^X.
+// `confirm_stop` arms ^X.
 struct Agents : WithFrom {
     std::string selected;
-    std::string input;
-    int         input_cursor = 0;
     bool        confirm_stop = false;
 };
 

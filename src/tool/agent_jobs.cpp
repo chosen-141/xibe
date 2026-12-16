@@ -8,8 +8,9 @@ namespace xibe::tools::agent_jobs {
 namespace {
 
 struct Entry {
-    Info             info;
-    std::stop_source stop;
+    Info                 info;
+    std::stop_source     stop;
+    std::vector<Message> transcript;
 };
 
 struct Registry {
@@ -81,7 +82,11 @@ std::stop_token begin(const maya::unlocked& cap, Info info) {
         // one conversation with the agent, not one per run.
         auto notes = std::move(e.info.notes);
         for (auto& n : notes) n.read = true;
+        auto transcript = std::move(e.transcript);
+        const auto trev = e.info.transcript_rev;
         e      = Entry{};
+        e.transcript = std::move(transcript);
+        info.transcript_rev = trev;
         e.info = std::move(info);
         e.info.notes.insert(e.info.notes.begin(),
                             std::make_move_iterator(notes.begin()),
@@ -102,6 +107,31 @@ void set_feed(const maya::unlocked& cap, const std::string& id, std::string feed
         e->info.children = std::move(kids);
         touch(r, *e);
     }, id, std::move(feed), std::move(children));
+}
+
+void set_transcript(const maya::unlocked& cap, const std::string& id, std::vector<Message> messages) {
+    reg().with(cap, [](Registry& r, std::string id, std::vector<Message> msgs) {
+        auto it = r.by_id.find(id);
+        if (it == r.by_id.end()) return;
+        it->second.transcript = std::move(msgs);
+        ++it->second.info.transcript_rev;
+        touch(r, it->second);
+    }, id, std::move(messages));
+}
+
+std::optional<Transcript> transcript(const maya::unlocked& cap, const std::string& id) {
+    return reg().read(cap, [](const Registry& r, std::string id) -> std::optional<Transcript> {
+        auto it = r.by_id.find(id);
+        if (it == r.by_id.end()) return std::nullopt;
+        Transcript t;
+        t.rev      = it->second.info.transcript_rev;
+        t.messages = it->second.transcript;
+        t.live     = it->second.info.state == State::Running;
+        for (const auto& n : it->second.info.notes)
+            if (!n.read)
+                t.queued.push_back(n.from == From::User ? n.text : "(from xibe) " + n.text);
+        return t;
+    }, id);
 }
 
 void set_model(const maya::unlocked& cap, const std::string& id, std::string model) {

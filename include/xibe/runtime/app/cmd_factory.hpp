@@ -369,6 +369,8 @@ struct LoopBreak {
 // Always on: watches the Agents registry (tools::agent_jobs) and posts an
 // AgentsChanged snapshot when it changes, at most ~8 per second.
 [[nodiscard]] Sub agents_sub();
+// While the user is inside agent `id`: its transcript, as it changes.
+[[nodiscard]] Sub agent_view_sub(std::string id);
 // The Agents panel's actions on one run (#156).
 [[nodiscard]] Cmd agent_steer(std::string id, std::string text);
 [[nodiscard]] Cmd agent_stop(std::string id);

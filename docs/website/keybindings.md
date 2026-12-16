@@ -40,7 +40,7 @@ These work from the main screen.
 | [[Ctrl+P]] | Provider picker (add or switch backends, hosts, accounts) |
 | [[Ctrl+S]] | Smart Mode overlay (routing + learning) |
 | [[Ctrl+T]] | Todo / plan view |
-| [[Ctrl+D]] | [Agents](/docs/subagents#background-subagents): watch, message and stop the subagents this session started |
+| [[Ctrl+D]] | [Agents](/docs/subagents#background-subagents): go inside a subagent this session started, or stop one |
 | [[Ctrl+G]] | Run a code block from the newest reply on your real terminal |
 | [[Ctrl+R]] | [Review pending diffs](clip:diff-review) |
 | [[Ctrl+O]] | Tool output viewer: browse the full output of past tool calls |
@@ -180,11 +180,13 @@ The thinking reader ([[Ctrl+U]]) uses the same keys; [[Ctrl+U]] closes it.
 
 | Key | Action |
 |---|---|
-| type, then [[Enter]] | Send a message to the selected agent. It reads it before its next step |
 | [[↑]] / [[↓]] | Select an agent |
-| [[Ctrl+B]] | Move the selected agent to the background, so the turn waiting on it carries on |
-| [[Ctrl+X]] | Stop the selected agent (press twice). Its report still arrives |
+| [[Enter]] | Go inside it: its conversation on screen, the composer talks to it |
+| [[b]] | Move the selected agent to the background, so the turn waiting on it carries on |
+| [[x]] | Stop the selected agent (press twice). Its report still arrives |
 | [[Esc]] or [[Ctrl+D]] | Close |
+
+Inside an agent, [[Enter]] sends your message to it (it reads it before its next step) and [[Esc]] steps back out one level.
 
 ## Code blocks ([[Ctrl+G]])
 

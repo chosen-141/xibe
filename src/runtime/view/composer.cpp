@@ -256,12 +256,21 @@ maya::Composer::Config composer_config(const Model& m) {
     cfg.cursor          = disp.cursor;
     cfg.state           = composer_state(m);
     if (m.d.pending_question) cfg.awaiting_text = "pick above, or type your own answer here";
+    // Inside a subagent the box talks to it (#156): its state, its name.
+    if (const auto& v = m.ui.agent_view) {
+        const auto* a = ui::panel::agents::find(m.d.agents, v->id);
+        const std::string who = a ? a->agent_type : std::string{"the agent"};
+        cfg.state = v->live ? maya::Composer::State::Streaming : maya::Composer::State::Idle;
+        cfg.placeholder_text = v->live
+            ? "message " + who + " \xe2\x80\x94 it reads it before its next step\xe2\x80\xa6"
+            : who + " has finished \xe2\x80\x94 Esc to go back\xe2\x80\xa6";
+    }
     cfg.active_color    = phase_color(m.s.phase);
     cfg.text_color      = fg;
     cfg.accent_color    = accent;
     cfg.warn_color      = warn;
     cfg.highlight_color = highlight;
-    cfg.queued          = m.ui.composer.queued.size();
+    cfg.queued          = m.ui.agent_view ? 0 : m.ui.composer.queued.size();
     // Subagents at work (#156): "◆ 2 agents", the door to ^D. Amber while
     // one holds a message it hasn't read yet.
     if (const auto n = ui::panel::agents::running(m.d.agents, /*background_only=*/false); n > 0) {
@@ -331,10 +340,32 @@ maya::Composer::Config composer_config(const Model& m) {
     // meant to be ambient. The transcript row under the queued message
     // carries the long form, which is where someone asking "what happened
     // to my message" is already looking.
-    else if (m.s.active() && !m.ui.composer.text.empty()) {
+    else if (m.s.active() && !m.ui.composer.text.empty() && !m.ui.agent_view) {
         cfg.status = model_badge_config(m, m.d.pending_question
                                                ? std::string{"  "} + ui::mark::enter + " answers the question"
                                                : std::string{"  "} + ui::mark::enter + " queues");
+    }
+    // Inside a subagent (#156) the slot says who you are talking to, and
+    // the main thread's plan steps aside: "◆ xibe › explorer · Map the
+    // auth flow   esc back".
+    if (const auto& v = m.ui.agent_view) {
+        namespace pa = ui::panel::agents;
+        std::string crumb = "xibe";
+        for (const auto& id : v->path)
+            if (const auto* a = pa::find(m.d.agents, id))
+                crumb += std::string{" "} + ui::mark::chevron + " " + a->agent_type;
+        std::string title;
+        if (const auto* a = pa::find(m.d.agents, v->id)) {
+            crumb += std::string{" "} + ui::mark::chevron + " " + a->agent_type;
+            title = a->title;
+        }
+        std::vector<std::pair<std::string, ui::pane::Words::Kind>> parts{
+            {std::string{ui::mark::diamond} + " ", ui::pane::Words::Lead},
+            {crumb, ui::pane::Words::Value}};
+        if (!title.empty()) parts.push_back({" \xc2\xb7 " + title, ui::pane::Words::Plain});
+        parts.push_back({"   esc back", ui::pane::Words::Plain});
+        cfg.status   = ui::pane::Words{std::move(parts)};
+        cfg.progress = {};
     }
 
     // ── Ambient counters over the REAL payload ──────────────────────
@@ -467,6 +498,9 @@ maya::Composer::Config composer_config(const Model& m) {
         .add(cfg.active_color)
         .add(static_cast<std::uint64_t>(cfg.queued))
         .add(std::string_view{cfg.agents})
+        .add(std::string_view{cfg.placeholder_text})
+        .add(std::string_view{m.ui.agent_view ? m.ui.agent_view->id : std::string{}})
+        .add(static_cast<std::uint64_t>(m.ui.agent_view ? m.d.agents_rev : 0))
         .add(cfg.agents_color)
         // Loop mode changes the border hue AND adds a chip whose label
         // carries the iteration count — both must move the hash or an

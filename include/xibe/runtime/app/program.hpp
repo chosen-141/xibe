@@ -419,6 +419,15 @@ struct XibeApp {
         //     composer's ◆ chip and a background task card's live line all
         //     read it. Every snapshot bumps agents_rev.
         mix(m.d.agents_rev);
+        //   • the subagent on screen, if the user went inside one: its
+        //     transcript is drawn instead of m.d.current's.
+        if (const auto& v = m.ui.agent_view) {
+            mix_str(v->id);
+            mix(v->rev);
+            mix(v->live ? 1ULL : 0ULL);
+            mix(v->queued.size());
+            mix(v->thread.messages.size());
+        }
         //   • the ^J list and its peek, which read the thread list and the
         //     peek cache from outside the slot. A load landing changes what
         //     the peek shows, so it has to move the hash.

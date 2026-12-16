@@ -158,6 +158,9 @@ struct CallContext {
     // subagent's run id inside one, so a subagent never reads its parent's
     // "you already read this file".
     std::string reader;
+    // The registered subagent run (tools/agent_jobs.hpp) this call is part
+    // of, so a subagent it starts is listed under it. Empty: none.
+    std::string agent_id;
     // The thread the call serves. A subagent sends it as its gateway session
     // id, so its requests stick with the parent's (#118). Empty: none.
     std::string conversation;

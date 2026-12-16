@@ -239,10 +239,10 @@ bool task_body(const ToolUse& tc, maya::ToolBodyPreview::Config& out) {
         std::string said;
         if (raw.starts_with("Started sa-"))
             said = "Working in the background. Its report will arrive in this "
-                   "thread. ^D to watch it or send it a message.";
+                   "thread. ^D to go inside it.";
         else if (raw.starts_with("The user moved sa-"))
             said = "Moved to the background. Its report will arrive in this "
-                   "thread. ^D to watch it or send it a message.";
+                   "thread. ^D to go inside it.";
         else if (raw.starts_with("Sent to sa-"))
             said = "Delivered before its next step: " + safe_arg(tc.args, "prompt");
         else if (raw.starts_with("Stopping sa-"))

@@ -2156,7 +2156,11 @@ public:
         // The main conversation, in a host that can deliver a report later:
         // the run gets a thread of its own and a place in the Agents panel,
         // so it can be moved to the background, messaged and stopped.
-        if (ctx.depth == 0 && ctx.cap.get() && agent_jobs::host_delivers(ctx.capability()))
+        // Every run in such a host is listed, nested ones under their parent,
+        // so the user can go inside any of them; only the main conversation
+        // may start one in the background.
+        if (ctx.cap.get() && agent_jobs::host_delivers(ctx.capability())
+            && (ctx.depth == 0 || !sreq.background))
             return run_managed(ctx, std::move(req), sreq, std::move(st), is_error);
 
         std::string report = run_with_stats(call, req, is_error, &st);
@@ -2194,6 +2198,7 @@ public:
         std::string                  session_id;
         std::optional<Effort>        effort;
         std::string                  reader;
+        std::string                  agent_id;
         std::string                  conversation;
         std::vector<std::string>     commit_trailers;
         std::string                  workspace;
@@ -2203,6 +2208,28 @@ public:
         std::optional<std::chrono::steady_clock::time_point> deadline;
         std::stop_token              stop;   // agent_jobs::stop()
     };
+
+    // What the agent view draws: the run's messages, each assistant reply
+    // naming the model it came from, plus what it is writing right now as a
+    // trailing reply still in flight.
+    static std::vector<Message> transcript_snapshot(const std::vector<Message>& msgs,
+                                                    const std::string& model,
+                                                    std::string_view streaming) {
+        std::vector<Message> out = msgs;
+        for (auto& msg : out)
+            if (msg.role == Role::Assistant && msg.served_model.value.empty()) msg.served_model = ModelId{model};
+        if (!streaming.empty()) {
+            Message live;
+            // Stable while it streams, so the view keeps one reply typing
+            // out instead of a new one every snapshot.
+            live.id           = MessageId{"live:" + std::to_string(msgs.size())};
+            live.role         = Role::Assistant;
+            live.text         = std::string{streaming};
+            live.served_model = ModelId{model};
+            out.push_back(std::move(live));
+        }
+        return out;
+    }
 
     static std::string title_of(const mt::SubagentRequest& r) {
         std::string t = !r.description.empty() ? r.description
@@ -2218,7 +2245,8 @@ public:
     }
 
     static std::string how_to_reach(const std::string& id) {
-        return "To add to its instructions: task(session_id: \"" + id
+        return "The user can watch it, or go inside it and talk to it, with Ctrl+D. "
+               "To add to its instructions: task(session_id: \"" + id
              + "\", prompt: \"...\"). To stop it: task(session_id: \"" + id
              + "\", stop: true).";
     }
@@ -2272,6 +2300,7 @@ public:
         const std::string id = st.session_id;
         agent_jobs::Info info;
         info.id         = id;
+        info.parent     = ctx.agent_id;
         info.agent_type = type_name;
         info.title      = title_of(sreq);
         info.model      = st.model_override;   // auto: filled in at its first request
@@ -2287,6 +2316,7 @@ public:
         l.session_id        = id;
         l.effort            = st.effort;
         l.reader            = ctx.reader;
+        l.agent_id          = ctx.agent_id;
         l.conversation      = ctx.conversation;
         l.commit_trailers   = ctx.commit_trailers;
         l.workspace         = ctx.workspace;
@@ -2303,8 +2333,8 @@ public:
         if (sreq.background)
             return "Started " + id + " (" + type_name + ") in the background. Keep "
                    "working or answer the user; its report arrives as a message when "
-                   "it finishes, so don't wait or poll for it. " + how_to_reach(id)
-                 + "\nsession_id: " + id;
+                   "it finishes, so don't wait for it, poll it, or ask it to hurry. "
+                 + how_to_reach(id) + "\nsession_id: " + id;
         return relay(ctx, id, is_error);
     }
 
@@ -2356,6 +2386,7 @@ public:
         CallContext c;
         c.cap.set(std::addressof(cap));
         c.reader          = l.reader;
+        c.agent_id        = l.agent_id;
         c.conversation    = l.conversation;
         c.commit_trailers = l.commit_trailers;
         c.workspace       = l.workspace;
@@ -2390,6 +2421,15 @@ public:
 
         bool is_error = false;
         std::string report;
+        {
+            // On screen from the first frame: what it was asked.
+            std::vector<Message> opening = st.history;
+            Message ask;
+            ask.role = Role::User;
+            ask.text = l.req.prompt;
+            opening.push_back(std::move(ask));
+            agent_jobs::set_transcript(cap, id, std::move(opening));
+        }
         try {
             XibeSubagentRunner runner;
             report = runner.run_with_stats(c, l.req, is_error, &st);
@@ -2398,6 +2438,8 @@ public:
             report = std::string{"[subagent failed: "} + e.what() + "]";
         }
         if (!st.model.empty()) agent_jobs::set_model(cap, id, st.model);
+        if (!st.final_thread.messages.empty())
+            agent_jobs::set_transcript(cap, id, transcript_snapshot(st.final_thread.messages, st.model, {}));
         save_finished(l.req, st);
 
         using agent_jobs::State;
@@ -2581,6 +2623,7 @@ public:
         child.cap.set(ctx.cap.get());
         child.depth    = ctx.depth + 1;
         child.reader   = run_reader;
+        child.agent_id = stats ? stats->session_id : std::string{};
         child.deadline = run_deadline;
         child.active_skills.clear();
         // The parent's plan is not this run's: tool_search calls get the round's.
@@ -2640,7 +2683,30 @@ public:
         // The structured twin of the feed: one Child per tool call, sent
         // with every progress update so the card can draw real nested cards.
         std::vector<ToolUse::Child> children;
+        // The agent view's transcript (#156): published when the shape
+        // changes (a message, a tool call starting or ending) and at most
+        // every 200 ms while it only writes. Registered runs only.
+        std::size_t shown_shape = static_cast<std::size_t>(-1);
+        auto shown_at = std::chrono::steady_clock::time_point{};
         live.progress = [&, parent = ctx.progress, publish = ctx.children](std::string_view feed) {
+            if (stats && !stats->session_id.empty() && ctx.cap.get()) {
+                std::size_t settled = 0;
+                for (const auto& c : children)
+                    if (c.state != ToolUse::Child::State::Running) ++settled;
+                const std::size_t shape = thread.messages.size() * 1000003u
+                                        + children.size() * 1009u + settled;
+                const auto now = std::chrono::steady_clock::now();
+                if (shape != shown_shape || now - shown_at >= std::chrono::milliseconds{200}) {
+                    shown_shape = shape;
+                    shown_at    = now;
+                    constexpr std::string_view kSaidMark = "\n  \xe2\x96\xb8 ";
+                    std::string_view writing;
+                    if (const auto p = feed.find(kSaidMark); p != std::string_view::npos)
+                        writing = feed.substr(p + kSaidMark.size());
+                    agent_jobs::set_transcript(ctx.capability(), stats->session_id,
+                        transcript_snapshot(thread.messages, stats->model, writing));
+                }
+            }
             if (publish) {
                 // The card draws only the newest few; older calls just count
                 // toward "⋯ N earlier", and ^O lists them one row each. Ship

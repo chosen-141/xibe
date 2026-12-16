@@ -205,6 +205,8 @@ constexpr auto kPeekSettle = std::chrono::milliseconds{40};
 // Returns the reset_inline Cmd so the caller can batch it with its own
 // commands (delete also kicks a thread-list refresh + a toast).
 [[nodiscard]] Cmd reset_to_fresh_thread(Model& m) {
+    // Leaving the thread leaves any subagent view on top of it.
+    m.ui.agent_view.reset();
     // Drop the whole render cache: every (tid,msg) entry belongs to the
     // thread we're leaving, whose messages will never freeze again (freeze
     // is the only per-entry drop, and it only runs on the CURRENT thread).
@@ -991,6 +993,7 @@ Cmd thread_list_update(Model& m, msg::ThreadListMsg tm) {
                         tag, dt);
             };
             m.d.current = std::move(e.thread);
+            m.ui.agent_view.reset();   // a subagent view sat on the old thread
             m.d.saved_fps.clear();
             restore_todo_from_thread(m);
             // An opened session is a saved xibe thread from here on: its
