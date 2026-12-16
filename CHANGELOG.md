@@ -5,6 +5,25 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
 ## [Unreleased]
 
 ### Added
+- **Changing effort no longer throws away the prompt cache.** Anthropic
+  writes the effort level into the prompt, so every time Smart Mode moved
+  effort between turns the whole conversation was re-billed at the cache
+  write price. On models with per-message effort (Opus 5.5 and 5, Sonnet
+  5.5, Haiku 5.5, Fable/Mythos 5.1+) the top-level effort is now fixed per
+  thread and each turn's level rides an effort-only system message, so the
+  cached prefix is untouched (beta
+  `mid-conversation-output-config-2026-07-01`; a model that refuses it is
+  remembered and gets the old wire). Elsewhere, effort only moves up while
+  the cache is warm, and the router prices an effort change as the cache
+  write it is.
+- **Haiku 5.5 gets its effort ladder.** It takes low through max; xibe
+  treated it as having no effort control, so every Utility turn ran with
+  thinking disabled. The Utility role now runs at low (off only when you
+  turned reasoning off), and a Simple turn steps down to the model's lowest
+  level that still reasons instead of to off.
+- **"think hard" means think hard.** "think hard", "think carefully",
+  "take your time", "ultrathink" and similar send the turn to your main
+  model at its deepest step, however short the prompt.
 - **Smart Mode routes by what a turn costs, not only how hard it looks.**
   Each model caches the conversation separately, and on a long thread the
   cache is most of the bill: sending a "yes" from a warm 150k-token Opus
@@ -21,11 +40,13 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
   price and what the prompt costs cold and from the cache.
 - **A cheaper model that struggles hands the turn to your main model.**
   Cheap only counts if the work gets done. When a turn Smart Mode sent to
-  a cheaper model fails three tool calls in a row, fails half of a long
-  run, repeats the same call, or runs far longer than turns like it, the
-  rest of the turn runs on your main model (once per turn), and a short
-  follow-up rates as complex. The status line says why; [[Ctrl+S]] counts
-  the turns that moved up, and each leg is priced at its own model's rates.
+  a cheaper model fails three tool calls in a row, fails half of a run of
+  four or more, repeats the same call three times, or its build or tests
+  fail twice running after its edits, the rest of the turn runs on your
+  main model (once per turn), and a short follow-up rates as complex. It
+  does not escalate on turn length, which predicts nothing. The status
+  line says why; [[Ctrl+S]] counts the turns that moved up, and each leg
+  is priced at its own model's rates.
 
 ### Fixed
 - **A short "why" question no longer goes to the cheapest model.** "why
@@ -33,8 +54,7 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
   length, so it ran on the Utility model with no reasoning and got a
   non-answer. A question that opens with "why" (or "how come", "warum",
   "pourquoi", "por qué", "perché") now rates Standard at least. A bare
-  "why?" is unchanged. The docs now say that the Utility model always
-  runs with effort off.
+  "why?" is unchanged.
 - A Smart Mode turn could change model between its own tool rounds (the
   rating moved once the turn became "the previous one"), throwing away
   the cache its first request had just written. A turn now keeps its

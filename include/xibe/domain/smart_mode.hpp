@@ -473,6 +473,43 @@ namespace detail {
     return effort_step(e, -1, caps);
 }
 
+// A turn that is not Trivial thinks less, not never: when stepping down from
+// a level that reasons lands on off, and the model has a lower level that
+// still reasons, it stops there. Anthropic's `low` is the level meant for
+// simple tasks; off left the cheap model answering a short "why" question
+// with no reasoning at all. An on/off-only model has no lower level, so off
+// stays off there.
+[[nodiscard]] inline Effort floor_on(Effort stepped, Effort base,
+                                     const ModelCapabilities& caps) noexcept {
+    if (stepped != Effort::None || base == Effort::None) return stepped;
+    int on_levels = 0;
+    const std::uint8_t set = effort_set_of(caps);
+    for (Effort lv : {Effort::Minimal, Effort::Low, Effort::Medium,
+                      Effort::High, Effort::Xhigh, Effort::Max})
+        if (set & effort_bit(lv)) ++on_levels;
+    if (on_levels < 2) return stepped;   // on/off only: off is its low
+    return effort_step(Effort::None, +1, caps);
+}
+
+// The effort a role runs at on a model, from your own effort (already
+// resolved from Auto). Strategic: yours. Implementation: one step down.
+// Utility: the LOW level where the model has one (Anthropic's level for
+// simple tasks and subagents), off where it has none. Off when you turned
+// reasoning off, on every role.
+[[nodiscard]] inline Effort role_default_effort(ModelRole role, Effort parent,
+                                                const ModelCapabilities& caps) {
+    if (parent == Effort::None) return Effort::None;
+    switch (role) {
+        case ModelRole::Strategic:      return clamp_effort(parent, caps);
+        case ModelRole::Implementation: return effort_step_down(parent, caps);
+        case ModelRole::Utility: {
+            const Effort low = clamp_effort(Effort::Low, caps);
+            return low == Effort::Low || low == Effort::Minimal ? low : Effort::None;
+        }
+    }
+    return Effort::None;
+}
+
 } // namespace detail
 
 // Scale a base reasoning effort by the turn's complexity, apply the cascade
@@ -492,7 +529,7 @@ namespace detail {
     E scaled;
     switch (c) {
         case Complexity::Trivial:  scaled = E::None;       break;
-        case Complexity::Simple:   scaled = step(base, -1); break;
+        case Complexity::Simple:   scaled = detail::floor_on(step(base, -1), base, caps); break;
         case Complexity::Standard: scaled = base;          break;
         case Complexity::Complex:  scaled = step(base, +1); break;
         default:                   scaled = base;          break;
@@ -538,7 +575,7 @@ namespace detail {
     // then the cascade bias, then clamp.
     int tier_step = (cx.tier == Complexity::Complex) ? +1
                   : (cx.tier == Complexity::Simple)  ? -1 : 0;
-    E scaled = step(base, tier_step + extra);
+    E scaled = detail::floor_on(step(base, tier_step + extra), base, caps);
     if (bias != 0) scaled = step(scaled, bias);
     return clamp_effort(scaled, caps);
 }
@@ -610,10 +647,14 @@ namespace detail {
             active_provider.empty() || ov.provider.empty()
             || ov.provider == active_provider;
         const std::string wire = wire_model_id(std::string_view{ov.model});
+        // A pin without its own effort (None reads as unset, see
+        // SlotOverride) thinks like the role would on that model: a pinned
+        // Haiku without an effort ran with thinking off on every turn.
+        const Effort pin_effort = ov.effort != Effort::None
+            ? clamp_effort(ov.effort, resolved_caps(wire))
+            : detail::role_default_effort(role, parent_effort, resolved_caps(wire));
         if (provider_matches)
-            return RoleProfile{wire,
-                               clamp_effort(ov.effort, resolved_caps(wire)),
-                               {}};
+            return RoleProfile{wire, pin_effort, {}};
         // Foreign pin: NAME the provider it belongs to and let the caller
         // decide. One that can dispatch there (the subagent runner, via
         // Config::stream_to) honours the pin; one that cannot checks
@@ -623,9 +664,7 @@ namespace detail {
         // The effort is the pin's own, clamped against the pinned model --
         // not the parent's. Effort is a property of the model that will run.
         if (cfg.cross_provider_roles)
-            return RoleProfile{wire,
-                               clamp_effort(ov.effort, resolved_caps(wire)),
-                               ov.provider};
+            return RoleProfile{wire, pin_effort, ov.provider};
         // Cross-provider routing is off: behave exactly as before and rank
         // over THIS provider's catalog. The pin is not cleared -- switch
         // back and it applies again.
@@ -642,15 +681,16 @@ namespace detail {
             if (mid.empty()) return pass;   // nothing below the parent → parent
             const auto caps = resolved_caps(mid);
             return RoleProfile{std::move(mid),
-                               detail::effort_step_down(parent_effort, caps)};
+                               detail::role_default_effort(role, parent_effort, caps)};
         }
 
         case ModelRole::Utility: {
-            // Cheapest capable model, no reasoning budget — grunt work.
             std::string cheap =
                 cheapest_capable_model(parent_wire, candidates,
                                        ModelCapabilities::Tier::Cheap);
-            return RoleProfile{std::move(cheap), Effort::None};
+            const auto caps = resolved_caps(cheap);
+            return RoleProfile{std::move(cheap),
+                               detail::role_default_effort(role, parent_effort, caps)};
         }
     }
     return pass;

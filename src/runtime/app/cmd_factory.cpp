@@ -690,6 +690,52 @@ std::string k_tokens(int n) {
     return std::to_string(n);
 }
 
+// Whether changing the effort on `model` costs its prompt cache. Anthropic
+// renders the top-level effort into the prompt ("treat any thinking or
+// top-level effort change as invalidating the whole cache"); models that
+// take per-message effort change it without touching the prefix (see
+// provider/anthropic/effort_plan.hpp). Other wires: not documented, so no.
+[[nodiscard]] bool effort_change_costs_cache(const Model& m, const std::string& model) {
+    if (detail::active_provider_id(m) != "anthropic") return false;
+    const auto caps = resolved_caps(model);
+    if (!caps.supports_effort()) return false;
+    return !caps.supports_effort_per_message() || per_message_effort_rejected(model);
+}
+
+// What `model` really has cached for a request at `effort`. On a model where
+// effort is part of the cached prompt, the cache survives when the effort
+// is the same or lower (keep_cache_effort below holds it at the cached
+// level) and is lost when it is higher.
+[[nodiscard]] int usable_warm(const Model& m, const std::string& model, Effort effort) {
+    const int w = m.s.warm_tokens(model, m.now);
+    if (w == 0 || !effort_change_costs_cache(m, model)) return w;
+    const auto cached = m.s.warm_effort(model, m.now);
+    if (!cached) return w;
+    const auto rank = [](Effort e) { return e == Effort::Auto ? -1 : static_cast<int>(e); };
+    const Effort want = effort_from_wire(effort_wire_for(effort, resolved_caps(model)));
+    const Effort have = cached->empty() ? Effort::None : effort_from_wire(*cached);
+    return rank(want) <= rank(have) ? w : 0;
+}
+
+// Within a cache window, effort on such a model only moves UP: dropping it
+// for an easier turn would re-write the whole conversation to think less,
+// so the turn keeps the level its cache was written at (more thinking on an
+// easy turn costs a few output tokens; a lower level costs the cache).
+void keep_cache_effort(const Model& m, TurnRouting& r) {
+    if (r.model.empty() || !effort_change_costs_cache(m, r.model)) return;
+    const auto cached = m.s.warm_effort(r.model, m.now);
+    if (!cached) return;
+    const auto caps = resolved_caps(r.model);
+    const Effort was = effort_from_wire(*cached);
+    const Effort now = effort_from_wire(effort_wire_for(r.effort, caps));
+    const auto rank = [](Effort e) { return e == Effort::Auto ? -1 : static_cast<int>(e); };
+    if (cached->empty() || rank(now) >= rank(was) || rank(was) < 0) return;
+    r.effort = was;
+    const std::string note = "effort " + *cached + " kept: "
+                           + k_tokens(m.s.warm_tokens(r.model, m.now)) + " cached at it";
+    r.cost_note = r.cost_note.empty() ? note : r.cost_note + " \xc2\xb7 " + note;
+}
+
 // Smart Mode's cache-aware step. The classifier picked a role by how hard
 // the prompt LOOKS; this prices it. A model's prompt cache is its own, so
 // moving a turn to a cheaper model writes the whole conversation into that
@@ -711,14 +757,14 @@ void price_the_route(const Model& m, TurnRouting& r, const smart::RoleProfile& p
     };
     const smart::RoleProfile main = profile(ModelRole::Strategic);
     r.baseline      = main.model;
-    r.baseline_warm = m.s.warm_tokens(main.model, m.now);
+    r.baseline_warm = usable_warm(m, main.model, main.effort);
     if (r.role == ModelRole::Strategic || picked.cross_provider() || r.model.empty()) return;
     const auto picked_price = price_of(r.model);
     if (!picked_price) return;
 
     const int prompt = std::max(0, m.s.tokens_in) + tokens_from(prompt_bytes, prompt_images);
     const smart::TurnShape shape = turn_shape(m, r.cx.tier);
-    const smart::RouteOption go{r.model, *picked_price, m.s.warm_tokens(r.model, m.now)};
+    const smart::RouteOption go{r.model, *picked_price, usable_warm(m, r.model, r.effort)};
 
     // The stronger model with the most of this conversation cached.
     std::optional<std::pair<smart::RoleProfile, ModelRole>> warm;
@@ -727,7 +773,10 @@ void price_the_route(const Model& m, TurnRouting& r, const smart::RoleProfile& p
         if (static_cast<int>(role) >= static_cast<int>(r.role)) continue;  // not stronger
         smart::RoleProfile p = profile(role);
         if (p.model.empty() || p.cross_provider() || p.model == r.model) continue;
-        const int w = m.s.warm_tokens(p.model, m.now);
+        const int w = usable_warm(m, p.model,
+                                  smart::effort_for_score(p.effort, r.cx, resolved_caps(p.model),
+                                                          m.s.smart_effort_bias,
+                                                          m.d.smart.deep_margin));
         if (w > warm_tokens) { warm_tokens = w; warm = std::pair{std::move(p), role}; }
     }
     if (!warm) {
@@ -771,6 +820,7 @@ void price_the_route(const Model& m, TurnRouting& r, const smart::RoleProfile& p
 smart::TurnProgress turn_progress(const std::vector<Message>& msgs, std::size_t from) {
     smart::TurnProgress p;
     std::unordered_set<std::string> seen;
+    bool edited = false;
     for (std::size_t i = from; i < msgs.size(); ++i) {
         if (msgs[i].role != Role::Assistant) continue;
         for (const auto& tc : msgs[i].tool_calls) {
@@ -779,6 +829,18 @@ smart::TurnProgress turn_progress(const std::vector<Message>& msgs, std::size_t 
             if (tc.is_failed()) { ++p.failed; ++p.fail_streak; }
             else p.fail_streak = 0;
             if (!seen.insert(tc.name.value + '\0' + tc.args_dump()).second) ++p.repeats;
+            const std::string& n = tc.name.value;
+            if (n == "edit" || n == "write" || n == "apply_patch") {
+                if (tc.is_done()) edited = true;
+                continue;
+            }
+            // A build or test run after its first edit: the project's own
+            // verdict on the model's changes.
+            const bool check = n == "test" || n == "diagnostics"
+                || (n == "shell" && tc.args.is_object()
+                    && smart::is_check_command(tc.args.value("command", std::string{})));
+            if (!check || !edited) continue;
+            p.check_fail_streak = tc.is_failed() ? p.check_fail_streak + 1 : 0;
         }
     }
     return p;
@@ -799,7 +861,7 @@ void hand_up_if_struggling(const Model& m, TurnRouting& r, std::size_t turn_from
     if (main.model.empty() || main.cross_provider() || main.model == t.model) return;
     smart::TurnProgress p = turn_progress(m.d.current.messages, turn_from);
     p.requests = t.requests;
-    std::string why = smart::needs_main_model(p, turn_shape(m, t.tier));
+    std::string why = smart::needs_main_model(p);
     if (why.empty()) return;
     r.handed_up = why;
     r.model     = main.model;
@@ -918,6 +980,7 @@ TurnRouting resolve_turn_routing(const Model& m) {
         return r;
     }
     price_the_route(m, r, prof, newest_user.size() + nu_attach_bytes, nu_images);
+    keep_cache_effort(m, r);
     return r;
 }
 
@@ -1360,6 +1423,26 @@ Cmd launch_stream(Model& m) {
                 t.handed_from, t.model, routing.handed_up, t.requests);
     }
 
+    // The effort this request is sent at, as the wire spells it ("" = off).
+    // The worker sends exactly this, and it is stamped on the turn's user
+    // message (live thread and snapshot) so a later request can rebuild the
+    // per-message effort changes this one sent, byte for byte. Overwritten
+    // each request: a later request must reproduce what the LAST one sent.
+    std::string turn_wire_effort;
+    if (!compacting) {
+        turn_wire_effort = orchestrate
+            ? std::string{effort_wire_for(turn_profile.effort,
+                                          resolved_caps(turn_profile.model))}
+            : effort;
+        auto stamp_effort = [&](std::vector<Message>& msgs) {
+            for (auto it = msgs.rbegin(); it != msgs.rend(); ++it)
+                if (it->typed_by_user()) { it->turn_effort = turn_wire_effort; return; }
+        };
+        stamp_effort(m.d.current.messages);
+        stamp_effort(thread_snapshot.messages);
+        m.s.sent_effort = turn_wire_effort;
+    }
+
     // Smart-channel telemetry. The `smart` log channel existed but NOTHING
     // wrote to it, so the only routing evidence in a debug file was whatever
     // the wire happened to dump — i.e. the Strategic turn only, with no way
@@ -1406,7 +1489,7 @@ Cmd launch_stream(Model& m) {
         std::string         model_id;
         std::string         compaction_model;
         int                 compaction_model_window;
-        std::string         effort;
+        std::string         wire_effort;   // what this request sends; stamped on the turn
         bool                no_reasoning = false;
         std::uint8_t        reasoning_off = 0;
         // Appearance ▸ Thinking is Hidden: think, but don't ask for the text.
@@ -1451,7 +1534,6 @@ Cmd launch_stream(Model& m) {
         auto& model_id                = in.model_id;
         auto& compaction_model        = in.compaction_model;
         const auto compaction_model_window = in.compaction_model_window;
-        auto& effort                  = in.effort;
         // The picker's model, before routing/compaction picks another.
         const std::string picked_model = in.model_id;
         const auto model_supports_tools  = in.model_supports_tools;
@@ -1559,9 +1641,7 @@ Cmd launch_stream(Model& m) {
         // task — and the cheap compaction model may not even support the
         // parent's effort tier, so force it OFF (no wasted thinking tokens).
         const auto routed_caps = resolved_caps(req.model);
-        req.effort        = compacting ? std::string{}
-                          : (orchestrate ? std::string{effort_wire_for(turn_profile.effort, routed_caps)}
-                                         : std::move(effort));
+        req.effort        = compacting ? std::string{} : std::move(in.wire_effort);
         // Reasoning display follows the effort ACTUALLY SENT, computed from
         // req.effort rather than the pre-orchestration value: with a
         // strategic role the turn profile can pick a different tier, and
@@ -1576,6 +1656,7 @@ Cmd launch_stream(Model& m) {
         // hidden it. Hiding doesn't change how much the model thinks (effort
         // does that), only whether the summary comes back to be shown.
         req.show_reasoning = !compacting && !req.effort.empty() && !in.hide_reasoning;
+        req.reasoning_hidden = in.hide_reasoning;
         // Off is sent explicitly, including when Smart Mode routed this
         // turn to off: Claude 5 models think unless told not to. Compaction
         // is mechanical and never needs thinking, so it asks for off too.
@@ -1844,7 +1925,7 @@ Cmd launch_stream(Model& m) {
             .model_id                = std::move(model_id),
             .compaction_model        = std::move(compaction_model),
             .compaction_model_window = compaction_model_window,
-            .effort                  = std::move(effort),
+            .wire_effort             = std::move(turn_wire_effort),
             .no_reasoning            = no_reasoning,
             .reasoning_off           = reasoning_off,
             .hide_reasoning          = m.d.ui().thinking

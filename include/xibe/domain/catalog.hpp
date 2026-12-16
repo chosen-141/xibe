@@ -459,6 +459,9 @@ struct ModelCapabilities {
             return generation > 4 || (generation == 4 && revision >= 5);
         if (family == Family::Sonnet)
             return generation > 4 || (generation == 4 && revision >= 6);
+        // Haiku 5.5 is the first Haiku with the effort dial (low..max).
+        if (family == Family::Haiku)
+            return generation >= 5;
         // OpenAI gpt-5.x (ChatGPT/Codex): the whole line is effort-driven
         // (reasoning.effort low..ultra; medium is the account default). The
         // Responses backend expects an effort on every turn, so expose it.
@@ -495,8 +498,29 @@ struct ModelCapabilities {
             return true;  // flagship lane exposes the full ladder
         // Every current gpt-5.x model supports xhigh.
         if (family == Family::Gpt) return true;
+        // Sonnet 5 / 5.5 and Haiku 5.5 take it; the 4.6 line jumps high → max.
+        if (family == Family::Sonnet || family == Family::Haiku)
+            return generation >= 5;
         return family == Family::Opus
             && (generation > 4 || (generation == 4 && revision >= 7));
+    }
+
+    // Per-message effort (beta mid-conversation-output-config-2026-07-01): an
+    // empty role:"system" message carrying output_config.effort changes the
+    // level from the next user turn on, leaving the top-level value and so
+    // the cached prefix untouched. Changing the TOP-LEVEL effort instead is
+    // documented to invalidate the whole cache. Anthropic's availability list:
+    // Opus 5.5 and 5, Sonnet 5.5, Haiku 5.5, Fable/Mythos 5.1 and 5.2 (not
+    // Fable/Mythos 5). Only meaningful with adaptive thinking.
+    [[nodiscard]] constexpr bool supports_effort_per_message() const noexcept {
+        if (!supports_effort() || reasoning_compat) return false;
+        if (family == Family::Fable || family == Family::Mythos)
+            return generation > 5 || (generation == 5 && revision >= 1);
+        if (family == Family::Opus)
+            return generation > 5 || (generation == 5 && (revision == 0 || revision >= 5));
+        if (family == Family::Sonnet || family == Family::Haiku)
+            return generation > 5 || (generation == 5 && revision >= 5);
+        return false;
     }
 
     // Anthropic thinking-mode selection (the interface changed at the 4.6
@@ -1422,6 +1446,21 @@ inline void learn_anthropic_thinking(std::string_view model_id,
     d.thinking = t;
     anthropic_decl_detail::reg().set(key, d);
     bump_caps_epoch();
+}
+
+// Models whose API rejected per-message effort (a 400 on the effort-only
+// system message). The transport then falls back to a top-level effort for
+// the rest of the session. Keyed like the decls: "anthropic/<model>".
+namespace per_message_effort_detail {
+inline Registry<bool>& reg() { static Registry<bool> r; return r; }
+} // namespace per_message_effort_detail
+inline void learn_no_per_message_effort(std::string_view model_id) {
+    per_message_effort_detail::reg().set(scoped_caps_key(model_id, "anthropic"), true);
+}
+[[nodiscard]] inline bool per_message_effort_rejected(std::string_view model_id) {
+    if (!per_message_effort_detail::reg().any()) return false;
+    return per_message_effort_detail::reg()
+        .find(scoped_caps_key(model_id, "anthropic"), {}).value_or(false);
 }
 
 inline void set_catalog_reasoning_off(std::string model_id, ReasoningOff v) {

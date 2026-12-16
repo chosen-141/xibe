@@ -396,13 +396,16 @@ TEST_CASE("smart_mode") {
                   "WIRE: a deep Standard turn still does not move effort");
         }
 
-        // (b) A Simple turn steps DOWN by exactly one rung of the model's own
-        //     ladder. `None` (off) IS a legitimate bottom rung — the user can
-        //     select it in the picker — so minimal→off is a correct step, not
-        //     the bug. The bug was Standard doing this silently, covered above.
+        // (b) A Simple turn steps DOWN one rung of the model's own ladder,
+        //     but thinks less, not never: it stops at the lowest level that
+        //     still reasons (only Trivial turns get off). From `minimal`,
+        //     already the lowest, it stays.
         CHECK(sm::effort_for_complexity(Effort::Minimal, sm::Complexity::Simple, gpt, 0)
-                  == Effort::None,
-              "simple turn steps down exactly one rung (minimal → off)");
+                  == Effort::Minimal,
+              "simple turn never steps below the lowest reasoning rung");
+        CHECK(sm::effort_for_complexity(Effort::Low, sm::Complexity::Simple, gpt, 0)
+                  == Effort::Minimal,
+              "simple turn steps down exactly one rung (low → minimal)");
 
         // (b2) A Complex turn on gpt-5 from `minimal` reaches `low`, not a
         //      skipped rung — the ladder's bottom is walked, not jumped.

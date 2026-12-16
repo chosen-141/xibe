@@ -2126,7 +2126,7 @@ Cmd stream_update(Model& m, msg::StreamMsg sm) {
                         e.cache_reported);
                     // This model now holds the conversation in its cache
                     // (cache-aware routing reads which, and how much).
-                    m.s.note_warm(served, m.s.tokens_in, m.now);
+                    m.s.note_warm(served, m.s.tokens_in, m.now, &m.s.sent_effort);
                     // One request of the user turn in flight: sum its
                     // usage so the turn can be priced when it ends.
                     if (auto& t = m.s.smart_turn; !t.user_msg.empty() && !t.settled) {

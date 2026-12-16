@@ -71,6 +71,11 @@ struct Request {
     // VISIBLE thinking (interleaved-thinking beta) so thinking deltas reach
     // the wire instead of being redacted. See beta_values_for.
     bool show_reasoning = false;
+    // The user hid reasoning (Appearance ▸ Thinking is Hidden). Kept apart
+    // from show_reasoning, which is also false on an off turn: per-message
+    // effort holds the thinking display fixed for the thread, so it needs
+    // the user's choice, not the turn's.
+    bool reasoning_hidden = false;
 };
 
 using EventSink = std::function<void(Msg)>;
@@ -95,9 +100,13 @@ provider::StreamResult run_stream_sync(Request req, EventSink sink,
 // A tool_search result becomes tool_reference blocks only when every name it
 // loaded is among them; otherwise it goes as text, since a reference to an
 // undefined tool fails the request. nullopt skips the check (tests, shim).
+//
+// `effort_before`: per message, an effort level to set just before it via an
+// effort-only system message ("" = none). See effort_plan.hpp.
 [[nodiscard]] std::string messages_json_string(
     const Thread& t, bool include_thinking = false,
-    const std::optional<std::vector<std::string>>& wire_tools = std::nullopt);
+    const std::optional<std::vector<std::string>>& wire_tools = std::nullopt,
+    const std::vector<std::string>* effort_before = nullptr);
 
 // Fetch available models from Anthropic API. Takes the typed AuthHeader
 // so the model-list endpoint shares the same header-vs-token discipline

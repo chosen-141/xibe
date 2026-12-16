@@ -1,7 +1,10 @@
 #include "xibe/domain/smart_cost.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
+#include <iterator>
+#include <vector>
 
 namespace xibe::smart {
 
@@ -54,7 +57,7 @@ RouteCost price_route(const RouteOption& stay, const RouteOption& go,
     return c;
 }
 
-std::string needs_main_model(const TurnProgress& p, const TurnShape& expected) {
+std::string needs_main_model(const TurnProgress& p) {
     // A strong model fails a call now and then (a stale old_text, a typo'd
     // path); three in a row, or half of a long run, is a model that can't
     // find its way through the task.
@@ -63,16 +66,78 @@ std::string needs_main_model(const TurnProgress& p, const TurnShape& expected) {
     if (p.failed >= 4 && p.failed * 2 >= p.calls)
         return std::to_string(p.failed) + " of " + std::to_string(p.calls)
              + " tool calls failed";
+    // The project's own build or tests rejected its fixes twice running.
+    if (p.check_fail_streak >= 2)
+        return "build/tests failed " + std::to_string(p.check_fail_streak)
+             + " times after its edits";
     // Re-running a call it already made, with the same arguments, is a
     // model going in circles.
     if (p.repeats >= 3)
         return "repeated the same tool call " + std::to_string(p.repeats) + " times";
-    // Far past what a turn like this takes: it was harder than it looked.
-    const int budget = std::max(12, 4 * std::max(1, expected.requests));
-    if (p.requests >= budget)
-        return std::to_string(p.requests) + " rounds where about "
-             + std::to_string(std::max(1, expected.requests)) + " is usual";
     return {};
+}
+
+bool is_check_command(std::string_view command) {
+    // Each segment of the pipeline/list, lowercased with single spaces, then
+    // matched on how it STARTS after wrappers (timeout 60, env X=1, time,
+    // nice, sudo): "grep -rn make src" is a search, not a build.
+    static constexpr std::string_view kChecks[] = {
+        "cmake --build", "ctest", "make", "gmake", "ninja", "meson test", "meson compile",
+        "cargo build", "cargo test", "cargo check", "cargo clippy", "cargo nextest",
+        "go build", "go test", "go vet",
+        "npm test", "npm run test", "npm run build", "npm run check", "npm run lint",
+        "pnpm test", "pnpm run test", "pnpm build", "pnpm run build",
+        "yarn test", "yarn build", "bun test", "deno test", "npx tsc", "tsc",
+        "npx jest", "jest", "npx vitest", "vitest", "pytest", "python -m pytest",
+        "python3 -m pytest", "tox", "mvn", "gradle", "./gradlew", "dotnet build",
+        "dotnet test", "bazel build", "bazel test", "swift build", "swift test",
+        "zig build", "mix test", "rspec", "bundle exec rspec", "phpunit", "rake test",
+    };
+    static constexpr std::string_view kWrappers[] = {"timeout", "env", "time", "nice", "sudo",
+                                                     "command", "exec", "nohup", "stdbuf"};
+    auto is_sep = [](char ch) { return ch == ';' || ch == '&' || ch == '|' || ch == '\n'
+                                    || ch == '(' || ch == ')'; };
+    std::size_t i = 0;
+    while (i < command.size()) {
+        std::size_t j = i;
+        while (j < command.size() && !is_sep(command[j])) ++j;
+        // Normalise the segment into words.
+        std::vector<std::string> w;
+        std::string cur;
+        for (std::size_t k = i; k <= j; ++k) {
+            const char ch = k < j ? command[k] : ' ';
+            if (ch == ' ' || ch == '\t') {
+                if (!cur.empty()) w.push_back(std::move(cur)), cur.clear();
+            } else {
+                cur.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+            }
+        }
+        // Skip wrappers and their arguments (numbers, VAR=value, -flags).
+        std::size_t s = 0;
+        while (s < w.size()) {
+            const std::string& t = w[s];
+            const bool wrapper = std::ranges::find(kWrappers, std::string_view{t})
+                                 != std::end(kWrappers);
+            const bool assign = t.find('=') != std::string::npos;
+            const bool arg = s > 0 && (t.front() == '-'
+                || std::isdigit(static_cast<unsigned char>(t.front())));
+            if (!wrapper && !assign && !arg) break;
+            ++s;
+        }
+        std::string seg;
+        for (std::size_t k = s; k < w.size(); ++k) {
+            if (!seg.empty()) seg.push_back(' ');
+            seg += w[k];
+        }
+        seg.push_back(' ');
+        for (auto c : kChecks) {
+            std::string want{c};
+            want.push_back(' ');
+            if (seg.starts_with(want)) return true;
+        }
+        i = j + 1;
+    }
+    return false;
 }
 
 std::string format_usd(double usd) {

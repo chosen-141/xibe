@@ -27,7 +27,7 @@ Leave a role empty and Smart Mode fills it from your provider's live model list:
 
 - **Strategic**: your current model, at your effort.
 - **Implementation**: the strongest **mid-tier** model, one effort step down.
-- **Utility**: the **cheapest capable** model, with reasoning effort **off**.
+- **Utility**: the **cheapest capable** model, at effort **low** where it has one (off when you turned reasoning off, or the model has no effort control).
 
 On a single-model or Opus-only account there is nothing cheaper, so every role stays on your model.
 
@@ -54,7 +54,11 @@ If you start xibe with an explicit `--model`, that model is honoured.
 
 ### Then the cache gets a say
 
-The tier picks a role; before the turn moves *down* to a cheaper model, Smart Mode prices it. It knows which models hold this conversation in their prompt cache, how much and since when (a cache lapses after 5 minutes idle), and it forecasts the turn from this session's own turns at that tier: how many requests, how much each adds, how long each reply is. If a stronger model is warm and the turn costs no more there, the turn stays on it, with the effort the tier asked for. Otherwise it moves, and the card shows the estimate against your main model. A turn keeps its route for every tool round, so a turn never pays to cache the conversation twice. The one exception: a cheaper model that keeps failing hands the rest of its turn to your main model. Without published prices for both models the rating alone decides, as before.
+The tier picks a role; before the turn moves *down* to a cheaper model, Smart Mode prices it. It knows which models hold this conversation in their prompt cache, how much and since when (a cache lapses after 5 minutes idle), and it forecasts the turn from this session's own turns at that tier: how many requests, how much each adds, how long each reply is. If a stronger model is warm and the turn costs no more there, the turn stays on it, with the effort the tier asked for. Otherwise it moves, and the card shows the estimate against your main model. A turn keeps its route for every tool round, so a turn never pays to cache the conversation twice. The one exception: a cheaper model that is clearly stuck hands the rest of its turn to your main model, once. Stuck means signals with an outcome behind them: three tool calls failing in a row, half of a run of four or more failing, the same call repeated three times, or the project's build or tests failing twice running after its edits. It never escalates on how long a turn runs; in published replays that did no better than chance. Without published prices for both models the rating alone decides, as before.
+
+### Effort changes keep the cache
+
+Anthropic writes the effort level into the prompt, so changing it between requests used to throw away the whole cache. On models that take **per-message effort** (Opus 5.5 and 5, Sonnet 5.5, Haiku 5.5, Fable and Mythos 5.1+), xibe fixes the top-level effort for the thread and sends each turn's level as a small marker before its prompt. The cached prefix stays the same, so moving from `high` to `low` and back costs nothing. Thinking stays on (adaptive) in such a thread; a turn rated off runs at the lowest level, where the model can skip thinking. On other models, effort only moves **up** while the cache is warm: an easy turn keeps the level the cache was written at rather than paying to re-write the conversation, and the routing card says so (`effort high kept: 150k cached at it`).
 
 ## Complexity-scaled effort
 
@@ -63,11 +67,11 @@ Effort has to be chosen *before* the request is sent, so Smart Mode rates each t
 | Tier | Looks like | Effort |
 |------|-----------|--------|
 | **Trivial** | "yes", "commit it", "run it" | none |
-| **Simple** | a short, single-clause fix | one step **down** from your baseline; off on the Utility model |
+| **Simple** | a short, single-clause fix | one step **down** from your baseline, never below the model's lowest level that still reasons |
 | **Standard** | the everyday working turn | your baseline (unchanged) |
 | **Complex** | "why does this deadlock?", "refactor the auth module", a long or multi-part ask | one step **up** (or **two** when the turn is *deeply* complex) |
 
-You don't set the tier; it comes from your prompt. Ask a design or "why" question, or list a multi-step task, and the turn gets more room to think. A question that opens with "why" is never rated below Standard, however short.
+You don't set the tier; it comes from your prompt. Ask a design or "why" question, or list a multi-step task, and the turn gets more room to think. A question that opens with "why" is never rated below Standard, however short. Saying so works too: "think hard", "think carefully", "take your time" or "ultrathink" anywhere in the prompt sends the turn to your main model at its deepest step.
 
 ### Your baseline, and why it defaults to `auto`
 

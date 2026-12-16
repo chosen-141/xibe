@@ -1,5 +1,6 @@
 #include "xibe/provider/anthropic/transport.hpp"
 #include "xibe/version.hpp"
+#include "xibe/provider/anthropic/effort_plan.hpp"
 #include "xibe/provider/anthropic/sse.hpp"
 
 
@@ -95,6 +96,9 @@ namespace headers {
     // only where the content is stable across turns.
     inline constexpr const char* beta_extended_cache_ttl     = "extended-cache-ttl-2025-04-11";
     inline constexpr const char* beta_thinking_binding       = "thinking-binding-controls-2026-08-01";
+    // Per-message effort: an effort-only role:"system" message changes the
+    // level from the next user turn on, keeping the cached prefix intact.
+    inline constexpr const char* beta_per_message_effort     = "mid-conversation-output-config-2026-07-01";
     // Per-tool `eager_input_streaming: true` is honored without a beta header
     // on Claude 4.6 (GA there). For older models (haiku-4-5, claude-3.x) the
     // edge requires this header — sending it on 4.6+ is a no-op so we always
@@ -147,7 +151,8 @@ json tool_spec_to_json(const ToolSpec& s) {
 // redact one and surface the visible thinking deltas in the UI.
 std::string select_betas(std::string_view model, bool is_oauth,
                          bool any_eager_streaming = false,
-                         bool thinking_on = false) {
+                         bool thinking_on = false,
+                         bool per_message_effort = false) {
     // Single decode site for all model-id introspection — see
     // ModelCapabilities::from_id for why we tokenise rather than
     // substring-match. Adding a new beta gated on a new family /
@@ -179,6 +184,7 @@ std::string select_betas(std::string_view model, bool is_oauth,
     if (thinking_on && !caps.uses_adaptive_thinking())
         b.emplace_back(headers::beta_interleaved_thinking);
     if (caps.binds_thinking_to_prefix()) b.emplace_back(headers::beta_thinking_binding);
+    if (per_message_effort)              b.emplace_back(headers::beta_per_message_effort);
 
     std::string out;
     for (size_t i = 0; i < b.size(); ++i) {
@@ -390,9 +396,6 @@ provider::StreamResult run_stream_sync(Request req, EventSink sink, http::Cancel
     std::vector<std::string> wire_tool_names;
     wire_tool_names.reserve(req.tools.size());
     for (const auto& t : req.tools) wire_tool_names.push_back(t.name);
-    std::string messages_str = messages_json_string(
-        Thread{ThreadId{""}, "", req.messages, {}, {}},
-        /*include_thinking=*/!req.effort.empty(), wire_tool_names);
     if (!req.tools.empty()) {
         json tools_j = json::array();
         for (const auto& t : req.tools) tools_j.push_back(tool_spec_to_json(t));
@@ -415,6 +418,54 @@ provider::StreamResult run_stream_sync(Request req, EventSink sink, http::Cancel
         body["tools"] = std::move(tools_j);
     }
     body["metadata"] = json{{"user_id", make_user_id()}};
+    // Declared (/v1/models) and learned facts first, id rules as fallback.
+    const auto off_caps = resolved_caps(wire_model_id(req.model), "anthropic");
+
+    // Per-message effort (effort_plan.hpp). A top-level effort or thinking
+    // change invalidates the whole prompt cache, and Smart Mode changes
+    // effort whenever a turn's size does. On a model that takes per-message
+    // effort, the top level is fixed for the thread (the first turn's level,
+    // thinking always adaptive), and each turn's own level rides an empty
+    // system message placed before its prompt, so the cached prefix holds.
+    // Off becomes the lowest level there: switching thinking off would itself
+    // break the cache, and low lets the model skip thinking on easy turns.
+    // A thread that never reasons keeps the plain off wire.
+    // XIBE_PER_MESSAGE_EFFORT=0 sends the plain top-level effort instead:
+    // an escape hatch should the beta misbehave, and an A/B switch.
+    static const bool per_msg_env_off = [] {
+        const char* v = std::getenv("XIBE_PER_MESSAGE_EFFORT");
+        return v && std::string_view{v} == "0";
+    }();
+    const bool per_msg_capable = !per_msg_env_off
+        && off_caps.supports_effort_per_message()
+        && off_caps.uses_adaptive_thinking()
+        && !per_message_effort_rejected(wire_model_id(req.model));
+    const bool per_msg_first = per_msg_capable && any_effort(req.messages, req.effort);
+    auto level = [&](std::string_view e) -> std::string {
+        std::string v = e.empty() ? std::string{}
+                                  : std::string{effort_wire_for(effort_from_wire(e), off_caps)};
+        if (v.empty()) v = std::string{effort_wire_for(Effort::Low, off_caps)};
+        if (v.empty()) v = "low";
+        return v;
+    };
+    int effort_changes = 0;
+    std::string build_error;
+
+    // The whole body for one effort mode. Takes the base by value: the
+    // parameter shadows the outer `body` on purpose, so the legacy thinking
+    // block below reads exactly as it did. Empty on a build failure (already
+    // reported to the sink).
+    auto build_body = [&](json body, bool per_msg) -> std::string {
+    EffortPlan plan;
+    if (per_msg) {
+        plan = plan_effort(req.messages, req.effort, level);
+        effort_changes = plan.changes;
+        // The display is the user's choice, not the turn's: it is part of
+        // the thinking config, which must not change between requests.
+        body["thinking"] = json{{"type", "adaptive"},
+                                {"display", req.reasoning_hidden ? "omitted" : "summarized"}};
+        body["output_config"] = json{{"effort", plan.top}};
+    } else {
     // Reasoning effort + adaptive thinking. req.effort is pre-clamped to the
     // model's capability by launch_stream; non-empty means the user picked a
     // thinking tier in the model picker. Pair output_config.effort with
@@ -424,8 +475,6 @@ provider::StreamResult run_stream_sync(Request req, EventSink sink, http::Cancel
     // dead-air-free wire. The assistant thinking blocks the model emits in
     // response are captured and replayed by messages_json_string (see below)
     // so tool_use turns don't 400 for a dropped thinking block.
-    // Declared (/v1/models) and learned facts first, id rules as fallback.
-    const auto off_caps = resolved_caps(wire_model_id(req.model), "anthropic");
     if (!req.effort.empty()) {
         // Thinking MODE is revision-gated (Anthropic changed the interface at
         // the 4.6/4.7 boundary):
@@ -497,6 +546,7 @@ provider::StreamResult run_stream_sync(Request req, EventSink sink, http::Cancel
         body["thinking"]      = json{{"type", "adaptive"}};
         body["output_config"] = json{{"effort", "low"}};
     }
+    }   // legacy (top-level) effort
     // Old thinking blocks go stale when the system prompt or tools change
     // (memory, MCP, mode switches). Ask the API to drop them, not 400.
     if (off_caps.binds_thinking_to_prefix() && body.contains("thinking")
@@ -512,6 +562,16 @@ provider::StreamResult run_stream_sync(Request req, EventSink sink, http::Cancel
         "\x01__xibe_messages_splice__\x01";
     body["messages"] = std::string{kMessagesPlaceholder};
 
+    // Build the messages array directly into a string buffer (cache
+    // breakpoints inlined, see messages_json_string) and splice it in below,
+    // rather than re-parsing it into the json tree only to dump it again.
+    // Stored thinking blocks are replayed whenever thinking is on: always in
+    // per-message mode, where thinking is adaptive on every request.
+    const std::string messages_str = messages_json_string(
+        Thread{ThreadId{""}, "", req.messages, {}, {}},
+        /*include_thinking=*/per_msg || !req.effort.empty(), wire_tool_names,
+        per_msg ? &plan.before : nullptr);
+
     // Last-line-of-defence: if any string in the request tree still carries
     // non-UTF-8 bytes (a tool that bypassed the scrub, a new code path), the
     // dump() below throws type_error.316. We used to terminate(); now we
@@ -521,26 +581,39 @@ provider::StreamResult run_stream_sync(Request req, EventSink sink, http::Cancel
     try {
         body_str = body.dump();
     } catch (const nlohmann::json::exception& e) {
-        sink(StreamError{std::string{"request build failed (invalid UTF-8 in conversation): "} + e.what()});
-        sink(StreamFinished{StopReason::Unspecified});
-        return provider::StreamResult::failed("request build failed: invalid UTF-8");
+        build_error = std::string{"request build failed (invalid UTF-8 in conversation): "} + e.what();
+        return {};
     }
     // Replace the dumped placeholder string with the raw messages JSON.
     // nlohmann emits std::string values as JSON strings (quoted +
-    // escaped). The control bytes \x01 round-trip as ``, so the
-    // dumped form is `"__xibe_messages_splice__"` — find
+    // escaped). The control bytes \x01 round-trip as ``, so the
+    // dumped form is `"__xibe_messages_splice__"` — find
     // and replace that.
     {
         constexpr std::string_view kDumpedPlaceholder =
             "\"\\u0001__xibe_messages_splice__\\u0001\"";
         auto pos = body_str.find(kDumpedPlaceholder);
         if (pos == std::string::npos) {
-            sink(StreamError{"request build failed: messages placeholder not found in dumped body"});
-            sink(StreamFinished{StopReason::Unspecified});
-            return provider::StreamResult::failed("request build failed: placeholder");
+            build_error = "request build failed: messages placeholder not found in dumped body";
+            return {};
         }
         body_str.replace(pos, kDumpedPlaceholder.size(), messages_str);
     }
+    return body_str;
+    };   // build_body
+
+    bool per_msg = per_msg_first;
+    std::string body_str = build_body(body, per_msg);
+    if (body_str.empty()) {
+        sink(StreamError{build_error});
+        sink(StreamFinished{StopReason::Unspecified});
+        return provider::StreamResult::failed("request build failed");
+    }
+    if (per_msg)
+        AGT_LOG(Wire, Debug, "anthropic.effort.per_message",
+                "model={} current={} changes={}", req.model,
+                req.effort.empty() ? std::string_view{"off"} : std::string_view{req.effort},
+                effort_changes);
 
     AGT_LOG(Wire, Trace, "anthropic.request.body", "bytes={} raw={}", body_str.size(), ::xibe::logx::body(body_str));
 
@@ -564,12 +637,15 @@ provider::StreamResult run_stream_sync(Request req, EventSink sink, http::Cancel
     // cancellation polled at frame boundaries.
     const bool any_eager = std::ranges::any_of(req.tools,
         [](const auto& t){ return t.eager_input_streaming; });
-    hreq.headers = build_request_headers(req.auth,
-                                         select_betas(req.model, is_oauth, any_eager,
-                                                      !req.effort.empty()),
-                                         /*timeout_seconds=*/300,
-                                         /*streaming=*/true,
-                                         /*retry_count=*/req.retry_count);
+    auto headers_for = [&](bool pm) {
+        return build_request_headers(req.auth,
+                                     select_betas(req.model, is_oauth, any_eager,
+                                                  pm || !req.effort.empty(), pm),
+                                     /*timeout_seconds=*/300,
+                                     /*streaming=*/true,
+                                     /*retry_count=*/req.retry_count);
+    };
+    hreq.headers = headers_for(per_msg);
     hreq.body    = std::move(body_str);
 
     // All the per-turn handler scaffolding — status capture, Retry-After on
@@ -593,6 +669,30 @@ provider::StreamResult run_stream_sync(Request req, EventSink sink, http::Cancel
     http::CancelTokenPtr cancel_for_end = cancel;
     auto& client = http::default_client(::xibe::IoAccess::grant());
     auto result  = client.stream(hreq, sc.handler(), tos, cancel);
+
+    // Per-message effort refused (a model or route without it, an endpoint
+    // that doesn't know the beta). A 400 streams nothing, so learn it for the
+    // session and send once more the plain way: top-level effort, which costs
+    // the cache on changes but always works.
+    if (result && sc.http_status == 400 && per_msg) {
+        const auto& eb = sc.error_body;
+        const bool refused = eb.find("output_config") != std::string::npos
+            || eb.find("per-turn effort") != std::string::npos
+            || eb.find(headers::beta_per_message_effort) != std::string::npos;
+        if (refused) {
+            AGT_LOG(Wire, Warn, "anthropic.effort.per_message_rejected",
+                    "model={} body={}", req.model, ::xibe::logx::body(eb.substr(0, 300)));
+            learn_no_per_message_effort(wire_model_id(req.model));
+            per_msg = false;
+            std::string plain = build_body(body, false);
+            if (!plain.empty()) {
+                hreq.headers = headers_for(false);
+                hreq.body    = std::move(plain);
+                arm();
+                result = client.stream(hreq, sc.handler(), tos, cancel);
+            }
+        }
+    }
 
     // A model we think takes "disabled" may still 400 on it. A 400 streams
     // nothing, so send once more with what the API asks for: between_tools

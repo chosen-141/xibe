@@ -913,6 +913,12 @@ struct Message {
     // bytes on every later request: per-turn guidance that never disturbs the
     // cached prefix the way a per-turn system prompt did. Persisted.
     std::optional<smart::Complexity> turn_tier;
+    // The reasoning effort this user turn was answered at, as sent ("" =
+    // off, else "low".."max"). Stamped when the turn first launches (and
+    // again if it moves to another model). The Anthropic wire rebuilds its
+    // per-message effort changes from these stamps, so a later request
+    // reproduces the exact prefix an earlier one cached. Persisted.
+    std::optional<std::string> turn_effort;
 
     // Smart Mode routing telemetry (view-only, wire-inert, not persisted).
     // When `smart_routing` is set, this is a synthetic zero-text card that

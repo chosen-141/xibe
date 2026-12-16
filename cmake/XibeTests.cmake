@@ -22,7 +22,7 @@ set(_XIBE_CONSOLIDATED
     tool_result_image_test
     image_dims_test
     quit_cancels_stream_test
-    midrun_freeze_test smart_mode_test smart_cost_test stream_liveness_test wire_golden_test
+    midrun_freeze_test smart_mode_test smart_cost_test effort_plan_test stream_liveness_test wire_golden_test
     smart_tuning_settings_test smart_routing_card_test settings_nav_test settings_search_general_test settings_rows_input_test
     slash_menu_test
     effort_auto_test settings_multiproc_test

@@ -110,6 +110,16 @@ constexpr std::array kWhyOpeners = {
     std::string_view{"warum "}, std::string_view{"perch"},
 };
 
+// You asking for more thinking, in so many words.
+constexpr std::array kThinkHard = {
+    std::string_view{"think hard"}, std::string_view{"think harder"},
+    std::string_view{"think deeply"}, std::string_view{"think carefully"},
+    std::string_view{"think really hard"}, std::string_view{"ultrathink"},
+    std::string_view{"megathink"}, std::string_view{"think step by step"},
+    std::string_view{"take your time"}, std::string_view{"think it through"},
+    std::string_view{"think this through"},
+};
+
 // "Trivial" acknowledgements / one-word imperatives (matched as the WHOLE
 // trimmed turn, so they can't false-fire inside a longer sentence).
 constexpr std::array kTrivialExact = {
@@ -287,6 +297,12 @@ ComplexityScore classify_score(std::string_view text, int complex_min) noexcept 
         for (auto w : kWhyOpeners)
             if (low.starts_with(w)) { score = kSimpleMax + 1; break; }
     }
+    // You asked for thinking in so many words ("think hard", "ultrathink"):
+    // that is the strongest signal there is, so the turn goes to your main
+    // model at its deepest step, however short. GPT-5's router reads the
+    // same cue ("explicit intent ... 'think hard about this'").
+    for (auto w : kThinkHard)
+        if (has(low, w)) { score = std::max(score, kComplexMin + 8); break; }
     if (score <= kSimpleMax) {
         tier   = Complexity::Simple;
         margin = kSimpleMax - score;                 // how far below the boundary

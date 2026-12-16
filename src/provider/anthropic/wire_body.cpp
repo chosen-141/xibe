@@ -372,7 +372,8 @@ void write_tool_result_block(std::string& out, const ToolUse& tc,
 
 [[nodiscard]] std::string messages_json_string(
     const Thread& t, bool include_thinking,
-    const std::optional<std::vector<std::string>>& wire_tools) {
+    const std::optional<std::vector<std::string>>& wire_tools,
+    const std::vector<std::string>* effort_before) {
     // What may be rewritten, and how (see wire::plan_results): only results
     // behind the settle line fade or collapse, decided over that prefix, so a
     // sent message stays byte-identical between settles and the cache holds.
@@ -468,8 +469,11 @@ void write_tool_result_block(std::string& out, const ToolUse& tc,
     out.push_back('[');
 
     int emitted = 0;
+    // Commas follow what is already written, not `emitted`: an effort-only
+    // system message (below) is written without counting as a message, so
+    // the cache pins, which index by `emitted`, land where they always did.
     auto emit_msg_open = [&] {
-        if (emitted > 0) out.push_back(',');
+        if (out.back() != '[') out.push_back(',');
         ++emitted;
     };
     // Anthropic allows a MAXIMUM of 4 cache_control breakpoints per request;
@@ -502,8 +506,17 @@ void write_tool_result_block(std::string& out, const ToolUse& tc,
         return last_block ? msg_pin : CachePin::NotPinned;
     };
 
-    for (const auto& m : t.messages) {
-        // ── Primary message (text + tool_use blocks if Assistant) ──
+    for (std::size_t mi = 0; mi < t.messages.size(); ++mi) {
+        const auto& m = t.messages[mi];
+        // A per-message effort change for the turn this message opens: an
+        // empty system message carrying only output_config.effort. It renders
+        // nothing and can't carry a cache pin, so it never moves one.
+        if (effort_before && mi < effort_before->size() && !(*effort_before)[mi].empty()) {
+            if (out.back() != '[') out.push_back(',');
+            out.append(R"({"role":"system","content":[],"output_config":{"effort":)");
+            out.append(json((*effort_before)[mi]).dump());
+            out.append("}}");
+        }
         const bool has_text   = !m.text.empty();
         const bool has_images = (m.role == Role::User && has_wire_image(m, max_side));
         const bool has_tools  = (m.role == Role::Assistant && !m.tool_calls.empty());

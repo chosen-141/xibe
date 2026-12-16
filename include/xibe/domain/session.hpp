@@ -814,10 +814,17 @@ struct StreamState {
         std::string model;
         int tokens = 0;
         std::chrono::steady_clock::time_point at{};
+        // The effort it was cached at, as sent ("" = off). On a model whose
+        // top-level effort is part of the cached prompt, a different effort
+        // is a different prompt.
+        std::string effort;
     };
     std::array<WarmPrefix, 4> warm{};
+    // The wire effort of the request in flight, for note_warm.
+    std::string sent_effort;
     void note_warm(std::string_view model, int tokens,
-                   std::chrono::steady_clock::time_point now) {
+                   std::chrono::steady_clock::time_point now,
+                   const std::string* effort = nullptr) {
         if (model.empty()) return;
         auto it = std::find_if(warm.begin(), warm.end(),
                                [&](const WarmPrefix& w) { return w.model == model; });
@@ -826,6 +833,15 @@ struct StreamState {
         warm.front().model = std::string{model};
         if (tokens > 0) warm.front().tokens = tokens;
         warm.front().at = now;
+        if (effort) warm.front().effort = *effort;
+    }
+    // The effort `model`'s cache was written at, when it is still warm.
+    [[nodiscard]] std::optional<std::string> warm_effort(
+            std::string_view model, std::chrono::steady_clock::time_point now) const {
+        if (warm_tokens(model, now) == 0) return std::nullopt;
+        for (const auto& w : warm)
+            if (w.model == model) return w.effort;
+        return std::nullopt;
     }
     // Tokens of this conversation `model` still has cached at `now` (0 =
     // cold: never used, too small to cache, or idle past the TTL).

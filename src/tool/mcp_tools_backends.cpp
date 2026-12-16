@@ -1657,6 +1657,17 @@ provider::StreamResult run_one_completion(Thread& thread,
     if (req.context_window > 0)
         req.max_tokens = std::min(req.max_tokens,
                                   std::max(256, req.context_window / 4));
+    // The prompt this run answers carries the effort it was sent at, the
+    // same stamp the main loop writes: the Anthropic wire fixes its top-level
+    // effort from the FIRST turn's stamp and carries later changes as
+    // per-message effort, so a resumed `xibe run --effort low` reads the
+    // cache an earlier `--effort high` run wrote instead of re-writing it.
+    // Stamped once (a nudge or notice later in the run is not a new turn).
+    for (auto it = thread.messages.rbegin(); it != thread.messages.rend(); ++it)
+        if (it->typed_by_user()) {
+            if (!it->turn_effort) it->turn_effort = req.effort;
+            break;
+        }
     req.messages      = thread.messages;
     // Same preflight the main loop runs. The subagent assembles its own
     // request — its own thread, its own tool advertisement, its own

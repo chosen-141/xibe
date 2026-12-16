@@ -264,6 +264,60 @@ TEST_CASE("smart routing: a cheap model that keeps failing hands the turn to the
     CHECK(after.cx.tier == sm::Complexity::Complex);
 }
 
+TEST_CASE("smart routing: the cheap model thinks at low, not off") {
+    Model m = session_with("fix the typo in README");
+    m.d.effort = Effort::Auto;   // the setting's default
+    const auto r = app::cmd::resolve_turn_routing(m);
+    REQUIRE(r.model == "claude-haiku-5-5");
+    CHECK(r.cx.tier == sm::Complexity::Simple);
+    CHECK(r.effort == Effort::Low);
+    // You turned reasoning off: it stays off.
+    m.d.effort = Effort::None;
+    CHECK(app::cmd::resolve_turn_routing(m).effort == Effort::None);
+    // A trivial turn never thinks.
+    Model t = session_with("yes");
+    t.d.effort = Effort::Auto;
+    CHECK(app::cmd::resolve_turn_routing(t).effort == Effort::None);
+}
+
+TEST_CASE("smart routing: where effort is cached, an easy turn keeps the cached level") {
+    // Opus 4.8 has no per-message effort: its top-level effort is part of
+    // the cached prompt, so a lower effort would re-write the conversation.
+    Model m;
+    m.now = std::chrono::steady_clock::time_point{} + std::chrono::hours{2};
+    m.d.model_id = ModelId{"claude-opus-4-8"};
+    m.d.effort = Effort::High;
+    m.d.available_models = {mi("claude-opus-4-8")};
+    m.d.smart.enabled = true;
+    Message u;
+    u.role = Role::User;
+    u.text = "rename foo to bar";
+    m.d.current.messages.push_back(std::move(u));
+    const std::string xhigh = "xhigh";
+    m.s.tokens_in = 150000;
+    m.s.note_warm("claude-opus-4-8", 150000, m.now, &xhigh);
+    const auto r = app::cmd::resolve_turn_routing(m);
+    REQUIRE(r.model == "claude-opus-4-8");
+    CHECK(r.effort == Effort::Xhigh);
+    CHECK(r.cost_note.find("effort xhigh kept: 150k cached at it") != std::string::npos);
+
+    // Cold: nothing to keep, the turn's own level goes out.
+    m.s.forget_warm();
+    CHECK(app::cmd::resolve_turn_routing(m).effort != Effort::Xhigh);
+}
+
+TEST_CASE("smart routing: per-message effort needs no ratchet") {
+    Model m = session_with("rename foo to bar");
+    m.d.smart.utility.model = "claude-opus-5-5";
+    m.d.smart.implementation.model = "claude-opus-5-5";
+    const std::string max = "max";
+    m.s.note_warm("claude-opus-5-5", 150000, m.now, &max);
+    const auto r = app::cmd::resolve_turn_routing(m);
+    REQUIRE(r.model == "claude-opus-5-5");
+    CHECK(r.effort != Effort::Max);
+    CHECK(r.cost_note.find("kept:") == std::string::npos);
+}
+
 TEST_CASE("smart routing: the warm table keeps the newest models and expires") {
     StreamState s;
     const auto t0 = std::chrono::steady_clock::time_point{} + std::chrono::hours{1};
@@ -323,28 +377,45 @@ TEST_CASE("modelsdev parse: prices, with the first long-context tier") {
 
 TEST_CASE("a cheap turn that keeps failing moves up; one that is working stays") {
     using smart::TurnProgress;
-    const smart::TurnShape simple = smart::default_shape(smart::Complexity::Simple);
     // A failed call now and then is normal work.
     CHECK(smart::needs_main_model(TurnProgress{.requests = 5, .calls = 6, .failed = 2,
-                                               .fail_streak = 1}, simple).empty());
+                                               .fail_streak = 1}).empty());
     // Three failures in a row is a model that has lost the thread.
     CHECK(smart::needs_main_model(TurnProgress{.requests = 4, .calls = 4, .failed = 3,
-                                               .fail_streak = 3}, simple)
+                                               .fail_streak = 3})
           == "3 tool calls failed in a row");
     // Half of a long run failing, even with successes in between.
     CHECK(smart::needs_main_model(TurnProgress{.requests = 8, .calls = 8, .failed = 4,
-                                               .fail_streak = 0}, simple)
+                                               .fail_streak = 0})
           == "4 of 8 tool calls failed");
-    CHECK(smart::needs_main_model(TurnProgress{.requests = 9, .calls = 9, .failed = 4}, simple)
-          .empty());
+    CHECK(smart::needs_main_model(TurnProgress{.requests = 9, .calls = 9, .failed = 4}).empty());
     // Going in circles.
-    CHECK(smart::needs_main_model(TurnProgress{.requests = 5, .calls = 5, .repeats = 3}, simple)
+    CHECK(smart::needs_main_model(TurnProgress{.requests = 5, .calls = 5, .repeats = 3})
           == "repeated the same tool call 3 times");
-    // Far past what a turn at this tier takes.
-    CHECK(smart::needs_main_model(TurnProgress{.requests = 11, .calls = 10}, simple).empty());
-    CHECK(smart::needs_main_model(TurnProgress{.requests = 12, .calls = 11}, simple)
-          == "12 rounds where about 3 is usual");
-    // A tier that usually runs long gets a longer leash.
-    const smart::TurnShape complex = smart::default_shape(smart::Complexity::Complex);
-    CHECK(smart::needs_main_model(TurnProgress{.requests = 20, .calls = 19}, complex).empty());
+    // The project's build/tests rejected its fixes twice running.
+    CHECK(smart::needs_main_model(TurnProgress{.requests = 6, .calls = 6, .failed = 1,
+                                               .check_fail_streak = 1}).empty());
+    CHECK(smart::needs_main_model(TurnProgress{.requests = 6, .calls = 6, .failed = 2,
+                                               .check_fail_streak = 2})
+          == "build/tests failed 2 times after its edits");
+    // A long turn that is working is not a reason: round count is no
+    // better than chance at spotting a stuck model.
+    CHECK(smart::needs_main_model(TurnProgress{.requests = 40, .calls = 39}).empty());
+}
+
+TEST_CASE("a check command is a build or test run, word for word") {
+    for (auto c : {"cmake --build build -j8", "cd build && ctest -j6", "make -j8",
+                   "cargo test --all", "go test ./...", "npm test", "npm run build",
+                   "python -m pytest tests/", "pytest -x", "npx tsc --noEmit",
+                   "./gradlew test", "dotnet test", "timeout 60 ninja -C build",
+                   "env CI=1 npm test", "git pull && make", "CI=1 cargo test"}) {
+        INFO("command = " << c);
+        CHECK(smart::is_check_command(c));
+    }
+    for (auto c : {"ls -la", "git status", "cat Makefile", "cmake -S . -B build",
+                   "grep -rn make src", "echo testing", "rg ctestfoo", "cat build.log | grep make",
+                   "git log --grep pytest"}) {
+        INFO("command = " << c);
+        CHECK_FALSE(smart::is_check_command(c));
+    }
 }

@@ -106,6 +106,9 @@ struct Request {
     // unconditionally; this flag doesn't change their request — it only gates
     // the DISPLAY, which the view handles. Off by default (dead-air-free wire).
     bool show_reasoning = false;
+    // The user hid reasoning (Appearance ▸ Thinking is Hidden), as opposed
+    // to this turn simply not reasoning. Anthropic only.
+    bool reasoning_hidden = false;
 
     // A short utility call (thread title, summary label): the answer is a
     // few words, so a thinking model should not think. Transports that can
@@ -203,6 +206,8 @@ void lower_shared(TReq& dst, Request& src) {
     // Request to grow a field it ignores.
     if constexpr (requires { dst.show_reasoning = src.show_reasoning; })
         dst.show_reasoning = src.show_reasoning;
+    if constexpr (requires { dst.reasoning_hidden = src.reasoning_hidden; })
+        dst.reasoning_hidden = src.reasoning_hidden;
     if constexpr (requires { dst.quick = src.quick; })
         dst.quick = src.quick;
     if constexpr (requires { dst.reasoning_off = src.reasoning_off; }) {

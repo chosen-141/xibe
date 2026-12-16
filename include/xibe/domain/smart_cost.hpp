@@ -19,6 +19,7 @@
 // million tokens, refreshed daily, never bundled.
 
 #include <string>
+#include <string_view>
 
 #include "xibe/domain/catalog.hpp"     // ModelPrice, TokenPrice
 #include "xibe/domain/complexity.hpp"  // Complexity
@@ -111,15 +112,27 @@ struct TurnProgress {
     int failed      = 0;   // of which failed
     int fail_streak = 0;   // failures in a row, newest last
     int repeats     = 0;   // calls identical to an earlier one this turn
+    // Builds and test runs that failed in a row after the turn's first edit
+    // (a passing one resets it): the model's fixes are not working.
+    int check_fail_streak = 0;
 };
 
 // Why the rest of a turn should move up to your main model, or "" to leave
 // it where it is. Cheap only counts if the work gets done: a small model
 // that keeps failing re-reads the whole prompt every round and still ends
 // without an answer, which costs more than the main model would have.
-// `expected` is what a turn at this tier usually takes.
-[[nodiscard]] std::string needs_main_model(const TurnProgress& p,
-                                           const TurnShape& expected);
+//
+// Only signals with an outcome behind them: failed tool calls, a repeated
+// call, a build or test that keeps failing after its edits. Not the number
+// of rounds: escalating on turn count did no better than escalating the
+// same share of tasks at random in an offline SWE-bench replay
+// (getnadir.com/blog/when-llm-routing-does-not-help).
+[[nodiscard]] std::string needs_main_model(const TurnProgress& p);
+
+// Whether a shell command builds or tests the project (cmake --build, ctest,
+// cargo test, pytest, npm test, go test, ...): its exit status is a real
+// check on the edits before it.
+[[nodiscard]] bool is_check_command(std::string_view command);
 
 // "$0.42", "$0.031", "<$0.001": enough digits to compare two routes.
 [[nodiscard]] std::string format_usd(double usd);

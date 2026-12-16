@@ -65,6 +65,7 @@ These override the advanced rows. Values are clamped to a safe range; unset uses
 | `XIBE_SMART_BIAS_CLAMP` | how far session correction can move effort from baseline |
 | `XIBE_SMART_ROUTE_MAIN` | the *Route the main turn* row |
 | `XIBE_SMART_MAIN_FLOOR` | the *Cheapest main-turn role* row |
+| `XIBE_PER_MESSAGE_EFFORT` | `0` sends effort as a top-level setting instead of per-message changes (costs the cache on Claude models that re-write it when effort changes; an escape hatch) |
 
 Individual classifier weights are not exposed. The threshold is the control to use.
 

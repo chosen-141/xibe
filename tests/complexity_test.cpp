@@ -54,6 +54,12 @@ TEST_CASE("classify_complexity buckets prompts") {
     CHECK(classify_complexity("why?") == Complexity::Simple, "bare why? stays simple");
     CHECK(classify_complexity("nothing to push?") == Complexity::Simple,
           "short yes/no question stays simple");
+    // Asking for thinking is the strongest signal: the deepest step, however short.
+    CHECK(classify_complexity("ultrathink") == Complexity::Complex, "ultrathink → complex");
+    CHECK(classify_complexity("fix it, think hard") == Complexity::Complex,
+          "think hard → complex");
+    CHECK(xibe::smart::classify_score("rename foo, take your time").margin >= 8,
+          "explicit intent saturates the band (deep)");
 
     // ── Context inheritance (classify_with_context): a short follow-up to a
     //    Complex turn keeps some weight instead of collapsing to Simple.

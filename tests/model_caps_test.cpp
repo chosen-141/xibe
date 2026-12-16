@@ -196,6 +196,16 @@ TEST_CASE("max output tokens") {
     CHECK(max_output_tokens_for("claude-fable-5[1m]") == 64000);
 }
 
+TEST_CASE("Haiku 5.5 takes the full effort ladder; Haiku 4.5 takes none") {
+    using xibe::ModelCapabilities;
+    const auto h5 = ModelCapabilities::from_id("claude-haiku-5-5");
+    CHECK(h5.family == ModelCapabilities::Family::Haiku);
+    CHECK(h5.supports_effort());
+    CHECK(h5.supports_effort_xhigh());
+    CHECK(h5.supports_effort_max());
+    CHECK_FALSE(ModelCapabilities::from_id("claude-haiku-4-5").supports_effort());
+}
+
 TEST_CASE("flagship lane caps") {
     using xibe::ModelCapabilities;
     // Fable/Mythos 5 must decode as a KNOWN Claude family (else they'd be
