@@ -152,8 +152,15 @@ struct Channel {
 
     std::optional<std::string> open_pair() {
         int sv[2] = {-1, -1};
+#if MAYA_OS_LINUX
         if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv) != 0)
             return std::string{"socketpair: "} + std::strerror(errno);
+#else
+        // darwin has no SOCK_CLOEXEC: set it after the fact.
+        if (::socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0)
+            return std::string{"socketpair: "} + std::strerror(errno);
+        for (int fd : sv) ::fcntl(fd, F_SETFD, FD_CLOEXEC);
+#endif
         our_end = sv[0];
         child_end = sv[1];
         return std::nullopt;
