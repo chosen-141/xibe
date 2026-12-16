@@ -103,6 +103,13 @@ constexpr std::array kHard = {
     Term{"perch", 2},      Term{"progetta", 2},    Term{"architett", 3},
 };
 
+// How a "why" question opens, in the languages kHard covers.
+constexpr std::array kWhyOpeners = {
+    std::string_view{"why "}, std::string_view{"why's "}, std::string_view{"how come "},
+    std::string_view{"por qu"}, std::string_view{"porqu"}, std::string_view{"pourquoi "},
+    std::string_view{"warum "}, std::string_view{"perch"},
+};
+
 // "Trivial" acknowledgements / one-word imperatives (matched as the WHOLE
 // trimmed turn, so they can't false-fire inside a longer sentence).
 constexpr std::array kTrivialExact = {
@@ -271,6 +278,15 @@ ComplexityScore classify_score(std::string_view text, int complex_min) noexcept 
 
     Complexity tier;
     int margin;
+    // A question that opens with "why" ("why is effort off?") asks for a
+    // diagnosis: answering it means reading code and reasoning about it, which
+    // the cheapest model with no reasoning budget does badly. Its own words
+    // say so, but the short-message bands above cancel them, so it gets the
+    // Standard band at least. A bare "why?" or "why not" is left alone.
+    if (words >= 3 && score <= kSimpleMax) {
+        for (auto w : kWhyOpeners)
+            if (low.starts_with(w)) { score = kSimpleMax + 1; break; }
+    }
     if (score <= kSimpleMax) {
         tier   = Complexity::Simple;
         margin = kSimpleMax - score;                 // how far below the boundary

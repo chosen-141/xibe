@@ -41,6 +41,19 @@ TEST_CASE("classify_complexity buckets prompts") {
     // Conservative bias: an ambiguous 'why' still escalates (never under-thinks).
     CHECK(classify_complexity("explain why this test is flaky") == Complexity::Complex,
           "why → escalates (conservative upward)");
+    // A short "why" question is a diagnosis, not a lookup: never the cheapest
+    // tier, though a bare "why?" and a short yes/no question still are.
+    CHECK(classify_complexity("why is effort off?") == Complexity::Standard,
+          "short why-question → at least standard");
+    CHECK(classify_complexity("how come it picked haiku") == Complexity::Standard,
+          "how come → at least standard");
+    CHECK(classify_complexity("warum ist das leer?") == Complexity::Standard,
+          "warum → at least standard");
+    CHECK(classify_complexity("why does the retry loop deadlock?") == Complexity::Complex,
+          "the floor never lowers a why-question");
+    CHECK(classify_complexity("why?") == Complexity::Simple, "bare why? stays simple");
+    CHECK(classify_complexity("nothing to push?") == Complexity::Simple,
+          "short yes/no question stays simple");
 
     // ── Context inheritance (classify_with_context): a short follow-up to a
     //    Complex turn keeps some weight instead of collapsing to Simple.

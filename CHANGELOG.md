@@ -28,6 +28,13 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
   the turns that moved up, and each leg is priced at its own model's rates.
 
 ### Fixed
+- **A short "why" question no longer goes to the cheapest model.** "why
+  is effort off?" rated Simple, because short messages lose points for
+  length, so it ran on the Utility model with no reasoning and got a
+  non-answer. A question that opens with "why" (or "how come", "warum",
+  "pourquoi", "por qué", "perché") now rates Standard at least. A bare
+  "why?" is unchanged. The docs now say that the Utility model always
+  runs with effort off.
 - A Smart Mode turn could change model between its own tool rounds (the
   rating moved once the turn became "the previous one"), throwing away
   the cache its first request had just written. A turn now keeps its

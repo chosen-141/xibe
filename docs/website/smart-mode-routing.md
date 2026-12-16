@@ -63,11 +63,11 @@ Effort has to be chosen *before* the request is sent, so Smart Mode rates each t
 | Tier | Looks like | Effort |
 |------|-----------|--------|
 | **Trivial** | "yes", "commit it", "run it" | none |
-| **Simple** | a short, single-clause fix | one step **down** from your baseline |
+| **Simple** | a short, single-clause fix | one step **down** from your baseline; off on the Utility model |
 | **Standard** | the everyday working turn | your baseline (unchanged) |
 | **Complex** | "why does this deadlock?", "refactor the auth module", a long or multi-part ask | one step **up** (or **two** when the turn is *deeply* complex) |
 
-You don't set the tier; it comes from your prompt. Ask a design or "why" question, or list a multi-step task, and the turn gets more room to think.
+You don't set the tier; it comes from your prompt. Ask a design or "why" question, or list a multi-step task, and the turn gets more room to think. A question that opens with "why" is never rated below Standard, however short.
 
 ### Your baseline, and why it defaults to `auto`
 
