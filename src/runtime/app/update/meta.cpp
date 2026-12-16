@@ -79,6 +79,9 @@ form::Form build_smart_form(const Model& m, bool advanced) {
     in.strategic      = slot(smart::ModelRole::Strategic);
     in.implementation = slot(smart::ModelRole::Implementation);
     in.utility        = slot(smart::ModelRole::Utility);
+    in.spent_usd      = m.s.smart_spent_usd;
+    in.saved_usd      = m.s.smart_saved_usd;
+    in.priced_turns   = m.s.smart_priced_turns;
 
     // The advanced rows are projected straight from the persisted config by
     // the settings registry — value, range, label, help, env lock and

@@ -65,6 +65,18 @@ struct TurnRouting {
     // tier was lifted (payload / continuation / correction) without re-walking
     // the transcript and risking a scan that drifts from the one above.
     std::string             prompt;
+
+    // Cache-aware routing (smart_cost.hpp). The user message this decision
+    // answers: every request of the turn reuses the route it started on.
+    std::string             user_msg;
+    // Why it costs what it does, for the card: "kept opus-5-5: 150k cached
+    // · $0.04 vs $0.38 on sonnet-5-5". Empty when nothing was priced.
+    std::string             cost_note;
+    bool                    kept_warm = false;   // stayed on a warm stronger model
+    // Your main (Strategic) model and what it had cached, the baseline a
+    // turn's saving is measured against when it ends.
+    std::string             baseline;
+    int                     baseline_warm = 0;
 };
 
 // THE routing decision for the turn about to launch. Pure: reads the

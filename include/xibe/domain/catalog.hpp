@@ -1507,6 +1507,38 @@ inline void merge_catalog_max_output(const std::string& raw_id, int tokens) {
     catalog_max_output_detail::reg().merge(std::move(key), tokens);
 }
 
+// ── Prices (models.dev `cost`) ───────────────────────────────────────────────────────
+// USD per million tokens, as the community database publishes them and
+// refreshes them: xibe ships no price table of its own (a bundled one goes
+// stale silently). Smart Mode prices a route with these; nothing bills by
+// them. A negative cache price means "not published": the reader decides
+// what that implies (see smart_cost.hpp).
+struct TokenPrice {
+    double input       = 0.0;
+    double output      = 0.0;
+    double cache_read  = -1.0;
+    double cache_write = -1.0;
+    bool operator==(const TokenPrice&) const = default;
+};
+struct ModelPrice {
+    TokenPrice base;
+    // A long-context tier (Haiku 5.5 costs 5x above 100k, GPT-5.5 above
+    // 272k): applies when the prompt is LARGER than `tier_from` tokens.
+    int        tier_from = 0;
+    TokenPrice tier;
+    bool operator==(const ModelPrice&) const = default;
+    [[nodiscard]] const TokenPrice& at(int prompt_tokens) const noexcept {
+        return (tier_from > 0 && prompt_tokens > tier_from) ? tier : base;
+    }
+};
+namespace catalog_price_detail {
+inline Registry<ModelPrice>& reg() { static Registry<ModelPrice> r; return r; }
+} // namespace catalog_price_detail
+inline void set_catalog_price(std::string model_id, const ModelPrice& p) {
+    if (p.base.input <= 0.0 && p.base.output <= 0.0) return;
+    catalog_price_detail::reg().set(norm_caps_key(model_id), p);
+}
+
 // ── Endpoint-keyed declarations (custom-host / localhost seam) ──────────
 // The provider-scoped map above is keyed by xibe's PROVIDER id — which
 // for a custom host is the endpoint spec the user typed ("localhost:11434",
@@ -1627,6 +1659,7 @@ struct CatalogBatch {
     Registry<std::uint8_t>::Batch reasoning_off;
     Registry<int>::Batch          context;
     Registry<int>::Batch          max_output;
+    Registry<ModelPrice>::Batch   price;
     std::vector<std::tuple<std::string, std::string, catalog_endpoint_detail::Entry>> endpoints;
 
     void set_reasoning(std::string id, bool r) {
@@ -1666,6 +1699,18 @@ struct CatalogBatch {
         std::string key{capkey::norm_tail(raw_id)};
         if (!key.empty()) max_output.merges.emplace_back(std::move(key), tokens);
     }
+    void set_price(std::string id, const ModelPrice& p) {
+        if (p.base.input > 0.0 || p.base.output > 0.0)
+            price.sets.emplace_back(norm_caps_key(id), p);
+    }
+    // The same model is priced differently by different resellers, so the
+    // shared bare key mostly poisons itself: the scoped key is the one a
+    // reader should hit.
+    void merge_price(const std::string& raw_id, const ModelPrice& p) {
+        if (p.base.input <= 0.0 && p.base.output <= 0.0) return;
+        std::string key{capkey::norm_tail(raw_id)};
+        if (!key.empty()) price.merges.emplace_back(std::move(key), p);
+    }
     void merge_endpoint_context_window(std::string_view api_url,
                                        const std::string& raw_id, int tokens) {
         if (tokens <= 0) return;
@@ -1691,10 +1736,12 @@ struct CatalogBatch {
         const bool any = !reasoning.empty() || !effort.empty()
                       || !reasoning_off.empty()
                       || !context.empty() || !max_output.empty()
+                      || !price.empty()
                       || !endpoints.empty();
         if (!any) return;
         catalog_context_detail::reg().commit(std::move(context));
         catalog_max_output_detail::reg().commit(std::move(max_output));
+        catalog_price_detail::reg().commit(std::move(price));
         catalog_effort_detail::reg().commit(std::move(effort));
         catalog_reasoning_off_detail::reg().commit(std::move(reasoning_off));
         if (!endpoints.empty())
@@ -1768,6 +1815,15 @@ struct CatalogBatch {
     return catalog_max_output_detail::reg()
         .find(scoped, capkey::norm_tail(model_id))
         .value_or(0);
+}
+
+// nullopt = no published price. Scoped-first, bare fallback.
+[[nodiscard]] inline std::optional<ModelPrice>
+catalog_price_for(std::string_view model_id, std::string_view scope = {}) {
+    if (!catalog_price_detail::reg().any()) return std::nullopt;
+    auto scoped = scope.empty() ? scoped_caps_key(model_id)
+                                : scoped_caps_key(model_id, scope);
+    return catalog_price_detail::reg().find(scoped, capkey::norm_tail(model_id));
 }
 
 // -1 = no declaration; else the bitmask of declared ON levels.

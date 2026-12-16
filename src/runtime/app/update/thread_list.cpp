@@ -257,6 +257,10 @@ constexpr auto kPeekSettle = std::chrono::milliseconds{40};
     // priors (RoutingMemory) survive by design — they are cross-thread.
     m.s.smart_turn_complexity  = smart::Complexity::Standard;
     m.s.smart_effort_bias      = 0;
+    m.s.smart_turn             = {};
+    m.s.smart_spent_usd        = 0.0;
+    m.s.smart_saved_usd        = 0.0;
+    m.s.smart_priced_turns     = 0;
     release_to_kernel();
     // Re-warm the active provider's TLS socket. The launch-time prewarm has
     // usually aged out of the pool by now — a user reads a reply, composes,
@@ -979,6 +983,10 @@ Cmd thread_list_update(Model& m, msg::ThreadListMsg tm) {
             // momentum and its first follow-up trains the old signature.
             m.s.smart_turn_complexity  = smart::Complexity::Standard;
             m.s.smart_effort_bias      = 0;
+            m.s.smart_turn             = {};
+            m.s.smart_spent_usd        = 0.0;
+            m.s.smart_saved_usd        = 0.0;
+            m.s.smart_priced_turns     = 0;
             // Timing probe for the synchronous portion of the load
             // (rehydrate + release_to_kernel) that still lives on the UI
             // thread. XIBE_LOG=perf=debug surfaces it.

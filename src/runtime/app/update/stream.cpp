@@ -27,6 +27,7 @@
 #include "xibe/auth/auth.hpp"
 #include "xibe/domain/catalog.hpp"
 #include "xibe/domain/smart_mode.hpp"   // utility_model: which model compacted
+#include "xibe/domain/smart_cost.hpp"   // settle_smart_turn: price a finished turn
 #include "xibe/domain/smart_tuning.hpp"
 #include "xibe/provider/error_class.hpp"
 #include "xibe/provider/selection.hpp"
@@ -300,6 +301,49 @@ json salvage_args(const ToolUse& tc) {
     return out;
 }
 
+// A user turn under Smart Mode just ended: price it at published rates, and
+// against your main model with its cache as the turn found it, and learn
+// what turns at this tier look like in this session (the router forecasts
+// the next one from it).
+void settle_smart_turn(Model& m) {
+    auto& t = m.s.smart_turn;
+    if (t.user_msg.empty() || t.settled || t.requests == 0) return;
+    t.settled = true;
+    const double n = t.requests;
+    const double out_avg = static_cast<double>(t.output) / n;
+    const double growth = t.requests > 1
+        ? std::max(0.0, static_cast<double>(t.last_prompt - t.first_prompt) / (n - 1) - out_avg)
+        : 0.0;
+    const double secs = std::chrono::duration<double>(m.now - t.started).count();
+
+    auto& e = m.s.smart_shape[static_cast<std::size_t>(t.tier)];
+    constexpr double kNew = 0.3;   // weight of the newest turn
+    auto fold = [&](double& avg, double v) { avg = e.turns == 0 ? v : (1 - kNew) * avg + kNew * v; };
+    fold(e.requests, n);
+    fold(e.growth, growth);
+    fold(e.output, out_avg);
+    fold(e.secs, std::max(0.0, secs));
+    ++e.turns;
+
+    const std::string provider = active_provider_id(m);
+    const auto price = catalog_price_for(t.model, provider);
+    if (!price) return;
+    const double spent = smart::billed_cost(*price, t.first_prompt, t.input, t.cache_read,
+                                            t.cache_write, t.output);
+    m.s.smart_spent_usd += spent;
+    ++m.s.smart_priced_turns;
+    if (t.baseline.empty() || t.baseline == t.model) return;
+    const auto base = catalog_price_for(t.baseline, provider);
+    if (!base) return;
+    const smart::TurnShape actual{t.requests, static_cast<int>(growth),
+                                  static_cast<int>(out_avg), static_cast<int>(secs)};
+    const double would = smart::turn_cost(*base, actual, t.first_prompt, t.baseline_warm);
+    m.s.smart_saved_usd += would - spent;
+    AGT_LOG(Smart, Debug, "route.settled",
+            "model={} spent={:.4f} baseline={} would={:.4f} requests={}",
+            t.model, spent, t.baseline, would, t.requests);
+}
+
 Cmd finalize_turn(Model& m, StopReason stop_reason) {
     // Stream is over — drop the cancel handle so a stale Esc can't trip
     // the next turn's stream the moment it launches. Phase transitions
@@ -433,6 +477,7 @@ Cmd finalize_turn(Model& m, StopReason stop_reason) {
         // block is gone: the next request starting cold is the plan working,
         // not a cache bug.
         m.s.cache_cold_expected = true;
+        m.s.forget_warm();
         // The last reported prompt is the pre-compaction one, so the gauge
         // would keep showing the full size until the next turn. Take off what
         // the compaction reclaimed instead. The estimates only cover the
@@ -944,6 +989,13 @@ Cmd finalize_turn(Model& m, StopReason stop_reason) {
         m.s.smart_turn_model = ModelId{};
         m.s.smart_turn_role.reset();
     }
+    // This request's reply is in; the turn is priced once it ends.
+    if (auto& t = m.s.smart_turn; t.open) {
+        t.output += t.open_output;
+        t.open = false;
+        t.open_output = 0;
+    }
+    if (!tools_pending) settle_smart_turn(m);
     if (!tools_pending && m.d.smart.orchestration() && !m.d.current.messages.empty()) {
         int delegations = 0;
         bool tool_failure = false;
@@ -2055,12 +2107,28 @@ Cmd stream_update(Model& m, msg::StreamMsg sm) {
                 // only move the "last activity" stamp.
                 if (m.s.cache_pending) {
                     m.s.cache_pending = false;
+                    const std::string& served =
+                        !m.s.smart_turn_model.empty() ? m.s.smart_turn_model.value
+                                                      : m.d.model_id.value;
                     m.s.note_cache_usage(
                         e.input_tokens, e.cache_read_input_tokens,
-                        e.cache_creation_input_tokens,
-                        !m.s.smart_turn_model.empty() ? m.s.smart_turn_model.value
-                                                      : m.d.model_id.value,
+                        e.cache_creation_input_tokens, served,
                         e.cache_reported);
+                    // This model now holds the conversation in its cache
+                    // (cache-aware routing reads which, and how much).
+                    m.s.note_warm(served, m.s.tokens_in, m.now);
+                    // One request of the user turn in flight: sum its
+                    // usage so the turn can be priced when it ends.
+                    if (auto& t = m.s.smart_turn; !t.user_msg.empty() && !t.settled) {
+                        ++t.requests;
+                        if (t.first_prompt == 0) t.first_prompt = m.s.tokens_in;
+                        t.last_prompt  = m.s.tokens_in;
+                        t.input       += e.input_tokens;
+                        t.cache_read  += e.cache_read_input_tokens;
+                        t.cache_write += e.cache_creation_input_tokens;
+                        t.open         = true;
+                        t.open_output  = 0;
+                    }
                 }
                 m.s.cache_last_at = m.now;
                 AGT_LOG(Perf, Debug, "turn.cache",
@@ -2086,6 +2154,8 @@ Cmd stream_update(Model& m, msg::StreamMsg sm) {
                 }
             }
             if (e.output_tokens) m.s.tokens_out = e.output_tokens;
+            if (e.output_tokens && m.s.smart_turn.open)
+                m.s.smart_turn.open_output = e.output_tokens;
             // Reasoning-token breakdown (already inside output_tokens; kept
             // only for the status-bar display). Update whenever the wire
             // reports it so the last real turn's value stays visible.
@@ -2167,6 +2237,10 @@ Cmd stream_update(Model& m, msg::StreamMsg sm) {
             // The cache was last touched when this response ENDED; the idle
             // gap the next request is judged by starts here.
             m.s.cache_last_at = m.now;
+            if (!m.s.compacting)
+                m.s.note_warm(!m.s.smart_turn_model.empty() ? m.s.smart_turn_model.value
+                                                            : m.d.model_id.value,
+                              0, m.now);
             // A delegated agent's question still on screen when its turn
             // ends: the agent already moved on (the backend answered it
             // Cancelled), so the card is stale.

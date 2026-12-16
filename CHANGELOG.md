@@ -4,6 +4,28 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
 
 ## [Unreleased]
 
+### Added
+- **Smart Mode routes by what a turn costs, not only how hard it looks.**
+  Each model caches the conversation separately, and on a long thread the
+  cache is most of the bill: sending a "yes" from a warm 150k-token Opus
+  thread to Sonnet made Sonnet write all 150k into its cache, about 5x
+  what staying cost. Before a turn moves to a cheaper model, Smart Mode now
+  prices both sides at the models' published rates (models.dev): the turn
+  on the warm model, and the turn on the cheaper one plus catching the
+  warm model up after. It goes where it costs less, and never to a weaker
+  model than the rating asked for. The forecast learns from this
+  session's own turns. The routing card says what it chose and why
+  (`kept claude-opus-5-5: 150k cached · ≈$0.081 vs $0.41 on
+  claude-sonnet-5-5`), and [[Ctrl+S]] shows what this thread's turns
+  cost and saved against your main model. `xibe prompt` shows the model's
+  price and what the prompt costs cold and from the cache.
+
+### Fixed
+- A Smart Mode turn could change model between its own tool rounds (the
+  rating moved once the turn became "the previous one"), throwing away
+  the cache its first request had just written. A turn now keeps its
+  route to the end.
+
 ## [0.9.81] - 2026-12-16
 
 ### Added

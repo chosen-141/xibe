@@ -688,6 +688,7 @@ struct StreamState {
         cache_model.clear();
         cache_gap             = {};
         cache_last_at         = {};
+        forget_warm();
     }
     int context_max = 200000;
     // Self-calibrating correction for the local byte-based token estimate.
@@ -800,6 +801,88 @@ struct StreamState {
     std::optional<smart::ModelRole> smart_turn_role;
     // The effort label ("off", "high"...) this turn is sent with.
     std::string                     smart_turn_effort;
+
+    // ── Cache-aware routing (smart_cost.hpp) ──
+    //
+    // Which models hold this conversation in their prompt cache, how much
+    // of it, and when it was last touched. `cache_model` above only knows
+    // the LAST one, and after one turn on a cheaper model the router must
+    // still know whether the stronger model's cache survives the trip.
+    // Newest first; the four most recent models. Cleared with the cache
+    // verdict (new thread, compaction).
+    struct WarmPrefix {
+        std::string model;
+        int tokens = 0;
+        std::chrono::steady_clock::time_point at{};
+    };
+    std::array<WarmPrefix, 4> warm{};
+    void note_warm(std::string_view model, int tokens,
+                   std::chrono::steady_clock::time_point now) {
+        if (model.empty()) return;
+        auto it = std::find_if(warm.begin(), warm.end(),
+                               [&](const WarmPrefix& w) { return w.model == model; });
+        if (it == warm.end()) it = warm.end() - 1;   // evict the oldest
+        std::rotate(warm.begin(), it, it + 1);
+        warm.front().model = std::string{model};
+        if (tokens > 0) warm.front().tokens = tokens;
+        warm.front().at = now;
+    }
+    // Tokens of this conversation `model` still has cached at `now` (0 =
+    // cold: never used, too small to cache, or idle past the TTL).
+    [[nodiscard]] int warm_tokens(std::string_view model,
+                                  std::chrono::steady_clock::time_point now) const {
+        for (const auto& w : warm)
+            if (!model.empty() && w.model == model)
+                return (w.tokens >= kMinCacheablePrefix && now - w.at < kPrefixCacheTtl)
+                     ? w.tokens : 0;
+        return 0;
+    }
+    [[nodiscard]] std::chrono::seconds warm_age(std::string_view model,
+                                                std::chrono::steady_clock::time_point now) const {
+        for (const auto& w : warm)
+            if (!model.empty() && w.model == model)
+                return std::chrono::duration_cast<std::chrono::seconds>(now - w.at);
+        return kPrefixCacheTtl;
+    }
+    void forget_warm() noexcept { warm = {}; }
+
+    // What a turn at each tier tends to look like in THIS session (index =
+    // Complexity), learned as each turn settles. `turns` = 0 means no
+    // history yet and the defaults apply.
+    struct ShapeEma {
+        double requests = 0, growth = 0, output = 0, secs = 0;
+        int turns = 0;
+    };
+    std::array<ShapeEma, 4> smart_shape{};
+
+    // The user turn in flight, from its first request to its last. Its route
+    // is decided ONCE, when it starts: every tool round of the turn reuses
+    // it, because switching model mid-turn throws away the cache the turn
+    // just paid to write. Its usage is summed request by request so the
+    // turn can be priced exactly when it ends.
+    struct SmartTurn {
+        std::string user_msg;          // Message::id of the prompt it answers
+        std::string model;             // what it runs on
+        Effort      effort = Effort::None;
+        smart::ModelRole role = smart::ModelRole::Strategic;
+        smart::Complexity tier = smart::Complexity::Standard;
+        std::string note;              // the cost reason, for the card
+        std::string baseline;          // your main model, priced for the saving
+        int  baseline_warm = 0;        // what it had cached when the turn began
+        int  requests = 0;
+        int  first_prompt = 0, last_prompt = 0;
+        long long input = 0, cache_read = 0, cache_write = 0, output = 0;
+        long long open_output = 0;     // the request in flight's latest count
+        bool open = false;             // a request's usage is being summed
+        bool settled = false;
+        std::chrono::steady_clock::time_point started{};
+    };
+    SmartTurn smart_turn;
+    // Session totals at published prices: what turns cost, and what they
+    // would have cost on your main model with its cache as it was.
+    double smart_spent_usd = 0.0;
+    double smart_saved_usd = 0.0;
+    int    smart_priced_turns = 0;
     // Which summary shape the in-flight compaction is producing. Set at
     // CompactContext / fork kickoff, read by the wire builder to choose the
     // summarisation prompt. Defaults to Recoverable (the original behaviour).

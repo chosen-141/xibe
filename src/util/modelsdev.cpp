@@ -48,6 +48,26 @@ std::uint8_t bit_of(std::string_view v) {
     return 0;
 }
 
+// A number of any JSON spelling (models.dev writes `5` and `0.5` alike);
+// `fallback` when absent, negative or not a number.
+double price_field(simdjson::dom::element o, std::string_view key, double fallback) {
+    simdjson::dom::element v;
+    if (o[key].get(v)) return fallback;
+    double d = 0.0;
+    if (std::int64_t i = 0; !v.get_int64().get(i)) d = static_cast<double>(i);
+    else if (std::uint64_t u = 0; !v.get_uint64().get(u)) d = static_cast<double>(u);
+    else if (v.get_double().get(d)) return fallback;
+    return (d >= 0.0 && d < 1e6) ? d : fallback;
+}
+xibe::TokenPrice read_token_price(simdjson::dom::element o) {
+    xibe::TokenPrice p;
+    p.input       = price_field(o, "input", 0.0);
+    p.output      = price_field(o, "output", 0.0);
+    p.cache_read  = price_field(o, "cache_read", -1.0);
+    p.cache_write = price_field(o, "cache_write", -1.0);
+    return p;
+}
+
 // Register one model's declaration.
 //
 // KEYING IS THE WHOLE GAME here. models.dev model keys are only SOMETIMES
@@ -157,11 +177,34 @@ void register_model(CatalogBatch& out,
         if (v > 0 && v <= std::numeric_limits<int>::max())
             dev_out = static_cast<int>(v);
     }
+    // Prices, from `cost` (USD per million tokens). A long-context tier
+    // (`tiers[].tier.type == "context"`) keeps the smallest threshold: the
+    // one a growing conversation crosses first.
+    std::optional<xibe::ModelPrice> dev_price;
+    if (simdjson::dom::element c; !m["cost"].get(c)) {
+        xibe::ModelPrice p;
+        p.base = read_token_price(c);
+        if (simdjson::dom::array tiers; !c["tiers"].get_array().get(tiers)) {
+            for (const simdjson::dom::element t : tiers) {
+                std::string_view type;
+                std::int64_t size = 0;
+                if (t["tier"]["type"].get_string().get(type) || type != "context") continue;
+                if (t["tier"]["size"].get_int64().get(size) || size <= 0
+                    || size > std::numeric_limits<int>::max()) continue;
+                if (p.tier_from == 0 || size < p.tier_from) {
+                    p.tier_from = static_cast<int>(size);
+                    p.tier = read_token_price(t);
+                }
+            }
+        }
+        if (p.base.input > 0.0 || p.base.output > 0.0) dev_price = p;
+    }
 
     out.set_reasoning(scope + "/" + mid, reasons);
     out.set_reasoning_off(scope + "/" + mid, off);
     if (dev_ctx > 0) out.set_context_window(scope + "/" + mid, dev_ctx);
     if (dev_out > 0) out.set_max_output(scope + "/" + mid, dev_out);
+    if (dev_price) out.set_price(scope + "/" + mid, *dev_price);
     if (set >= 0)
         out.set_effort_set(scope + "/" + mid, static_cast<std::uint8_t>(set));
     // CUSTOM-HOST seam: index the declaration under the entry's api ORIGIN
@@ -177,6 +220,7 @@ void register_model(CatalogBatch& out,
         out.set_reasoning_off(scope + "/" + tail, off);
         if (dev_ctx > 0) out.set_context_window(scope + "/" + tail, dev_ctx);
         if (dev_out > 0) out.set_max_output(scope + "/" + tail, dev_out);
+        if (dev_price) out.set_price(scope + "/" + tail, *dev_price);
         if (set >= 0)
             out.set_effort_set(scope + "/" + tail, static_cast<std::uint8_t>(set));
     }
@@ -188,6 +232,7 @@ void register_model(CatalogBatch& out,
         out.merge_reasoning_off(tail, off);
         if (dev_ctx > 0) out.merge_context_window(tail, dev_ctx);
         if (dev_out > 0) out.merge_max_output(tail, dev_out);
+        if (dev_price) out.merge_price(tail, *dev_price);
         if (set >= 0)
             out.merge_effort_set(tail, static_cast<std::uint8_t>(set));
     }

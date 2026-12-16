@@ -7,6 +7,7 @@
 #include "xibe/runtime/panel/smart_form.hpp"
 
 #include "xibe/runtime/settings_registry.hpp"   // row ranges
+#include "xibe/domain/smart_cost.hpp"           // format_usd
 
 namespace xibe::smart_form {
 
@@ -31,9 +32,15 @@ form::Form build_form(const Inputs& in) {
     // fresh and emits its own header.
     bool first = true;
     auto last_group = settings::registry::Group::Sources;
-    b.subtitle(in.enabled
-        ? "routing each turn to the cheapest model that can do it"
-        : "every turn goes to the main model");
+    b.subtitle(!in.enabled
+        ? std::string{"every turn goes to the main model"}
+        : in.priced_turns == 0
+        ? std::string{"routing each turn to the cheapest model that can do it"}
+        : "this thread: \xe2\x89\x88" + smart::format_usd(in.spent_usd) + " spent, "
+          + (in.saved_usd >= 0.0
+                 ? "\xe2\x89\x88" + smart::format_usd(in.saved_usd) + " saved"
+                 : "\xe2\x89\x88" + smart::format_usd(-in.saved_usd) + " more")
+          + " vs the main model");
 
     b.toggle(kFieldEnabled, "Smart Mode", in.enabled,
              "route by role instead of sending everything to one model");

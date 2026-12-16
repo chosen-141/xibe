@@ -58,6 +58,12 @@ struct Inputs {
     SlotView implementation;
     SlotView utility;
 
+    // This thread so far, at published prices (cache-aware routing): what its
+    // routed turns cost, and what they would have cost on the main model.
+    double   spent_usd = 0.0;
+    double   saved_usd = 0.0;
+    int      priced_turns = 0;
+
     // The persisted config the advanced rows are projected from. The registry
     // reads the VALUE, the range, the label, the help and the env-override
     // state out of this — which is why the three ints and three lock strings

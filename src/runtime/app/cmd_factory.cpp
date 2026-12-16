@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <chrono>
 #include <filesystem>
 #include <optional>
@@ -20,6 +21,7 @@
 #include "xibe/tool/bg_jobs.hpp"   // background_jobs_sub
 #include "xibe/tool/agent_jobs.hpp"   // agents_sub, the Agents panel's actions
 #include "xibe/domain/catalog.hpp"
+#include "xibe/domain/smart_cost.hpp"   // cache-aware routing
 #include "xibe/runtime/app/deps.hpp"
 #include "xibe/runtime/app/update/internal.hpp"
 #include "xibe/domain/retrieved_context.hpp"
@@ -667,6 +669,105 @@ int estimate_wire_tokens(const Thread& t) {
     return tokens_from(bytes, images);
 }
 
+namespace {
+
+// What a turn at `tier` tends to look like in this session: the defaults,
+// blended toward what the session's own turns did as they accumulate.
+smart::TurnShape turn_shape(const Model& m, smart::Complexity tier) {
+    const smart::TurnShape d = smart::default_shape(tier);
+    const auto& e = m.s.smart_shape[static_cast<std::size_t>(tier)];
+    if (e.turns == 0) return d;
+    const double w = std::min(1.0, e.turns / 3.0);   // three turns earn full trust
+    auto mix = [w](double learned, int def) {
+        return static_cast<int>(std::lround(w * learned + (1.0 - w) * def));
+    };
+    return {std::max(1, mix(e.requests, d.requests)), mix(e.growth, d.growth),
+            mix(e.output, d.output), mix(e.secs, d.secs)};
+}
+
+std::string k_tokens(int n) {
+    if (n >= 1000) return std::to_string((n + 500) / 1000) + "k";
+    return std::to_string(n);
+}
+
+// Smart Mode's cache-aware step. The classifier picked a role by how hard
+// the prompt LOOKS; this prices it. A model's prompt cache is its own, so
+// moving a turn to a cheaper model writes the whole conversation into that
+// model's cache, and the model it left has to catch up when the next turn
+// comes back. When a STRONGER model holds the conversation warm and
+// staying there costs no more, the turn stays: quality only ever goes up
+// for cost, never down. Needs published prices for both; without them the
+// classifier's pick stands, unpriced.
+void price_the_route(const Model& m, TurnRouting& r, const smart::RoleProfile& picked,
+                     std::size_t prompt_bytes, int prompt_images) {
+    using smart::ModelRole;
+    const std::string provider = detail::active_provider_id(m);
+    auto price_of = [&](const std::string& model) {
+        return catalog_price_for(model, provider);
+    };
+    auto profile = [&](ModelRole role) {
+        return smart::resolve_role(role, m.d.model_id.value, m.d.effort,
+                                   m.d.available_models, m.d.smart, provider);
+    };
+    const smart::RoleProfile main = profile(ModelRole::Strategic);
+    r.baseline      = main.model;
+    r.baseline_warm = m.s.warm_tokens(main.model, m.now);
+    if (r.role == ModelRole::Strategic || picked.cross_provider() || r.model.empty()) return;
+    const auto picked_price = price_of(r.model);
+    if (!picked_price) return;
+
+    const int prompt = std::max(0, m.s.tokens_in) + tokens_from(prompt_bytes, prompt_images);
+    const smart::TurnShape shape = turn_shape(m, r.cx.tier);
+    const smart::RouteOption go{r.model, *picked_price, m.s.warm_tokens(r.model, m.now)};
+
+    // The stronger model with the most of this conversation cached.
+    std::optional<std::pair<smart::RoleProfile, ModelRole>> warm;
+    int warm_tokens = 0;
+    for (const ModelRole role : {ModelRole::Strategic, ModelRole::Implementation}) {
+        if (static_cast<int>(role) >= static_cast<int>(r.role)) continue;  // not stronger
+        smart::RoleProfile p = profile(role);
+        if (p.model.empty() || p.cross_provider() || p.model == r.model) continue;
+        const int w = m.s.warm_tokens(p.model, m.now);
+        if (w > warm_tokens) { warm_tokens = w; warm = std::pair{std::move(p), role}; }
+    }
+    if (!warm) {
+        // Nothing warm to abandon: the pick only has to beat your main model.
+        if (main.model.empty() || main.model == r.model) return;
+        if (const auto mp = price_of(main.model)) {
+            const double here  = smart::turn_cost(*picked_price, shape, prompt, go.warm);
+            const double there = smart::turn_cost(*mp, shape, prompt, r.baseline_warm);
+            if (there > here)
+                r.cost_note = "\xe2\x89\x88" + smart::format_usd(here) + " vs "
+                            + smart::format_usd(there) + " on " + main.model;
+        }
+        return;
+    }
+    const auto& [stay_prof, stay_role] = *warm;
+    const auto stay_price = price_of(stay_prof.model);
+    if (!stay_price) return;
+    const smart::RouteOption stay{stay_prof.model, *stay_price, warm_tokens};
+    smart::ReturnTrip back;
+    back.expires = m.s.warm_age(stay.model, m.now) + std::chrono::seconds{shape.secs}
+                   >= m.s.kPrefixCacheTtl;
+    const smart::RouteCost c = smart::price_route(stay, go, shape, prompt, back);
+    if (c.stay_wins()) {
+        r.kept_warm = true;
+        r.model = stay.model;
+        r.role  = stay_role;
+        r.base  = stay_prof.effort;
+        r.effort = smart::effort_for_score(stay_prof.effort, r.cx, resolved_caps(stay.model),
+                                           m.s.smart_effort_bias, m.d.smart.deep_margin);
+        r.cost_note = "kept " + stay.model + ": " + k_tokens(warm_tokens) + " cached \xc2\xb7 \xe2\x89\x88"
+                    + smart::format_usd(c.stay) + " vs " + smart::format_usd(c.go)
+                    + " on " + go.model;
+    } else {
+        r.cost_note = "\xe2\x89\x88" + smart::format_usd(c.go) + " vs "
+                    + smart::format_usd(c.stay) + " on " + stay.model;
+    }
+}
+
+} // namespace
+
 TurnRouting resolve_turn_routing(const Model& m) {
     TurnRouting r;
     r.orchestrate = m.d.smart.orchestration();
@@ -683,6 +784,7 @@ TurnRouting resolve_turn_routing(const Model& m) {
     // read later — it covers everything that lands between submit and a
     // deferred launch.
     std::string_view newest_user;
+    std::string_view newest_id;
     std::size_t nu_attach_bytes = 0;
     int         nu_images = 0;
     for (auto it = m.d.current.messages.rbegin();
@@ -690,6 +792,7 @@ TurnRouting resolve_turn_routing(const Model& m) {
         if (it->role == Role::User && !it->is_proactive_context()
             && !it->smart_routing && !it->fork_note) {
             newest_user = it->text;
+            newest_id = it->id.value;
             for (const auto& a : it->attachments) nu_attach_bytes += a.body.bytes().size();
             nu_images = static_cast<int>(it->images.size());
             break;
@@ -741,6 +844,24 @@ TurnRouting resolve_turn_routing(const Model& m) {
     r.effort = smart::effort_for_score(prof.effort, r.cx, caps,
                                        m.s.smart_effort_bias,
                                        m.d.smart.deep_margin);
+    r.user_msg = std::string{newest_id};
+
+    // A turn already under way keeps the route it started on. Each tool
+    // round re-runs this, and a route that moved mid-turn (the tier can
+    // drift once this turn becomes the "previous" one) would abandon the
+    // cache the turn's first request just paid to write.
+    if (const auto& t = m.s.smart_turn;
+        !r.user_msg.empty() && t.user_msg == r.user_msg && !t.model.empty()) {
+        r.model     = t.model;
+        r.effort    = t.effort;
+        r.role      = t.role;
+        r.cx.tier   = t.tier;
+        r.cost_note = t.note;
+        r.baseline  = t.baseline;
+        r.baseline_warm = t.baseline_warm;
+        return r;
+    }
+    price_the_route(m, r, prof, newest_user.size() + nu_attach_bytes, nu_images);
     return r;
 }
 
@@ -790,6 +911,11 @@ std::optional<Message> build_smart_routing_card(const Model& m) {
         if (!note.empty()) note += " \xc2\xb7 ";
         note += "session ";
         note += (bias > 0 ? "+" : "-") + std::to_string(std::abs(bias));
+    }
+    // What the route costs, and against what (cache-aware routing).
+    if (!r.cost_note.empty()) {
+        if (!note.empty()) note += " \xc2\xb7 ";
+        note += r.cost_note;
     }
 
     Message card;
@@ -1133,6 +1259,26 @@ Cmd launch_stream(Model& m) {
     }
     m.s.smart_turn_effort = compacting ? std::string{}
                                        : std::string{effort_label(turn_profile.effort)};
+
+    // The first request of a user turn fixes its route for the rest of the
+    // turn and starts the tally it is priced by when it ends.
+    if (!compacting && orchestrate && !routing.user_msg.empty()
+        && m.s.smart_turn.user_msg != routing.user_msg) {
+        auto& t = m.s.smart_turn;
+        t = {};
+        t.user_msg      = routing.user_msg;
+        t.model         = turn_profile.model;
+        t.effort        = routing.effort;
+        t.role          = routing.role;
+        t.tier          = routing.cx.tier;
+        t.note          = routing.cost_note;
+        t.baseline      = routing.baseline;
+        t.baseline_warm = routing.baseline_warm;
+        t.started       = m.now;
+        if (!routing.cost_note.empty())
+            AGT_LOG(Smart, Debug, "route.cost", "model={} kept_warm={} {}",
+                    t.model, routing.kept_warm ? 1 : 0, routing.cost_note);
+    }
 
     // Smart-channel telemetry. The `smart` log channel existed but NOTHING
     // wrote to it, so the only routing evidence in a debug file was whatever

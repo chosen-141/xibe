@@ -17,6 +17,8 @@
 #include <maya/widget/xibe/report.hpp>
 
 #include "xibe/domain/catalog.hpp"
+#include "xibe/domain/smart_cost.hpp"        // read/write price, format_usd
+#include "xibe/util/modelsdev.hpp"          // load_cached
 #include "xibe/io/persistence.hpp"
 #include "xibe/mcp/client.hpp"
 #include "xibe/prefill/budget.hpp"          // tokens_of_bytes
@@ -224,6 +226,19 @@ void print_text(const Report& r, bool full) {
     rows.push_back(rep::blank());
     rows.push_back(rep::entry("skills catalog", cost(r.skills_bytes) + " (inside the system prompt)", kGutter));
     rows.push_back(rep::entry("total before your message", cost(r.prompt_bytes()), kGutter));
+    // What that prompt costs at the model's published price: written into
+    // the cache on a cold request, read back from it on a warm one.
+    if (const auto p = catalog_price_for(r.model, r.provider)) {
+        const int tokens = static_cast<int>(tok(r.prompt_bytes()));
+        const auto& t = p->at(tokens);
+        char buf[160];
+        std::snprintf(buf, sizeof buf, "$%.2f in, $%.2f out, cache $%.2f read / $%.2f write (per 1M)",
+                      t.input, t.output, smart::read_price(t), smart::write_price(t));
+        rows.push_back(rep::entry("price (models.dev)", buf, kGutter));
+        rows.push_back(rep::entry("this prompt costs",
+            "\xe2\x89\x88" + smart::format_usd(tokens * smart::write_price(t) / 1e6) + " cold, \xe2\x89\x88"
+            + smart::format_usd(tokens * smart::read_price(t) / 1e6) + " from the cache", kGutter));
+    }
     rows.push_back(rep::blank());
     rows.push_back(rep::words("change it in Settings \xe2\x86\x92 Prefill: prompt sections, the tool "
                               "profile, and each tool up front, on demand or off "
@@ -261,6 +276,9 @@ void print_json(const Report& r, bool full) {
 } // namespace
 
 int run(Io io, const Options& opt) {
+    // Context windows and prices come from the models.dev snapshot; read it
+    // from disk (no network) so this report has them.
+    modelsdev::load_cached();
     const auto sa = tools::subagent::current();
     const std::string model = sa.installed ? sa.model : std::string{};
     std::size_t window = 0;

@@ -51,6 +51,7 @@ set(XIBE_IO_SOURCES
     src/util/update.cpp
     src/util/modelsdev.cpp
     src/domain/complexity.cpp
+    src/domain/smart_cost.cpp
     src/domain/sandbox_provenance.cpp
     src/domain/prefill_config.cpp
     src/domain/retrieved_context.cpp
