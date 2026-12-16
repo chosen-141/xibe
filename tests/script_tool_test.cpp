@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <fcntl.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <cstdio>
@@ -172,8 +173,9 @@ TEST_CASE("script: run_child accepts one connection on a listening bridge") {
     char tmpl[] = "/tmp/xibe-bridge-test-XXXXXX";
     REQUIRE(::mkdtemp(tmpl) != nullptr);
     const std::string path = std::string{tmpl} + "/tool.sock";
-    const int lfd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    const int lfd = ::socket(AF_UNIX, SOCK_STREAM, 0);   // darwin has no SOCK_CLOEXEC
     REQUIRE(lfd >= 0);
+    ::fcntl(lfd, F_SETFD, FD_CLOEXEC);
     sockaddr_un a{};
     a.sun_family = AF_UNIX;
     std::snprintf(a.sun_path, sizeof a.sun_path, "%s", path.c_str());
