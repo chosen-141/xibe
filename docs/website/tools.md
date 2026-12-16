@@ -19,7 +19,8 @@ This page lists every tool the model can call. Each tool has its own display. Di
 | `move` | Write | Move or rename a file or folder without a shell. |
 | `remove` | Write | Delete a file or folder. Folders need an explicit `recursive` flag. A path that is already gone counts as done. |
 | `shell` | Shell | Run a shell command in the sandbox. Shows the exit code and output. A `cd` carries over to the next call (inside the workspace only). If the command is still running when `timeout` (max 600 s) fires, it keeps running as a background session you can `process_poll` instead of being killed; `on_timeout:"kill"` restores the old behaviour. Children get a non-interactive environment (no pager, colour or git prompt), and the output says when a command looks stuck on a prompt or when a pipe into `tail`/`head` hid its output. |
-| `process_start` / `process_poll` / `process_stop` | Shell | Start, check and stop a long-running background process (dev server, watcher) without blocking the turn. Output shows the tail, with exit codes and test or compiler summaries pulled out. Every session also writes its complete output to a private log file (`log: <path>`, capped at 64 MiB), so nothing is lost when the on-screen tail scrolls. |
+| `process_start` / `process_poll` / `process_stop` | Shell | Start, check and stop a long-running background process (dev server, watcher) without blocking the turn. Output shows the tail, with exit codes and test or compiler summaries pulled out. Every session also writes its complete output to a private log file (`log: <path>`, capped at 64 MiB), so nothing is lost when the on-screen tail scrolls. When a job exits, the agent is told its exit code and last output, so it doesn't need to poll; what happens when you're idle is the **Background jobs** setting (`background_notify`, see [Configuration](/docs/configuration)). |
+| `script` | Shell | Run a short Python program that calls xibe's read-only tools as functions (`tools.grep(...)`, `tools.read(...)`) and returns only what it prints, so a search-then-read-then-count chain is one step instead of several. Runs in the same sandbox as `shell`. Needs `python3`. |
 | `grep` | Read | Regex search across files, shown as a table per file. Uses ripgrep when installed. Skips generated trees (`build*`, `_deps`, `node_modules`, `vendor`, `.git`, …). Smart case: an all-lowercase pattern ignores case, an uppercase letter makes it exact (`case_sensitive` overrides). `word=true` matches whole words only. `context:"block"` returns the whole enclosing function. |
 | `glob` | Read | Find files by glob pattern. |
 | `list_dir` | Read | List a folder with type, size and name. |
@@ -27,7 +28,7 @@ This page lists every tool the model can call. Each tool has its own display. Di
 | `extract` | Read | Pull the matched values of a pattern out of files (like `rg -o`). |
 | `aggregate` | Read | Count or group a pattern's matches by file, match or capture group. |
 | `json_query` | Read | Run a jq program over a JSON file: paths, `select`/`map`, `..`, `//`, `reduce`, regex, `@csv` and the rest, with about 110 builtins. Checked query by query against jq 1.8 (no `def`, dates or `$ENV`). Key order is kept, step and size budgets stop runaway queries, and an all-`null` result points out the likely typo'd key. |
-| `outline` | Read | Show a file's definitions as a tree, without bodies. |
+| `outline` | Read | Show a file's definitions as a tree, without bodies, each with its line range (`L93-210: Plan make_plan(...`), ready for a ranged `read`. Signatures that span several lines are found; `if`/`for` blocks and local variables are not listed. |
 | `repo_map` | Read | A size-limited, PageRank-ranked map of the codebase: top files with their definitions. `focus` re-centres it. Stops at nested repos and never leaves the workspace. Call it first in a large or unfamiliar repo. |
 | `find_definition` | Read | Find where a symbol is defined. For uses, use `grep` with `word=true`. |
 | `search_structural` | Read | Search by code shape, not text. Never matches inside comments or strings. `$X` matches one node (an atom or a balanced `(…)`/`[…]`/`{…}` group); `$$$X` matches many. Examples: `foo($$$)`, `if ($$$C) return $X;`, `catch ($$$) {}`, `$X = $X`. No tree-sitter needed. |
@@ -57,13 +58,13 @@ This page lists every tool the model can call. Each tool has its own display. Di
 
 ## Tool profiles: what rides every request
 
-Every tool's description and schema is sent with every request. The full built-in set costs about 14,000 tokens before the model reads a word, and small models pick tools worse the more they are offered ([RAG-MCP](https://arxiv.org/abs/2505.03275), [Less-is-More](https://arxiv.org/abs/2411.15399)). So by default xibe sends only the everyday tools and lets the model find the rest with `tool_search`:
+Every tool's description and schema is sent with every request. The full built-in set costs about 8,400 tokens before the model reads a word, and small models pick tools worse the more they are offered ([RAG-MCP](https://arxiv.org/abs/2505.03275), [Less-is-More](https://arxiv.org/abs/2411.15399)). So by default xibe sends only the everyday tools and lets the model find the rest with `tool_search`:
 
 | Profile | On the wire |
 |---|---|
 | **auto** (default) | core for capable models, lean for small and local ones |
-| **core** | 17 everyday tools with full schemas (`read`, `write`, `edit`, `apply_patch`, `shell`, `grep`, `glob`, `list_dir`, `outline`, `find_definition`, `search_code`, `repo_map`, `task`, `todo`, `web_fetch`, `web_search`, `skill`), plus `tool_search` for the rest of the built-ins (`git_*`, `extract`, `replace`, `test`, `process_*`, the memory tools, …). On Anthropic the rest ride as deferred tools and cost no prompt tokens |
-| **lean** | eight core tools with short schemas, plus `tool_search` for everything else (about 2,000 tokens) |
+| **core** | 17 everyday tools with full schemas (`read`, `write`, `edit`, `apply_patch`, `shell`, `grep`, `glob`, `list_dir`, `outline`, `find_definition`, `search_code`, `repo_map`, `task`, `todo`, `web_fetch`, `web_search`, `skill`), plus `tool_search` for the rest of the built-ins (`git_*`, `extract`, `replace`, `script`, `test`, `process_*`, the memory tools, …), about 3,600 tokens. On Anthropic the rest ride as deferred tools and cost no prompt tokens |
+| **lean** | eight core tools with short schemas, plus `tool_search` for everything else (about 1,100 tokens) |
 | **full** | every built-in tool, as listed above |
 
 **Auto** goes lean when the model runs on a server you run (llama.cpp, Ollama, vLLM, LM Studio on this machine or your LAN), when the model's id says it is 32B parameters or smaller, when xibe already knows it as weak at tool use, or when the context window is 64k or less; otherwise it is core. Plugin (MCP) tools load the same way under every profile but lean: what fits the budget, the rest on demand. Setting [MCP tool loading](/docs/plugins#how-tools-load) to **all** puts every built-in on the wire too.

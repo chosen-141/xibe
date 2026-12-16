@@ -14,7 +14,7 @@ Every key xibe understands. The first table has the keys you'll use most; the re
 |---|---|
 | [[Enter]] | Send the message (while a turn runs, it's queued) |
 | [[Shift+Enter]] | New line in the composer |
-| [[Esc]] | Cancel the current turn, reject a permission, or close a panel. It never quits |
+| [[Esc]] | Cancel the current turn, reject a permission, or close a panel. It never quits. A cancelled reply keeps what it had written, marked `[interrupted by user]` |
 | [[Ctrl+C]] | Quit (the only quit key) |
 | [[Ctrl+K]] | Command palette |
 | [[Ctrl+/]] | Model picker |

@@ -39,6 +39,7 @@ xibe --sandbox on                   # refuse to run bash without a sandbox
 | `xibe logout` | Delete saved credentials. |
 | `xibe status` | Show which auth source xibe will use. |
 | `xibe run [prompt]` | Run one prompt with tools and print only the answer. For scripts and CI. See [below](#xibe-run). |
+| `xibe prompt [--json] [--full]` | Show what one request would carry, without sending it: the system prompt by section, each tool's size and whether it is sent up front or on demand, and the total. No network. See [Tools](/docs/tools#tool-profiles-what-rides-every-request). |
 | `xibe airgap user@host` | Run the agent on a remote host through an SSH SOCKS tunnel. See [Air-gap flags](#air-gap-flags). |
 | `xibe acp` | Run headless as an [Agent Client Protocol](/docs/acp) agent for Zed (JSON-RPC over stdio). |
 | `xibe sessions` | List Codex and Claude Code sessions xibe can continue, newest first. `--dump N` shows how session `N` reads as an xibe thread. Open them with [[Ctrl+J]]. See [Coming from Codex or Claude Code](/docs/switching). |
@@ -61,7 +62,7 @@ xibe --sandbox on                   # refuse to run bash without a sandbox
 | `xibe config clean [--yes]` | List files that older versions left behind. `--yes` deletes them. |
 | `xibe rag-bench [dir]` | Benchmark [`search_docs` retrieval](/docs/retrieval#measuring-retrieval) on your own files: recall@k, MRR and nDCG per pipeline stage. Uses the auto-found docs folder unless you pass a directory. |
 | `xibe rag-eval <cases.json>` | Run a judged evaluation of `search_code` against your cases file. |
-| `xibe update [--check]` | Update xibe to the latest release. `--check` only reports whether an update exists. |
+| `xibe update [--check]` | Update xibe to the latest release. `--check` only reports whether an update exists. Builds from when it was called agentty update to xibe the same way; the `agentty` command keeps working. |
 | `xibe version`, `--version`, `-V` | Print `xibe <version>` and exit. |
 | `xibe help`, `--help`, `-h` | Print usage and exit. |
 

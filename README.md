@@ -141,7 +141,8 @@ learns your repo across sessions. Off is a strict no-op. [Smart Mode ↗](https:
 ### Scripts and CI
 `xibe run "fix the failing test"` runs one prompt with tools and prints the answer. `--json`,
 `--timeout`, `--events jsonl`, clear exit codes, and `--read-only --no-network` for untrusted
-code. [Docs ↗](https://xibe.ai/docs/cli/#xibe-run)
+code. `--print --output-format json|stream-json` speaks Claude Code's headless format, and
+`xibe prompt` shows what a request carries. [Docs ↗](https://xibe.ai/docs/cli/#xibe-run)
 
 </td>
 </tr>

@@ -158,7 +158,9 @@ detail (option ids, values, ambient config) is in
 - **Cancellation** — stop a turn and the in-flight stream tears down; `$/cancel_request` is honoured too. An open permission dialog or MCP form is withdrawn with `$/cancel_request`, so the editor can close it.
 - **Queued prompts** — a prompt sent while a turn is running waits for it and then runs, in order. Cancelling stops the running turn and everything queued behind it.
 - **Subagents as sessions** — each `task` run is kept as its own session (under `threads/subagents/`, same retention as threads). The task card points at it with `_meta.subagent_session_info`, so Zed can open the subagent's transcript nested under the card.
-- **Workspace sandbox** — file tools stay inside the session's `cwd`; `bash` runs in the same OS sandbox as the TUI.
+- **Workspace sandbox** — file tools stay inside the session's `cwd`; `bash` runs in the same OS sandbox as the TUI. The editor's `fs/read_text_file` and `fs/write_text_file` go through the same gate as xibe's own file tools: Masked paths stay hidden, Also readable/writable and the git hook switches apply, and a refused write returns an error.
+- **Background processes report back** — when a process started with `process_start` exits, its exit code and last output ride the session's next tool result, as in the TUI.
+- **Per-session file memory** — each session keeps its own record of which files it has already read, so one session's reads never stand in for another's.
 
 :::tip
 The ACP agent is the *same* engine as the TUI — same provider, same tools, same wire-message shaping, same permission policy — just driven over JSON-RPC on stdio instead of a terminal. Any other ACP client (not just Zed) works the same way.

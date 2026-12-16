@@ -68,9 +68,9 @@ A project agent's `model` and `effort` apply only once you have approved that fi
 
 ```json
 "subagents": {
-  "*":        { "model": "claude-sonnet-4-5" },
-  "explorer": { "model": "claude-haiku-4-5", "effort": "low" },
-  "reviewer": { "model": "claude-opus-4-5" }
+  "*":        { "model": "claude-sonnet-5-5" },
+  "explorer": { "model": "claude-haiku-5-5", "effort": "low" },
+  "reviewer": { "model": "claude-opus-5-5" }
 }
 ```
 
@@ -114,7 +114,7 @@ The first of these that applies wins (the same order Claude Code and Zed use):
 4. Settings → Subagents → **every subagent**;
 5. the automatic choice: read-only roles (`explorer`, `reviewer`) run **one tier below** your model, write roles keep your model. With [Smart Mode](/docs/smart-mode) subagent routing on, each role uses your pinned role slots instead (explorer → Utility, reviewer → Strategic, coder/tester/general → Implementation).
 
-A model that isn't available on your provider is an error that names the ones that are; xibe never quietly swaps in another.
+A model you named (in the call, the agent file or Settings) that isn't available on your provider is an error that names the ones that are; xibe never quietly swaps it. Only the automatic choice falls back: if your provider doesn't serve the cheaper model it picked, the subagent finishes on your model and its log says so.
 
 ## Related
 

@@ -10,7 +10,7 @@ This page lists the settings xibe reads: the settings file, environment variable
 
 ## Settings file
 
-Your settings live in `~/.xibe/settings.json` (under `$XIBE_HOME` if you set it). xibe writes it whenever you change something in the app, so the next launch picks up where you left off. Most of them are in [[Ctrl+K]] → [Settings](clip:settings), one searchable list. A ◉/○ row is on or off and a `‹ value ›` row steps through a few values: ←/→ change either in place. A greyed row says why it can't change (set by an environment variable, or unused in the current mode). The settings people change most, and where to change them:
+Your settings live in `~/.xibe/settings.json` (under `$XIBE_HOME` if you set it). xibe writes it whenever you change something in the app, so the next launch picks up where you left off. Most of them are in [[Ctrl+K]] → [Settings](clip:settings), one searchable list. A ◉/○ row is on or off and a `‹ value ›` row steps through a few values: ←/→ change either in place. A greyed row says why it can't change (set by an environment variable, or unused in the current mode). What the focused row does shows under it, dropdowns name their options in words with a hint each, and folder and file rows complete paths. The settings people change most, and where to change them:
 
 | Setting | Change it with |
 |---|---|
