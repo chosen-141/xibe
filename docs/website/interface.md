@@ -124,7 +124,7 @@ Text is shown [at a steady pace](clip:smooth-streaming), so a reply that arrives
 | Thread preview | [on](clip:thread-list) / [off](clip:thread-preview-off): the card above the [[Ctrl+J]] list showing the highlighted thread |
 | Codex & Claude sessions | on / off: list [those sessions](/docs/switching) in [[Ctrl+J]] |
 | Motion | [full](clip:smooth-streaming) / reduced / [off](clip:motion-off) |
-| Thinking animation | [thirty-seven styles](clip:thinking-tape) for the row above the composer ([below](#thinking-animation)) |
+| Thinking animation | [forty-seven styles](clip:thinking-tape) for the row above the composer ([below](#thinking-animation)) |
 | Scrollback | auto / tiny / small / big / full: how much history is redrawn on open and resize ([below](#scrollback)) |
 | Syntax highlighting | [on](clip:syntax-on) / [off](clip:syntax-off) |
 | Tool output | [collapsed](clip:tool-output-collapsed) / [preview](clip:tool-output-preview) / [full](clip:tool-output-full) |
@@ -160,15 +160,15 @@ While the model works and nothing has arrived yet, one row above the composer sa
 | [spinner](clip:thinking-spinner) | the braille spinner `⠋⠙⠹` |
 | [dots](clip:thinking-dots) | an ellipsis filling and emptying |
 | [aurora](clip:thinking-aurora) | the theme's colours drifting through the word |
-| [wave](clip:thinking-wave) | a sine of blocks `▁▂▃▅▇` rolling by |
+| [wave](clip:thinking-wave) | a sine of blocks `▁▂▃▅▇` rolling by, its crests running through the rainbow |
 | [trace](clip:thinking-trace) | a sine drawn in braille dots |
-| [bars](clip:thinking-bars) | an equalizer, each bar on its own beat |
+| [bars](clip:thinking-bars) | an equalizer, each bar on its own beat, green to amber to red as it peaks |
 | [ember](clip:thinking-ember) | low flames in the theme's warm colours |
 | [scanner](clip:thinking-scanner) | a light sweeping back and forth with a trail |
 | [flow](clip:thinking-flow) | an indeterminate progress bar |
-| [pulse](clip:thinking-pulse) | a heart monitor drawing its beat |
-| [comet](clip:thinking-comet) | a comet crossing the row, trailing dust |
-| [pong](clip:thinking-pong) | a ball bouncing between two walls |
+| [pulse](clip:thinking-pulse) | a heart monitor tracing a real heartbeat in braille, P wave to T wave |
+| [comet](clip:thinking-comet) | a comet crossing the row, trailing a spectrum of sparks |
+| [pong](clip:thinking-pong) | Pong in braille: two paddles, a ball and its trail, the net down the middle |
 | [ripple](clip:thinking-ripple) | rings spreading from the middle |
 | [stars](clip:thinking-stars) | a strip of night sky, twinkling |
 | [matrix](clip:thinking-matrix) | digital rain in the theme's green |
@@ -191,6 +191,16 @@ While the model works and nothing has arrived yet, one row above the composer sa
 | rocket | a rocket holding course through streaming stars, exhaust flickering |
 | pacman | Pac-Man chomping dots until the pellet turns the ghosts |
 | gravity | balls bouncing under gravity, trailing behind them |
+| blackhole | a black hole swallowing its glowing accretion disk |
+| inferno | the Doom fire, roaring up from the bottom of the row |
+| life | Conway's Game of Life, teeming in braille, reseeded when it settles |
+| snake | Snake playing itself, its body a gradient, growing with each apple |
+| lightning | a storm: bolts forking out of the clouds, the sky flashing |
+| nyan | a cat flying through space on a rainbow |
+| chaos | the Lorenz attractor tracing its butterfly |
+| tunnel | falling down a neon tunnel |
+| tetris | sideways Tetris, an AI placing pieces and clearing lines |
+| supernova | a star collapsing, then going supernova |
 | [quiet](clip:thinking-quiet) | nothing moves: a muted *thinking…* |
 
 Every style uses the current model's accent and your theme's colours, so it changes with both. Each stays one row: on a narrow terminal it drops its art first, then the elapsed time, and keeps the word. Each redraws only when its next frame is due, so an idle xibe still sleeps. **Motion** *off* stops them all. The setting is stored as `"activity"` under `"ui"` in `settings.json`; an unknown name falls back to random.

@@ -5,6 +5,16 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
 ## [Unreleased]
 
 ### Added
+- **Ten new thinking animations, and five redrawn.** New: `blackhole`,
+  `inferno` (the Doom fire), `life` (Conway's Game of Life), `snake`,
+  `lightning`, `nyan`, `chaos` (the Lorenz attractor), `tunnel`, `tetris`
+  (an AI playing it) and `supernova`. `pulse` now traces a real heartbeat,
+  `comet` and `pong` are drawn in braille with trails, `wave` crests run
+  through the rainbow and `bars` peak from green to red. `fireworks` bursts
+  at full braille resolution. Under the native theme, fades now sink into
+  your terminal's background instead of brightening toward its text; where
+  the terminal doesn't say what its colours are, they fall back to faint.
+  Pick one in Appearance → Thinking animation.
 - **Changing effort no longer throws away the prompt cache.** Anthropic
   writes the effort level into the prompt, so every time Smart Mode moved
   effort between turns the whole conversation was re-billed at the cache
