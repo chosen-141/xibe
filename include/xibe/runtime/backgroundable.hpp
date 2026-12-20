@@ -47,8 +47,11 @@ struct Backgroundable {
 [[nodiscard]] inline std::vector<Backgroundable> backgroundable(const Model& m) {
     std::vector<Backgroundable> out;
     if (!m.s.active() || m.ui.agent_view) return out;
+    // Walk back through the current turn (to the message that opened it):
+    // only its calls can still be running.
     const auto& msgs = m.d.current.messages;
-    for (std::size_t i = m.ui.frozen_through; i < msgs.size(); ++i)
+    for (std::size_t i = msgs.size(); i-- > 0;) {
+        if (msgs[i].opens_turn()) break;
         for (const auto& tc : msgs[i].tool_calls) {
             if (!can_background(tc)) continue;
             if (std::ranges::find(m.d.detaching, tc.id.value) != m.d.detaching.end()) continue;
@@ -57,6 +60,7 @@ struct Backgroundable {
                 ? r->executing_since : tc.started_at();
             out.push_back({&tc, tc.name.value == "task", since});
         }
+    }
     return out;
 }
 
