@@ -30,6 +30,7 @@ enum class Command : std::uint8_t {
     OpenThreads,
     OpenPlan,
     OpenAgents,
+    MoveToBackground,
     RunCodeBlock,
     InspectToolOutputs,
     ReadThinking,
@@ -92,6 +93,7 @@ inline constexpr std::array kCommands = std::array{
     CommandDef{Command::OpenThreads,   "Open threads",       "Browse saved conversations", "Ctrl+J", Category::Navigate},
     CommandDef{Command::OpenPlan,      "Open plan",          "View task progress", "Ctrl+T", Category::Navigate},
     CommandDef{Command::OpenAgents,    "Agents",             "Watch, message and stop background subagents", "Ctrl+D", Category::Navigate},
+    CommandDef{Command::MoveToBackground, "Move to background", "Stop waiting on the running command or subagent; it keeps going and reports back", "Ctrl+B", Category::Navigate},
     CommandDef{Command::InspectToolOutputs, "Inspect tool outputs", "Read tool outputs — the running tool is the live top row", "Ctrl+O", Category::Navigate},
     CommandDef{Command::ReadThinking,  "Read thinking",      "Read any thinking block in full, newest first", "Ctrl+U", Category::Navigate},
     CommandDef{Command::RunCodeBlock,  "Run code block",     "Run a fenced block from the last reply", "Ctrl+G", Category::Navigate},
@@ -154,6 +156,7 @@ inline constexpr std::array kCommands = std::array{
         case Command::OpenThreads:      return "/threads";
         case Command::OpenGeneralSettings: return "/settings";
         case Command::OpenLogin:        return "/login";
+        case Command::MoveToBackground: return "/background";
         case Command::Quit:             return "/quit";
         default:                        return "";
     }
@@ -168,6 +171,7 @@ struct PaletteContext {
     bool update_available   = true;
     bool has_pending_changes = true;   // gates Review / Accept-all / Reject-all
     bool has_code_block     = true;    // gates Run code block
+    bool can_background     = true;    // gates Move to background (#167)
 
     // The memo below keys on this, so equality is part of the type's contract
     // rather than something the cache re-derives field by field (and gets
@@ -190,6 +194,7 @@ struct PaletteContext {
         case Command::AcceptAll:
         case Command::RejectAll:     return ctx.has_pending_changes;
         case Command::RunCodeBlock:  return ctx.has_code_block;
+        case Command::MoveToBackground: return ctx.can_background;
         default:                     return true;
     }
 }

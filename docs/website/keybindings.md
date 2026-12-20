@@ -48,7 +48,7 @@ These work from the main screen.
 | [[Ctrl+L]] | Stats: tokens, cache, tools, latency for this thread |
 | [[Ctrl+Y]] | Redraw the screen (inside the composer [[Ctrl+Y]] is redo) |
 | [[Ctrl+E]] | Edit the prompt in `$XIBE_EDITOR` or `$EDITOR` |
-| [[Ctrl+B]] | Loop: send this message, then send it again after every finished turn until you press it again |
+| [[Ctrl+B]] | While a shell command or subagent holds up the turn: [move it to the background](#move-running-work-to-the-background) and send what you typed now. Otherwise, Loop: send this message, then send it again after every finished turn until you press it again |
 | [[S-Tab]] | Cycle permission profile (Write → Ask → Minimal) |
 | [[Ctrl+C]] | Quit |
 
@@ -130,6 +130,16 @@ While messages are waiting, the composer placeholder shows `alt+↵ steer in now
 :::note
 Windows Terminal uses [[Alt+Enter]] for full screen by default. To steer (or insert newlines with it), unbind it under Settings → Actions, or add `{ "command": "unbound", "keys": "alt+enter" }` to your `settings.json`.
 :::
+
+## Move running work to the background
+
+When the agent is waiting on a long shell command (a build, a test suite) or a subagent and you want to ask it something else, just type your question and press [[Ctrl+B]] (or press it on an empty composer). The work keeps running, but the turn stops waiting for it:
+
+- **A shell command** becomes a background session, the same one a command becomes when its `timeout` runs out. The agent gets the output so far, can check it with `process_poll`, and is told the exit code and last output when it ends.
+- **A subagent** moves to the background, the same as [[b]] in [[Ctrl+D]]. Its report arrives in the thread when it finishes.
+- **What you typed, and anything you queued, goes in right away**, so the agent answers you next and picks the background work up when it reports back.
+
+You don't need to remember the key. After a few seconds of waiting, the empty composer names what's running and for how long (`` `npm test` running 42s · ctrl+b to background it``), and while you type the footer reads `↵ queues · ctrl+b sends now`. It's also in the command palette ([[Ctrl+K]]) as **Move to background**, or type `/background`. A toast confirms the move. When nothing is running, [[Ctrl+B]] is Loop as before. A command started with `on_timeout:"kill"` runs in the foreground on purpose and can't be moved.
 
 ## Thread list ([[Ctrl+J]])
 

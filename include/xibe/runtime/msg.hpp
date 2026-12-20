@@ -177,6 +177,13 @@ struct ComposerQueuePopLast {};
 // Idle, it sends the queue now (the same as the turn-end drain).
 struct ComposerSteer {};
 
+// Move to background (#167): Ctrl+B while a shell command or attached
+// subagent holds up the main turn, the palette row, or /background. The
+// work keeps running; the turn stops waiting for it. Whatever the user
+// typed or queued goes in at once (a steer), since getting a word in is
+// why they pressed it.
+struct MoveToBackground {};
+
 // Word-wise cursor jumps (Ctrl+Left / Ctrl+Right). Word boundaries
 // are whitespace runs; chip placeholders count as a single word.
 struct ComposerCursorWordLeft {};
@@ -1670,7 +1677,7 @@ using ComposerMsg = std::variant<
     ComposerPaste, ImagePathSniffed, ClipboardQueryTimeout, ArmoredPasteStall, ClipboardDiagnosed,
     ClipboardRead,
     ComposerRecallQueued,
-    ComposerQueuePeekPrev, ComposerQueuePeekNext, ComposerQueuePopLast, ComposerSteer>;
+    ComposerQueuePeekPrev, ComposerQueuePeekNext, ComposerQueuePopLast, ComposerSteer, MoveToBackground>;
 
 using StreamMsg = std::variant<
     StreamStarted, StreamToolScope, StreamTextDelta, StreamTextBlockClosed,

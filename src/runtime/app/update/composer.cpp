@@ -34,6 +34,7 @@
 #include "xibe/workspace/files.hpp"
 #include "xibe/workspace/symbols.hpp"
 #include "xibe/runtime/view/helpers.hpp"
+#include "xibe/runtime/backgroundable.hpp"   // Ctrl+B: what can move (#167)
 
 namespace pn = xibe::ui::panel;
 
@@ -388,6 +389,64 @@ Cmd on_clipboard_read(Model& m, ClipboardRead& r) {
 
 using maya::overload;
 
+namespace {
+
+// Move to background (#167). One place for Ctrl+B, the palette row and
+// /background, so they can't disagree about what moves or what's said.
+Cmd move_to_background(Model& m) {
+    auto& c = m.ui.composer;
+    // Calls that already returned don't need remembering.
+    std::erase_if(m.d.detaching, [&](const std::string& id) {
+        for (std::size_t i = m.ui.frozen_through; i < m.d.current.messages.size(); ++i)
+            for (const auto& tc : m.d.current.messages[i].tool_calls)
+                if (tc.id.value == id) return !tc.is_running();
+        return true;
+    });
+    const auto bgs = ui::backgroundable(m);
+    if (bgs.empty())
+        return set_status_toast(m, m.d.detaching.empty()
+            ? std::string{"nothing is running that can move to the background"}
+            : std::string{"already moving to the background"});
+    std::vector<std::string> ids;
+    for (const auto& b : bgs) {
+        ids.push_back(b.call->id.value);
+        m.d.detaching.push_back(b.call->id.value);
+    }
+    // What you typed is what you wanted to say: it goes in with the
+    // result, before the agent's next step, rather than after the turn.
+    if (!c.text.empty() || !c.attachments.empty()) {
+        ComposerState::QueuedMessage q;
+        q.text        = std::exchange(c.text, {});
+        q.attachments = std::exchange(c.attachments, {});
+        c.cursor = 0;
+        c.undo_stack.clear();
+        c.redo_stack.clear();
+        c.browsing = ComposerState::Live{};
+        c.draft_save.reset();
+        c.queued.push_back(std::move(q));
+    }
+    const bool sending = !c.queued.empty();
+    for (auto& q : c.queued) q.steer = true;
+    std::string what;
+    if (bgs.size() == 1) {
+        const auto& b = bgs.front();
+        what = b.agent
+            ? ui::background_label(*b.call) + " moved to the background \xc2\xb7 "
+              "its report arrives in the thread"
+            : "`" + ui::background_label(*b.call) + "` moved to the background \xc2\xb7 "
+              "the agent hears when it ends";
+    } else {
+        what = std::to_string(bgs.size()) + " jobs moved to the background \xc2\xb7 "
+               "the agent hears when each ends";
+    }
+    if (sending) what += " \xc2\xb7 your message goes in now";
+    AGT_LOG(Ui, Info, "composer.background", "calls={} sending={}", ids.size(), sending ? 1 : 0);
+    return Cmd::batch(cmd::detach_calls(std::move(ids)),
+                      set_status_toast(m, std::move(what), std::chrono::seconds{5}));
+}
+
+} // namespace
+
 Cmd composer_update(Model& m, msg::ComposerMsg cm) {
     // Stamp the last-interaction clock on ANY composer message (keystroke,
     // edit, cursor move, paste, history walk). The idle blink-stop in the
@@ -605,6 +664,11 @@ Cmd composer_update(Model& m, msg::ComposerMsg cm) {
                              : std::string{"loop off"});
                 return toast;
             }
+            // A shell or subagent is holding up the turn (#167): ^B is
+            // "background" here, as it is in ^D, with or without text in the
+            // box (what you typed goes in with it). One key, one meaning
+            // while you wait; Loop is for when nothing is running.
+            if (!ui::backgroundable(m).empty()) return move_to_background(m);
             // Arming needs something to repeat. An empty composer would arm a
             // loop with no payload — make that unrepresentable rather than
             // silently no-op later.
@@ -1523,6 +1587,7 @@ Cmd composer_update(Model& m, msg::ComposerMsg cm) {
             }
             return Cmd::none();
         },
+        [&](MoveToBackground) -> Cmd { return move_to_background(m); },
         [&](ComposerSteer) -> Cmd {
             auto& q = m.ui.composer.queued;
             if (q.empty()) return Cmd::none();

@@ -260,6 +260,7 @@ void clear_composer(Model& m) {
         case A::Settings: return emit_msg(m, Msg{OpenSettingsList{settings::Category::General}});
         case A::Tools:    return emit_msg(m, Msg{OpenSettingsList{settings::Category::Plugins}});
         case A::Login:    return emit_msg(m, Msg{OpenLogin{}});
+        case A::Background: return emit_msg(m, Msg{MoveToBackground{}});
         case A::Quit:     return emit_msg(m, Msg{Quit{}});
         case A::Rename:
             if (args.empty()) {
@@ -698,6 +699,7 @@ Cmd submit_message(Model& m) {
     ctx.started       = now;
     ctx.last_event_at = now;
     m.s.phase         = phase::Streaming{std::move(ctx)};
+    m.d.detaching.clear();   // the last turn's Ctrl+B asks (#167)
     m.s.status.clear();
     m.s.status_until  = {};
     // A hook's continue:false ended the last run, not this one.

@@ -5,6 +5,7 @@
 
 #include "panels_prologue.hpp"
 #include "xibe/runtime/view/look.hpp"
+#include "xibe/runtime/backgroundable.hpp"   // gates Move to background
 #include <maya/widget/xibe/rows.hpp>
 
 namespace xibe::ui {
@@ -162,6 +163,7 @@ PaletteContext palette_context(const Model& m) {
         }
         return false;
     }();
+    ctx.can_background      = !ui::backgroundable(m).empty();
     return ctx;
 }
 

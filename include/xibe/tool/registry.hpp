@@ -170,6 +170,10 @@ struct CallContext {
     // The call is cancelled when any of these stops (Esc, a newer turn,
     // shutdown, the enclosing subagent run).
     std::vector<std::stop_token> cancel;
+    // The user stopped WAITING on this call (Ctrl+B, #167): a shell still
+    // running becomes a background session, an attached subagent a
+    // background one. Not a cancel -- the work goes on, the turn moves on.
+    std::stop_token background;
     // Skills whose bodies are already in the conversation the call serves.
     std::vector<std::string> active_skills;
     // What tool_search may return: the plan of the request that issued this

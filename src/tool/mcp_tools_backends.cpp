@@ -2557,6 +2557,10 @@ public:
                     if (!info->feed.empty()) ctx.emit(info->feed);
                 }
             }
+            // Ctrl+B on the main screen (#167): the same move as b in ^D.
+            if (!info->background && ctx.background.stop_requested()
+                && agent_jobs::move_to_background(cap, id))
+                continue;   // re-read: the branch below reports it
             // Background first: a run moved there is reported through the
             // inbox even if it ended a moment later (finish_and_get).
             if (info->background)

@@ -209,6 +209,7 @@ set(XIBE_TOOL_SOURCES
     src/tool/util/call_leak.cpp
     src/tool/subagent.cpp
     src/tool/agent_jobs.cpp
+    src/tool/detach.cpp
     src/tool/agent_resume.cpp
     src/tool/skills.cpp
     src/tool/skills_screen.cpp

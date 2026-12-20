@@ -15,6 +15,18 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
   and Smart Mode keeps the turn on the model it started with. A plain
   [[Enter]] still queues for the end of the turn, and with text in the
   box [[Alt+Enter]] is still a newline. (#166)
+- **[[Ctrl+B]] moves a long shell command or subagent to the background.**
+  When the agent is stuck waiting on a build, a test run or a subagent
+  and you want to ask it something else, type your question and press
+  [[Ctrl+B]]. The work keeps running. A shell command becomes a
+  background session the agent can `process_poll` and is told about when
+  it ends, and a subagent's report arrives in the thread. Your message
+  goes in at once, so the agent answers you next. xibe tells you this
+  where you're looking: after a few seconds the empty composer names
+  what's running and for how long, and while you type the footer reads
+  `↵ queues · ctrl+b sends now`. It's also **Move to background** in
+  [[Ctrl+K]] and `/background`. When nothing is running, [[Ctrl+B]] is
+  still Loop. (#167)
 
 ## [0.9.82] - 2026-12-20
 

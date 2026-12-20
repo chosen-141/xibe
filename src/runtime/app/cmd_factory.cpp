@@ -24,6 +24,7 @@
 #include "xibe/domain/smart_cost.hpp"   // cache-aware routing
 #include "xibe/runtime/app/deps.hpp"
 #include "xibe/runtime/app/update/internal.hpp"
+#include "xibe/tool/detach.hpp"
 #include "xibe/domain/retrieved_context.hpp"
 #include "xibe/io/http.hpp"
 #include "xibe/util/update.hpp"
@@ -2053,6 +2054,9 @@ Cmd run_tool(ToolCallId id, ToolName tool_name, nlohmann::json args,
             // stream's cancel) attaches a stop_callback instead of polling.
             ctx.cancel.push_back(stop);
             if (cancel) ctx.cancel.push_back(cancel->token());
+            // Ctrl+B (#167): the user may stop waiting on this call.
+            tools::detach::Scope detach{cap, id.value};
+            ctx.background = detach.token();
             try {
                 const std::string args_dump = args.dump();
 
@@ -4100,6 +4104,13 @@ Cmd agent_to_background(std::string id) {
                         std::string id) {
         (void)tools::agent_jobs::move_to_background(cap, id);
     }, std::move(id));
+}
+
+Cmd detach_calls(std::vector<std::string> ids) {
+    return Cmd::task([](const maya::unlocked& cap, maya::Sink<Msg>, std::stop_token,
+                        std::vector<std::string> ids) {
+        for (const auto& id : ids) (void)tools::detach::request(cap, id);
+    }, std::move(ids));
 }
 
 Cmd agent_resume(std::string id, std::string text) {

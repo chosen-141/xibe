@@ -453,6 +453,11 @@ struct Model {
         // ride a tool result: finalize_turn sends them once the turn ends.
         // Not persisted.
         std::vector<std::string>         pending_agent_reports;
+        // Running main-turn calls Ctrl+B asked to move to the background
+        // (#167), until they return. Keeps a second press from asking twice
+        // and the hint from offering what is already on its way. Cleared
+        // when the turn ends. Not persisted.
+        std::vector<std::string>         detaching;
         // Reports for a thread other than the open one (the agent was
         // started there), by thread id; delivered when it is opened again.
         // Not persisted: a background agent lives as long as the process.

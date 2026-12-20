@@ -31,6 +31,7 @@ enum class Action : std::uint8_t {
     Settings,
     Tools,      // open the Plugins pane: what's loaded, on demand, pinned (#98)
     Login,
+    Background, // stop waiting on the running shell / subagent (#167)
     Quit,
 };
 

@@ -390,6 +390,9 @@ struct LoopBreak {
 [[nodiscard]] Cmd agent_steer(std::string id, std::string text);
 [[nodiscard]] Cmd agent_stop(std::string id);
 [[nodiscard]] Cmd agent_to_background(std::string id);
+// Ctrl+B (#167): stop waiting on these running main-turn calls. Each moves
+// itself to the background if it can (tools/detach.hpp).
+[[nodiscard]] Cmd detach_calls(std::vector<std::string> ids);
 // Carry a finished run on with the user's message (AgentResumeFailed if not).
 [[nodiscard]] Cmd agent_resume(std::string id, std::string text);
 

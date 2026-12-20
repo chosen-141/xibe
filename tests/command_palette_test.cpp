@@ -26,6 +26,7 @@ static constexpr std::array kAll = {
     Command::RejectAll, Command::CycleProfile, Command::OpenModels,
     Command::SwapModel,
     Command::OpenProviders, Command::OpenThreads, Command::OpenPlan, Command::OpenAgents,
+    Command::MoveToBackground,
     Command::RunCodeBlock, Command::InspectToolOutputs, Command::ReadThinking,
     Command::CompactContext,
     Command::RewindCheckpoint, Command::ForkThread,

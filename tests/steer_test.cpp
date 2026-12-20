@@ -24,6 +24,7 @@
 #include "xibe/runtime/app/deps.hpp"
 #include "xibe/runtime/app/subscribe.hpp"
 #include "xibe/runtime/app/update.hpp"
+#include "xibe/runtime/backgroundable.hpp"
 #include "xibe/runtime/model.hpp"
 #include "xibe/runtime/msg.hpp"
 #include "xibe/store/store.hpp"
@@ -235,4 +236,92 @@ TEST_CASE("steer: idle, Alt+Enter sends the queue now") {
         if (msg.role == Role::User && msg.text == "left over") sent = true;
     CHECK(sent);
     CHECK(m.s.active());
+}
+
+// ── Ctrl+B: stop waiting on a running shell / subagent (#167) ──────────────
+
+namespace {
+Model running_call(const char* name, json args) {
+    Model m = running_tool();
+    auto& tc = m.d.current.messages[1].tool_calls.front();
+    tc.name = ToolName{name};
+    tc.args = std::move(args);
+    return m;
+}
+}  // namespace
+
+TEST_CASE("background: what Ctrl+B can move") {
+    CHECK(ui::backgroundable(running_call("shell", {{"command", "make"}})).size() == 1);
+    CHECK(ui::backgroundable(running_call("task", {{"prompt", "map it"}})).size() == 1);
+    // Foreground on purpose: no session to hand off to.
+    CHECK(ui::backgroundable(running_call("shell", {{"command", "make"},
+                                                   {"on_timeout", "kill"}})).empty());
+    // Already background, or a steer/stop: returns at once.
+    CHECK(ui::backgroundable(running_call("task", {{"prompt", "x"}, {"background", true}})).empty());
+    CHECK(ui::backgroundable(running_call("task", {{"session_id", "sa-1"}, {"prompt", "x"}})).empty());
+    // Not a waiting kind of tool.
+    CHECK(ui::backgroundable(running_call("read", {{"path", "a"}})).empty());
+    // Idle: nothing is held up.
+    Model idle = running_call("shell", {{"command", "make"}});
+    idle.s.phase = phase::Idle{};
+    CHECK(ui::backgroundable(idle).empty());
+}
+
+TEST_CASE("background: Ctrl+B moves the call and sends what's queued") {
+    install_stub_deps();
+    Model m = running_call("shell", {{"command", "npm test"}});
+    m.ui.composer.queued.push_back({"what does the parser return?", {}});
+    m = send(std::move(m), Msg{ComposerToggleLoop{}});
+
+    CHECK_FALSE(m.ui.composer.loop_armed);
+    REQUIRE(m.d.detaching.size() == 1);
+    CHECK(m.d.detaching.front() == "r1");
+    CHECK_MESSAGE(m.ui.composer.queued.front().steer, "the question goes in with the result");
+    CHECK(m.s.status.find("`npm test` moved to the background") != std::string::npos);
+    CHECK(m.s.status.find("your message goes in now") != std::string::npos);
+    // Asked once: the hint stops offering it, a second press doesn't re-ask.
+    CHECK(ui::backgroundable(m).empty());
+}
+
+TEST_CASE("background: what you typed goes in with it") {
+    install_stub_deps();
+    Model m = running_call("shell", {{"command", "npm test"}});
+    m.ui.composer.text = "while that runs, what does parse() return?";
+    m = send(std::move(m), Msg{ComposerToggleLoop{}});
+    CHECK_FALSE(m.ui.composer.loop_armed);
+    CHECK(m.ui.composer.text.empty());
+    REQUIRE(m.ui.composer.queued.size() == 1);
+    CHECK(m.ui.composer.queued.front().steer);
+    CHECK(m.ui.composer.queued.front().text == "while that runs, what does parse() return?");
+    CHECK(m.d.detaching.size() == 1);
+}
+
+TEST_CASE("background: the palette row does the same, and says so when there's nothing") {
+    install_stub_deps();
+    Model m = running_call("task", {{"prompt", "map the auth flow"},
+                                    {"display_description", "Map the auth flow"}});
+    m = send(std::move(m), Msg{MoveToBackground{}});
+    CHECK(m.d.detaching.size() == 1);
+    CHECK(m.s.status.find("Map the auth flow moved to the background") != std::string::npos);
+
+    Model idle;
+    idle = send(std::move(idle), Msg{MoveToBackground{}});
+    CHECK(idle.s.status.find("nothing is running") != std::string::npos);
+}
+
+TEST_CASE("background: with nothing running, Ctrl+B is still Loop") {
+    install_stub_deps();
+    Model m = running_call("read", {{"path", "a"}});
+    m.ui.composer.text = "run it again";
+    m = send(std::move(m), Msg{ComposerToggleLoop{}});
+    CHECK(m.d.detaching.empty());
+    CHECK(m.ui.composer.loop_armed);
+}
+
+TEST_CASE("background: nothing running, an empty box still explains Loop") {
+    install_stub_deps();
+    Model m;
+    m = send(std::move(m), Msg{ComposerToggleLoop{}});
+    CHECK(m.d.detaching.empty());
+    CHECK(m.s.status.find("loop") != std::string::npos);
 }

@@ -19,6 +19,7 @@
 #include <maya/widget/xibe/line.hpp>
 #include "xibe/runtime/view/look.hpp"
 #include "xibe/runtime/panel/agents.hpp"   // the ◆ agents chip
+#include "xibe/runtime/backgroundable.hpp" // the ctrl+b hint (#167)
 
 namespace xibe::ui {
 
@@ -282,6 +283,30 @@ maya::Composer::Config composer_config(const Model& m) {
     // now -- and, once steered, that they're on their way. Not while a
     // permission or question card is asking for an answer: that box speaks
     // for the card.
+    //
+    // A shell or subagent holding the turn up (#167) outranks that: Ctrl+B
+    // both frees the turn AND sends what's queued, so it is the one key
+    // worth naming. Only after a few seconds -- a quick command shouldn't
+    // make the box flicker -- and it names what is running and for how
+    // long, so the choice is made with the facts in view.
+    else if (const auto bgs = ui::backgroundable(m);
+             !bgs.empty()
+             && cfg.state != maya::Composer::State::AwaitingPermission
+             && !m.d.pending_question
+             && maya::anim_now() - bgs.front().since >= std::chrono::seconds{3}) {
+        const auto& b = bgs.front();
+        const auto elapsed = tools::agent_jobs::format_elapsed(maya::anim_now() - b.since);
+        const std::string who = bgs.size() > 1
+            ? std::to_string(bgs.size()) + " jobs running"
+            : b.agent ? ui::background_label(*b.call) + " working " + elapsed
+                      : "`" + ui::background_label(*b.call) + "` running " + elapsed;
+        const std::string it = bgs.size() > 1 ? "them" : "it";
+        cfg.placeholder_text = m.ui.composer.queued.empty()
+            ? who + " " + ui::mark::dot + " ctrl+b to background " + it + " " + ui::mark::dash
+              + " type to queue" + ui::mark::ellipsis
+            : who + " " + ui::mark::dot + " ctrl+b to background " + it
+              + " and send your message now" + ui::mark::ellipsis;
+    }
     else if (m.s.active() && !m.ui.composer.queued.empty()
              && cfg.state != maya::Composer::State::AwaitingPermission
              && !m.d.pending_question) {
@@ -381,8 +406,14 @@ maya::Composer::Config composer_config(const Model& m) {
     // carries the long form, which is where someone asking "what happened
     // to my message" is already looking.
     else if (m.s.active() && !m.ui.composer.text.empty() && !m.ui.agent_view) {
+        // A shell or subagent holds the turn up (#167): Enter would wait for
+        // it, ^B moves it aside and sends this now. Both, in as few words.
+        const bool can_bg = !m.d.pending_question && !ui::backgroundable(m).empty();
         cfg.status = model_badge_config(m, m.d.pending_question
                                                ? std::string{"  "} + ui::mark::enter + " answers the question"
+                                               : can_bg
+                                               ? std::string{"  "} + ui::mark::enter + " queues "
+                                                 + ui::mark::dot + " ctrl+b sends now"
                                                : std::string{"  "} + ui::mark::enter + " queues");
     }
     // Inside a subagent (#156) the slot says who you are talking to, and
