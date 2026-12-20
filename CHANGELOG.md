@@ -69,6 +69,25 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
   rating moved once the turn became "the previous one"), throwing away
   the cache its first request had just written. A turn now keeps its
   route to the end.
+- **Long sandboxed sessions no longer run out of file descriptors.** On
+  Linux every sandboxed command leaked one descriptor, so after a few
+  hundred commands each new one failed with `claybin: spawn failed:
+  socketpair (errno 24)` until xibe was restarted. Hooks run sandboxed
+  too, so a session with hooks hit it two or three times sooner. (#158)
+- **A filename Windows' code page can't spell no longer kills startup.**
+  One file in the workspace whose name held characters outside CP1252
+  made the sandbox's startup scan throw, and xibe exited printing only
+  its flight recorder. Paths now go through UTF-8 everywhere the sandbox
+  reads them, and a scan that fails is logged instead of fatal. (#161)
+- **[[Ctrl+E]] in the model picker forces reasoning on.** For a model
+  xibe can't place (a private gateway serving an id no catalog knows)
+  there is no effort row to walk, and the override that exists for
+  exactly that case had no key. (#162)
+- **`xibe status` shows every saved credential.** It only read the
+  legacy Anthropic credential, so a setup with API keys, custom hosts or
+  logins printed `Saved credentials: (none)`. It now lists the account
+  registry (labels per provider, the active one marked), the provider-key
+  vault (which hosts have a key, never the key) and Kimi's store. (#163)
 
 ## [0.9.81] - 2026-12-16
 
