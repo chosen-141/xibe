@@ -1511,9 +1511,12 @@ jobs:
             fi
           fi
           # msiinfo dumps the Property table; ProductCode is a GUID in braces.
-          PC=$(msiinfo export a.msi Property 2>/dev/null \
+          # Its output is CRLF: strip the \r, or it lands inside the quoted
+          # ProductCode and winget's manifest validation rejects the PR (it
+          # did for every submission 0.9.79..0.9.82).
+          PC=$(msiinfo export a.msi Property 2>/dev/null | tr -d '\r' \
                  | awk -F'\t' '$1=="ProductCode"{print $2}')
-          [ -n "$PC" ] || { echo "::error::could not read ProductCode from MSI"; exit 1; }
+          [[ "$PC" =~ ^\{[0-9A-Fa-f-]{36}\}$ ]] || { echo "::error::bad ProductCode from MSI: '$PC'"; exit 1; }
           echo "msi sha=$MSI_SHA productcode=$PC"
 
           # 2. Render the three templates. Keep the schema line (needed by
