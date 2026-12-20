@@ -4,6 +4,8 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
 
 ## [Unreleased]
 
+## [0.9.82] - 2026-12-20
+
 ### Added
 - **Ten new thinking animations, and five redrawn.** New: `blackhole`,
   `inferno` (the Doom fire), `life` (Conway's Game of Life), `snake`,
