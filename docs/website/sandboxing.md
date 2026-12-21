@@ -14,11 +14,12 @@ You don't have to configure anything. This page explains what the sandbox does a
 
 The default preset is `balanced`. Under it, a command:
 
-- **can read and write your project folder**, plus a private `/tmp`.
+- **can read and write your project folder**, plus a private `/tmp`. On Linux each command gets a fresh `/tmp` that nothing can be executed from, so a file left there is gone by the next command; keep build outputs and scripts you run in the project.
+- **keeps its own toolchain caches**: Go's build and module caches, pip, uv, npm, yarn, bun, cargo, Gradle and Maven write to a cache that belongs to the sandbox, so `go test` or `npm install` works and the second run is warm. See [toolchain caches](#toolchain-caches).
 - **can read your toolchains and system files**: `/usr`, `/bin`, `/lib`, `~/.cargo/bin`, `~/.rustup`, `~/.nvm`, `~/.pyenv` and similar, plus your git config.
 - **sees credentials as empty files**: `~/.ssh`, `~/.aws`, `.env` in your repo, and many more (full list [below](#what-the-command-can-reach)). The file opens but reads as empty. This is on purpose: a tool that gets "permission denied" often crashes, while one that reads an empty config usually carries on.
 - **inherits only the environment variables it needs**: `PATH`, `HOME`, locale, temp dirs and toolchain variables. A token you export in your shell (`GH_TOKEN`, a registry token) doesn't reach the command. See [environment variables](#environment-variables).
-- **reaches the internet through xibe's proxy**. The proxy refuses `localhost`, your local network, and cloud metadata addresses.
+- **reaches the internet through xibe's proxy**. The proxy refuses `localhost`, your local network, and cloud metadata addresses. On Linux a command has its own `localhost`: a server it starts (a test suite's live server, a dev server under Playwright) answers within that same command, and your machine's own services stay out of reach.
 - **can't write outside your project**. Those writes are refused.
 - **can't write files your editor or shell will later run** (git hooks, `.vscode/tasks.json`, `.envrc`). See [the escape a sandbox can't see](#the-escape-a-sandbox-cant-see).
 
@@ -177,6 +178,19 @@ The lists cover xibe's own file tools as well as commands: `read`, `grep`, `glob
 - **Masked** hides something *inside* a folder you granted ("this whole folder, except that one file")
 - **Allowed ports** appears when Network is `ports`, **Allowed hosts** when it is `full` or `ports`; under `none` neither is shown. Your lists are kept while a row is hidden.
 - **Allowed hosts** limits the network to named sites (see [above](#only-the-sites-you-name)); you can paste URLs
+
+## Toolchain caches
+
+Your own caches (`~/.cache/go-build`, `~/go/pkg/mod`, `~/.npm`, `~/.cargo`, `~/.gradle`, `~/.m2`) stay read-only to commands. A command that could write them could plant a build result that your next `go build` outside the sandbox would use.
+
+Commands get caches of their own instead, one per project, kept between commands and between runs:
+
+- Go (`GOCACHE`, `GOMODCACHE`), pip, uv, npm, yarn, bun, cargo (`CARGO_HOME`), Gradle (`GRADLE_USER_HOME`), Maven (`-Dmaven.repo.local` in `MAVEN_ARGS`), Selenium's drivers, and anything else that honours `XDG_CACHE_HOME`.
+- A project is its git `origin` when it has one, so a fresh clone of a repository you've worked on starts with a warm cache. Without one, it's the folder.
+- Go modules you already downloaded outside the sandbox are offered read-only through `GOPROXY`, and Go checks them against `go.sum` like any download. Playwright browsers you installed are readable too.
+- They live in `~/.cache/xibe/sandbox` (under `$XDG_CACHE_HOME` when set). The 16 most recently used projects are kept, and any unused for 30 days are removed.
+
+`XIBE_SANDBOX_CACHE_DIR` moves them; `XIBE_SANDBOX_CACHE_DIR=off` turns them off, and commands fall back to your inherited settings.
 
 ## Limits
 

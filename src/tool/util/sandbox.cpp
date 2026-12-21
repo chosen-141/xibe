@@ -9,6 +9,7 @@
 #include "xibe/util/path_utf8.hpp"   // never path::string(): it throws on Windows
 #include "xibe/util/user_root.hpp"   // trust_roots: own config read-only
 #include "xibe/tool/util/sandbox_broker.hpp"   // record: file denials in the blocked feed
+#include "xibe/tool/util/sandbox_caches.hpp"   // the box's own toolchain caches
 
 #include <algorithm>
 #include <atomic>
@@ -576,6 +577,118 @@ void add_scope_reads(claybin_backend::Posture& p, const sandbox_cfg::Config& cfg
 #endif
 }
 
+#if !MAYA_OS_WINDOWS
+// ── toolchain caches (sandbox_caches.hpp) ────────────────────────────────
+//
+// What one workspace's commands get: the box-private cache directory and
+// what the host lends them read-only. Resolved once per workspace per
+// process (a stat or two and a small file read), then a map lookup per
+// command, as every per-spawn fact must be.
+struct BoxCache {
+    std::string dir;                       // empty: no cache for this workspace
+    sandbox_caches::HostSide side;
+};
+maya::published<const std::unordered_map<std::string, BoxCache>> g_box_caches;
+
+[[nodiscard]] BoxCache prepare_box_cache(const std::string& ws) {
+    namespace sc = sandbox_caches;
+    BoxCache out;
+    const fs::path home = ::xibe::util::home_dir_or_empty();
+    const fs::path base = sc::base_dir(std::getenv("XIBE_SANDBOX_CACHE_DIR"),
+                                       std::getenv("XDG_CACHE_HOME"), home);
+    if (base.empty() || ws.empty()) return out;
+    // Never inside xibe's own config: that tree is bound read-only over any
+    // writable bind that reaches it, which would shadow the cache.
+    for (const auto& r : ::xibe::util::trust_roots()) {
+        const auto rel = base.lexically_relative(r);
+        if (!rel.empty() && *rel.begin() != "..") return out;
+    }
+    std::string origin;
+    {
+        std::error_code ec;
+        const fs::path cfg = fs::path{ws} / ".git" / "config";
+        if (fs::is_regular_file(cfg, ec) && fs::file_size(cfg, ec) < 256 * 1024 && !ec) {
+            std::ifstream in(cfg, std::ios::binary);
+            std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+            origin = sc::origin_url(text);
+        }
+    }
+    const std::string key = sc::key_for(ws, origin);
+    const fs::path dir = base / key;
+    std::error_code ec;
+    const bool existed = fs::is_directory(dir, ec);
+    fs::create_directories(dir, ec);
+    if (ec || !fs::is_directory(dir, ec)) return out;
+    fs::create_directories(dir / sc::kGoTmp, ec);
+    // Module sources of private repositories land here: owner only.
+    fs::permissions(base, fs::perms::owner_all, fs::perm_options::replace, ec);
+    const auto now = fs::file_time_type::clock::now();
+    if (existed) {
+        fs::last_write_time(dir, now, ec);   // most recently used
+    } else {
+        using namespace std::chrono_literals;
+        sc::prune(base, key, /*keep=*/16, now, /*busy=*/1h, /*stale=*/24h * 30);
+    }
+    out.dir = xibe::util::path_utf8(dir);
+
+    // The host's Go module downloads, as a read-only GOPROXY: $GOMODCACHE,
+    // else the first $GOPATH entry's pkg/mod, else ~/go/pkg/mod.
+    {
+        fs::path mod;
+        if (const char* m = std::getenv("GOMODCACHE"); m && *m) mod = m;
+        else if (const char* g = std::getenv("GOPATH"); g && *g) {
+            const std::string_view gp{g};
+            mod = fs::path{std::string{gp.substr(0, gp.find(':'))}} / "pkg" / "mod";
+        } else if (!home.empty()) mod = home / "go" / "pkg" / "mod";
+        const fs::path dl = mod / "cache" / "download";
+        if (dl.is_absolute() && fs::is_directory(dl, ec))
+            out.side.go_downloads = xibe::util::path_utf8(dl.lexically_normal());
+    }
+    // Browsers `playwright install` already put on the host.
+    if (!home.empty()) {
+#if MAYA_OS_APPLE
+        const fs::path pw = home / "Library" / "Caches" / "ms-playwright";
+#else
+        const char* xdg = std::getenv("XDG_CACHE_HOME");
+        const fs::path pw = (xdg && *xdg ? fs::path{xdg} : home / ".cache") / "ms-playwright";
+#endif
+        if (pw.is_absolute() && fs::is_directory(pw, ec))
+            out.side.playwright = xibe::util::path_utf8(pw.lexically_normal());
+    }
+    return out;
+}
+
+[[nodiscard]] BoxCache box_cache_for(const std::string& ws) {
+    if (const auto cur = g_box_caches.current())
+        if (const auto it = cur->find(ws); it != cur->end()) return it->second;
+    BoxCache made = prepare_box_cache(ws);
+    // Two first commands racing both prepare; the second publish wins and
+    // both results are the same directory.
+    for (;;) {
+        auto cur = g_box_caches.current();
+        auto next = std::make_shared<std::unordered_map<std::string, BoxCache>>(
+            cur ? *cur : std::unordered_map<std::string, BoxCache>{});
+        (*next)[ws] = made;
+        if (g_box_caches.publish_if(cur, std::shared_ptr<const std::unordered_map<std::string, BoxCache>>(std::move(next))))
+            break;
+    }
+    return made;
+}
+
+// The posture half: the cache writable, the host's seeds readable, and the
+// variables that point every toolchain at them.
+void add_toolchain_caches(claybin_backend::Posture& p) {
+    const BoxCache c = box_cache_for(p.workspace);
+    if (c.dir.empty()) return;
+    p.write_paths.push_back(c.dir);
+    if (!c.side.go_downloads.empty()) p.read_paths.push_back(c.side.go_downloads);
+    if (!c.side.playwright.empty()) p.read_paths.push_back(c.side.playwright);
+    for (auto& [k, v] : sandbox_caches::env_for(
+             fs::path{c.dir}, [](const char* name) { return std::getenv(name); }, c.side))
+        p.extra_env.emplace_back(std::move(k), std::move(v));
+}
+#endif
+
 [[nodiscard]] claybin_backend::Posture build_claybin_posture(
         const handoff::TrustedSnapshot* trusted = nullptr,
         std::string_view workspace = {}) {
@@ -645,6 +758,11 @@ void add_scope_reads(claybin_backend::Posture& p, const sandbox_cfg::Config& cfg
 
     p.workspace = ws;
     p.cwd = p.workspace;
+
+#if !MAYA_OS_WINDOWS
+    // Go, pip, npm, cargo, Gradle and Maven caches the box can write and keep.
+    add_toolchain_caches(p);
+#endif
 
     // ── secrets, always, plus the user's own masks ───────────────
     //
@@ -1453,6 +1571,26 @@ bool config_enforceable() noexcept {
 bool is_active() noexcept {
     return requested_mode() != Mode::Off
         && detected_backend() != Backend::None;
+}
+
+bool toolchain_caches_on() noexcept {
+#if MAYA_OS_LINUX || MAYA_OS_APPLE
+    if (!is_active()) return false;
+    try {
+        return !sandbox_caches::base_dir(std::getenv("XIBE_SANDBOX_CACHE_DIR"),
+                                         std::getenv("XDG_CACHE_HOME"),
+                                         ::xibe::util::home_dir_or_empty()).empty();
+    } catch (...) {
+        return false;
+    }
+#else
+    return false;
+#endif
+}
+
+bool per_command_tmp() noexcept {
+    return MAYA_OS_LINUX && detected_backend() == Backend::Claybin
+        && requested_mode() != Mode::Off;
 }
 
 bool workspace_is_home() {

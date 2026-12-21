@@ -5,6 +5,7 @@
 #include "xibe/provider/openai/transport.hpp"
 #include "xibe/prefill/compose.hpp"
 #include "xibe/prefill/gather.hpp"
+#include "xibe/prefill/blocks/headless.hpp"
 #include "xibe/prefill/blocks/subagent.hpp"
 #include "xibe/prefill/tool_mentions.hpp"
 #include "xibe/provider/selection.hpp"
@@ -128,6 +129,42 @@ std::string subagent_prompt(Io io, const provider::Selection& selection, std::st
         out += blocks::kSubagentReadOnly;
     }
     out += "\n</subagent>";
+    return out;
+}
+
+std::string headless_prompt(Io io, const provider::Selection& selection, std::string_view role,
+                            bool custom_role, bool read_only, int max_turns,
+                            std::chrono::seconds wall, const prefill::Reach& reach,
+                            std::string_view model_id) {
+    // The main prompt's working sections plus the project's own instructions,
+    // which every other headless harness reads too. Not output-formatting:
+    // nothing renders this run's answer.
+    static constexpr SectionSet kHeadless = [] {
+        SectionSet s = detail::kBuildSections;
+        s.set(Section::OutputFormatting, false);
+        return s;
+    }();
+    std::string out;
+    if (uses_local_prompt(selection, model_id)) {
+        out = local_system_prompt(io, reach);
+    } else {
+        const Composition c{Identity::Xibe, kHeadless, {}, false, reach};
+        out = compose(c, gather(io, c.sections));
+    }
+    while (!out.empty() && out.back() == '\n') out.pop_back();
+    out += "\n\n";
+    out += blocks::kHeadlessRules;
+    if (custom_role) {
+        out += "\n\n";
+        out += role;
+    }
+    out += "\n\nBUDGET: at most " + std::to_string(max_turns) + " turns and "
+         + std::to_string(wall.count() / 60) + " minutes."
+         + mentions::render(blocks::kSubagentBudget, reach);
+    if (read_only) {
+        out += "\n\n";
+        out += blocks::kSubagentReadOnly;
+    }
     return out;
 }
 

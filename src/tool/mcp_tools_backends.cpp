@@ -1171,6 +1171,13 @@ struct RunStats {
     bool no_network = false;    // drop net tools, refuse them if called
     std::optional<Effort> effort;   // --effort; unset keeps subagents' default (off)
     bool events = false;        // stream reasoning/text as --events jsonl lines
+    // The last reply was cut off with nothing but thinking in it, and from
+    // then on every request gets the model's whole output limit.
+    bool thought_cutoff = false;
+    bool more_room = false;
+    // The top-level `xibe run`: a headless worker, not a parent's subagent
+    // (its own prompt, prefill::headless_prompt).
+    bool headless = false;
     // Structured events for `xibe run --output-format stream-json`; top-level
     // run only. init_sent: the init event went out (first request).
     const OneShotObserver* observer = nullptr;
@@ -1728,6 +1735,17 @@ provider::StreamResult run_one_completion(Thread& thread,
     req.max_tokens    = type.read_only
         ? 16384
         : std::clamp(xibe::max_output_tokens_for(req.model), 8192, 32768);
+    // Thinking is paid out of the same budget (Anthropic counts it inside
+    // max_tokens), so a thinking turn, or one whose last try ran out while
+    // thinking, gets the model's own limit. Still a ceiling: only what the
+    // reply uses is billed.
+    if (!req.effort.empty() || (stats && stats->more_room)) {
+        // An unknown model's limit reads as the 16k default, so a retry after
+        // a thinking cut-off gets at least twice the usual limit.
+        const int roomy = std::max(std::clamp(xibe::max_output_tokens_for(req.model), 8192, 128000),
+                                   stats && stats->more_room ? req.max_tokens * 2 : 0);
+        req.max_tokens = std::max(req.max_tokens, roomy);
+    }
     // A small served window (vLLM 4096) 400s a request whose max_tokens
     // alone fills it; same cap as the main loop.
     if (req.context_window > 0)
@@ -1821,10 +1839,16 @@ provider::StreamResult run_one_completion(Thread& thread,
         // The prompt names only what this plan lets the subagent reach. The
         // forced final report carries no tools, so its text names none and
         // says so (dropping the tools already changes the cached prefix).
-        req.system_prompt = subagent_system_prompt(IoAccess::grant(), type, max_turns, wall,   // subagent runs on a tool worker
-                                                   no_tools ? prefill::Reach{}
-                                                            : tools::tool_loading::reach_of(tr.pool, plan),
-                                                   req.model);
+        const prefill::Reach reach = no_tools ? prefill::Reach{}
+                                              : tools::tool_loading::reach_of(tr.pool, plan);
+        // `xibe run` is a worker nobody watches, not a parent's subagent.
+        req.system_prompt = stats && stats->headless
+            ? prefill::headless_prompt(IoAccess::grant(), provider::active(), type.role,
+                                       type.name != "general",
+                                       type.read_only || stats->read_only, max_turns,
+                                       wall, reach, req.model)
+            : subagent_system_prompt(IoAccess::grant(), type, max_turns, wall,   // subagent runs on a tool worker
+                                     reach, req.model);
         if (search_scope) *search_scope = no_tools ? SearchScope{} : std::move(plan.scope);
     }
     // The forced final report: no tools on the wire, so the model can only
@@ -2214,11 +2238,22 @@ provider::StreamResult run_one_completion(Thread& thread,
     if (result.ok() && !stream_error.empty())
         result = provider::StreamResult::failed(stream_error);
 
-    // An empty successful close is a transient transport failure. A max-token
-    // turn is also incomplete: partial prose/tool JSON is not a final report.
-    if (result.ok() && asst.text.empty() && asst.tool_calls.empty())
-        result = provider::StreamResult::failed(
-            "provider returned an empty completion");
+    // A max-token turn is incomplete: partial prose/tool JSON is not a final
+    // report. Checked BEFORE the empty-completion rule below, because a reply
+    // that spent its whole budget thinking is also empty: it used to be
+    // called "an empty completion", retried byte-identical three times, and
+    // came back the same way every time -- each try another 16k tokens of
+    // thinking -- until the subagent gave up. Measured: two reviewer
+    // subagents on a ~110k-token review lost 14 and 15 minutes that way.
+    //
+    // "Empty" includes the OpenAI transport's placeholder for a turn with
+    // no text and no tool call (kEmptyTurnText, there so a chat bubble isn't
+    // blank). It is not model output, and taking it as text made an empty
+    // reply a FINAL ANSWER: `xibe run` on a reasoning model that thought and
+    // said nothing exited 0 with "(the model returned an empty or
+    // unparseable response)" as its whole result.
+    if (asst.tool_calls.empty() && asst.text == provider::openai::kEmptyTurnText)
+        asst.text.clear();
     if (result.ok() && (result.stop == StopReason::MaxTokens
                         || stop == StopReason::MaxTokens)) {
         // Cut off. Either the reply hit max_tokens, or prompt + reply ran
@@ -2228,15 +2263,28 @@ provider::StreamResult run_one_completion(Thread& thread,
             && req_out < req.max_tokens
             && used >= static_cast<long long>(req.context_window) * 95 / 100;
         if (window_full && stats) stats->context_full = true;
+        // Nothing visible came out: the budget went to thinking. The step
+        // was fine; the request had no room. The next one gets the model's
+        // full output limit (run_one_completion's max_tokens).
+        const bool thought_only = asst.text.empty() && asst.tool_calls.empty();
+        if (stats) stats->thought_cutoff = thought_only && !window_full;
+        if (stats && thought_only && !window_full) stats->more_room = true;
         result = provider::StreamResult::failed(
             window_full
                 ? "context window full: " + std::to_string(used) + " of "
                       + std::to_string(req.context_window) + " tokens used, reply cut off"
+                : thought_only
+                ? "thinking used the whole " + std::to_string(req.max_tokens)
+                      + "-token output limit"
                 : "reply cut off at the " + std::to_string(req.max_tokens)
                       + "-token output limit");
         result.stop = StopReason::MaxTokens;
         if (cutoff_window_full) *cutoff_window_full = window_full;
     }
+    // An empty successful close is a transient transport failure.
+    if (result.ok() && asst.text.empty() && asst.tool_calls.empty())
+        result = provider::StreamResult::failed(
+            "provider returned an empty completion");
 
     // stream-json: one assistant event per reply the run keeps. A failed or
     // cut-off reply is dropped and retried, so it is not reported.
@@ -3277,6 +3325,15 @@ public:
                 if (stream_result.stop == StopReason::MaxTokens
                     && !cutoff_window_full
                     && !ctx.cancelled() && ++cutoffs <= 2) {
+                    // Spent on thinking: the step needs room, not splitting.
+                    // The retry already carries the bigger limit.
+                    if (stats && stats->thought_cutoff) {
+                        log += "\n  \xe2\x86\xbb thinking used the whole output limit \xe2\x80\x94 retrying with more room";
+                        live.emit(log);
+                        last_error.clear();
+                        --turns;
+                        continue;
+                    }
                     log += "\n  \xe2\x86\xbb reply hit the output limit \xe2\x80\x94 asking for a smaller step";
                     live.emit(log);
                     Message note;
@@ -4030,6 +4087,7 @@ OneShotResult run_one_shot(const maya::unlocked& cap, const OneShotOptions& opts
     st.read_only  = opts.read_only;
     st.no_network = opts.no_network;
     st.events     = opts.events;
+    st.headless   = true;
     st.observer   = opts.observer;
     if (!opts.effort.empty()) st.effort = effort_from_wire(opts.effort);
 

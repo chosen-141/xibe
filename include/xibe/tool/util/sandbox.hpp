@@ -190,6 +190,13 @@ void reset_config_for_test() noexcept;
 // flag is the obvious one to query).
 [[nodiscard]] bool is_active() noexcept;
 
+// Do boxed commands get their own persistent toolchain caches
+// (sandbox_caches.hpp)? Off on Windows, and with XIBE_SANDBOX_CACHE_DIR=off.
+[[nodiscard]] bool toolchain_caches_on() noexcept;
+
+// Does each boxed command get a fresh /tmp and its own localhost (Linux)?
+[[nodiscard]] bool per_command_tmp() noexcept;
+
 // A failed command's output that looks like the sandbox refused it, and the
 // note telling the model so. The note starts with kDenialTag on its own line.
 inline constexpr std::string_view kDenialTag = "[sandbox] ";

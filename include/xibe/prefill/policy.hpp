@@ -87,4 +87,17 @@ struct PrefillPin {
                                           const prefill::Reach& reach,
                                           std::string_view model_id = {});
 
+// `xibe run`'s system prompt: a worker nobody watches. The main turn's
+// working sections (or the local prompt on a local model), the project's
+// AGENTS.md / CLAUDE.md, then <headless-run> (blocks/headless.hpp: assume,
+// find the cause, verify once, stop) and the budget. No terminal-rendering
+// rules: its answer is read as plain text. A custom role (an --agent other
+// than general) is kept as written.
+[[nodiscard]] std::string headless_prompt(Io, const provider::Selection& selection,
+                                          std::string_view role, bool custom_role,
+                                          bool read_only, int max_turns,
+                                          std::chrono::seconds wall,
+                                          const prefill::Reach& reach,
+                                          std::string_view model_id = {});
+
 } // namespace xibe::prefill

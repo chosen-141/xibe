@@ -281,6 +281,14 @@ std::vector<std::string> proxy_env(const Posture& p) {
 
 namespace {
 
+// Does the posture set `key` itself (extra_env)? Then the inherited value is
+// left out: with both in envp, getenv returns the first -- the host's.
+[[nodiscard, maybe_unused]] bool posture_sets(const Posture& p, std::string_view key) noexcept {
+    for (const auto& [k, v] : p.extra_env)
+        if (k == key) return true;
+    return false;
+}
+
 // The own_config_ro entries a writable bind reaches: under the workspace (when
 // it is writable) or a write path, or containing one. Component-wise, so
 // ~/.xibe-old is not under ~/.xibe.
@@ -860,6 +868,7 @@ SpawnResult spawn_shell(const Posture& p, const std::string& shell_cmd, int stdo
     for (char** e = ::environ; e && *e; ++e) {
         const std::string_view kv{*e};
         const auto eq = kv.find('=');
+        if (posture_sets(p, kv.substr(0, eq))) continue;
         if (box_env_keeps(kv.substr(0, eq), p.env_scope, p.env_keep,
                           eq == std::string_view::npos ? std::string_view{} : kv.substr(eq + 1)))
             env_store.emplace_back(kv);
@@ -1040,6 +1049,8 @@ SpawnResult spawn_argv(const Posture& p, const std::vector<std::string>& argv_in
                 // practice) and convert the value losslessly via UTF-8
                 bool overridden = false;
                 for (const auto& [k, v] : env)
+                    if (_stricmp(k.c_str(), name.c_str()) == 0) { overridden = true; break; }
+                for (const auto& [k, v] : p.extra_env)
                     if (_stricmp(k.c_str(), name.c_str()) == 0) { overridden = true; break; }
                 if (overridden) continue;
                 const int n = ::WideCharToMultiByte(
@@ -1309,6 +1320,12 @@ SpawnResult spawn_argv(const Posture& p, const std::vector<std::string>& argv_in
         for (char** e = ::environ; e && *e; ++e) {
             const std::string_view kv{*e};
             const auto key = kv.substr(0, kv.find('='));
+            // The posture's own value (a toolchain cache) replaces the host's:
+            // both in envp means getenv finds the host's, which is first.
+            if (posture_sets(p, key)) continue;
+            // Under Full the box's proxy owns every proxy variable, the
+            // loopback exemption included (below).
+            if (p.net_mode == 0 /* Full */ && (key == "no_proxy" || key == "NO_PROXY")) continue;
             if (!box_env_keeps(key, p.env_scope, p.env_keep,
                                key.size() < kv.size() ? kv.substr(key.size() + 1)
                                                       : std::string_view{}))
@@ -1330,9 +1347,14 @@ SpawnResult spawn_argv(const Posture& p, const std::vector<std::string>& argv_in
         // One address under all of them, so no tool bypasses the proxy just
         // by not being asked.
         //
-        // No NO_PROXY for localhost: inside the box localhost IS the proxy,
-        // and an exemption there would break the connection rather than open
-        // a hole, because nothing else is listening in that namespace.
+        // Loopback is exempt (no_proxy). The guest has its own network
+        // namespace, so its localhost is ITS localhost: the proxy's port, and
+        // whatever the command itself started. Without the exemption a test
+        // suite that starts a server and talks to it (a web app's tests,
+        // pytest's live servers, Playwright against a dev server) sent
+        // http://127.0.0.1:8000 to the proxy, which refuses loopback, and
+        // every such test failed with a 403. Exempting it opens nothing: the
+        // host's own localhost services are not in that namespace.
         //
         // Full only: under Ports the guest shares the host's network and no
         // proxy exists, so these would point every tool at a dead port.
@@ -1344,6 +1366,11 @@ SpawnResult spawn_argv(const Posture& p, const std::vector<std::string>& argv_in
                 bool have = false;
                 for (const auto& [ek, ev] : env) if (ek == k) { have = true; break; }
                 if (!have) env_store.push_back(std::string{k} + "=" + addr);
+            }
+            for (const char* k : {"no_proxy", "NO_PROXY"}) {
+                bool have = false;
+                for (const auto& [ek, ev] : env) if (ek == k) { have = true; break; }
+                if (!have) env_store.push_back(std::string{k} + "=localhost,127.0.0.1,::1");
             }
         }
         envp.reserve(env_store.size() + 1);

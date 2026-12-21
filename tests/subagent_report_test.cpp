@@ -47,6 +47,7 @@ namespace fs = std::filesystem;
 #include "xibe/provider/stream_epilogue.hpp"
 #include "xibe/prefill/gather.hpp"   // default_system_prompt
 #include "xibe/provider/anthropic/transport.hpp"
+#include "xibe/provider/openai/transport.hpp"   // kEmptyTurnText
 #include "xibe/tool/mcp_tools_bridge.hpp"
 #include "xibe/tool/registry.hpp"
 #include "xibe/tool/subagent.hpp"
@@ -633,6 +634,54 @@ int main() {
         auto out = run_task("recover from a dropped response");
         check(!out.is_error && has(out.text, "RECOVERED_AFTER_EMPTY"),
               "E: silently empty completion is retried");
+    }
+
+    // ── E2. The OpenAI transport's empty-turn placeholder is not an answer. ──
+    // It used to be taken as the final report, so a reasoning model that
+    // thought and said nothing ended the run "successfully" with it.
+    {
+        install_scripted_stream([](int turn, const provider::Request&,
+                                   const provider::EventSink& sink) {
+            if (turn == 0) {
+                emit_text(sink, std::string{provider::openai::kEmptyTurnText});
+            } else {
+                emit_text(sink, "REAL_ANSWER");
+            }
+            emit_finish(sink);
+        });
+        auto out = run_task("answer after an empty turn");
+        check(!out.is_error && has(out.text, "REAL_ANSWER"),
+              "E2: the empty-turn placeholder is retried, not reported");
+    }
+
+    // ── E3. A reply that spends its whole budget thinking gets more room. ──
+    // It used to read as "an empty completion" and be retried byte-identical
+    // until the run gave up (reviewers on a large review lost ~15 minutes
+    // that way). Now it is a cut-off: retried with a bigger max_tokens, and
+    // without the "split your write" note, which is wrong advice here.
+    {
+        auto limits = std::make_shared<std::vector<int>>();
+        auto saw_note = std::make_shared<std::atomic<bool>>(false);
+        install_scripted_stream([limits, saw_note](int turn, const provider::Request& req,
+                                                   const provider::EventSink& sink) {
+            limits->push_back(req.max_tokens);
+            for (const auto& m : req.messages)
+                if (m.role == Role::User && has(m.text, "cut off at the output limit"))
+                    *saw_note = true;
+            if (turn == 0) {
+                sink(Msg{msg::StreamMsg{StreamThinkingDelta{"thinking hard..."}}});
+                emit_finish(sink, StopReason::MaxTokens);
+                return;
+            }
+            emit_text(sink, "THOUGHT_IT_THROUGH");
+            emit_finish(sink, StopReason::EndTurn);
+        });
+        auto out = run_task("review a large change");
+        check(!out.is_error && has(out.text, "THOUGHT_IT_THROUGH"),
+              "E3: a thinking-only cut-off is recovered");
+        check(limits->size() == 2 && (*limits)[1] > (*limits)[0],
+              "E3: the retry carries a larger output limit");
+        check(!saw_note->load(), "E3: no 'smaller pieces' note for a thinking cut-off");
     }
 
     // ── F. Cancellation interrupts retry backoff. ────────────────────────

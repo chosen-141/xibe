@@ -70,6 +70,11 @@ struct SandboxFacts {
     std::vector<std::string> allow_hosts;
     // One line per wall this host could not build, phrased for the model.
     std::vector<std::string> host_limits;
+    // Each command gets a fresh /tmp and its own localhost (Linux): files
+    // left in /tmp and servers started in one command are gone in the next.
+    bool per_command_tmp = false;
+    // Toolchain caches the box keeps between commands (sandbox_caches.hpp).
+    bool toolchain_caches = false;
     friend bool operator==(const SandboxFacts&, const SandboxFacts&) = default;
 };
 

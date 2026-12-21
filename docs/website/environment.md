@@ -156,6 +156,7 @@ by meaning turns on by itself. `xibe diagnostics` shows what is in use.
 | `XIBE_STATE_DIR` | Approval hashes for project MCP servers, hooks and skills. Default `<root>/state`. |
 | `XIBE_CACHE_DIR` | Refetchable data, the model catalog and update stamps. Default `<root>/cache`. Safe to delete. |
 | `XIBE_LOGS_DIR` | Diagnostic logs. Default `<root>/logs`. |
+| `XIBE_SANDBOX_CACHE_DIR` | Where sandboxed commands keep their own toolchain caches (Go, pip, npm, cargo, Gradle…), one folder per project. Default `$XDG_CACHE_HOME/xibe/sandbox`, else `~/.cache/xibe/sandbox`. `off` turns them off. See **[Sandboxing](/docs/sandboxing#toolchain-caches)**. |
 | `XIBE_PROJECT_DIR` | The per-project root. Default `<project>/.xibe`. Each project gets its own subfolder under it. |
 | `XIBE_RAG_DIR` | Search indexes. Default `<project root>/cache`. Safe to delete, the next search rebuilds. |
 | `XIBE_PROJECT_STATE_DIR` | Search feedback. Default `<project root>/state`. |

@@ -108,6 +108,8 @@ namespace {
     f.net_mode = cfg->net_mode;
     f.allow_hosts = cfg->allow_hosts;
     for (const auto& w : sb::degraded_walls()) f.host_limits.push_back(sb::degraded_meaning(w));
+    f.per_command_tmp = sb::per_command_tmp();
+    f.toolchain_caches = sb::toolchain_caches_on();
     return f;
 }
 

@@ -149,15 +149,28 @@ struct ParsedBlocks {
 
     // The workspace is the one thing that is always writable, and saying so is
     // what stops "I cannot write anywhere" panic after one EPERM elsewhere.
-    out += "    writable:  the workspace (cwd above) and /tmp\n";
+    // A /tmp that is new for every command is said outright: a model that
+    // writes a file there and reads it back in its next command otherwise
+    // spends turns hunting a file that never existed for it.
+    out += cfg->per_command_tmp
+        ? "    writable:  the workspace (cwd above), and /tmp (fresh for each command and "
+          "not executable: keep anything you need later, or run, in the workspace)\n"
+        : "    writable:  the workspace (cwd above) and /tmp\n";
+    if (cfg->toolchain_caches)
+        out += "    caches:    Go, pip, uv, npm, yarn, cargo, Gradle and Maven caches are the "
+               "sandbox's own and persist; don't redirect them\n";
     out += "    readable:  system dirs and your toolchain; "
            "credential files are masked\n";
 
     switch (cfg->net_mode) {
         case sandbox_cfg::NetMode::Full:
             if (cfg->allow_hosts.empty()) {
-                out += "    network:   public internet via a sandbox proxy; private, "
-                       "loopback and cloud-metadata addresses are refused\n";
+                out += cfg->per_command_tmp
+                    ? "    network:   public internet via a sandbox proxy; private and "
+                      "cloud-metadata addresses are refused. localhost is the command's "
+                      "own: start a server and use it in the SAME command\n"
+                    : "    network:   public internet via a sandbox proxy; private, "
+                      "loopback and cloud-metadata addresses are refused\n";
             } else {
                 // List the names up front, so the model picks a mirror that
                 // is ALLOWED instead of discovering the list one 403 at a time.
