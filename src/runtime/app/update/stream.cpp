@@ -391,8 +391,13 @@ Cmd finalize_turn(Model& m, StopReason stop_reason) {
         auto is_space = [](char c) { return c==' '||c=='\t'||c=='\n'||c=='\r'; };
         while (!summary.empty() && is_space(summary.front())) summary.erase(summary.begin());
         while (!summary.empty() && is_space(summary.back()))  summary.pop_back();
-        if (summary.empty()) summary = "[compaction produced no text]";
-
+        // An empty reply is not a summary. Committing it swapped the whole
+        // conversation for "[compaction produced no text]" and the model
+        // carried on with nothing; keep the conversation as it is instead
+        // (the rapid-refill breaker below still counts the attempt, so a
+        // model that never summarises can't loop on it).
+        const bool got_summary = !summary.empty();
+        if (got_summary) {
         // Clamp the target index to the current transcript size in
         // case messages were queued/submitted during compaction
         // (queue-on-compact path drains AFTER this branch runs, but a
@@ -430,6 +435,10 @@ Cmd finalize_turn(Model& m, StopReason stop_reason) {
                     r.reclaimed().value_or(-1));
         }
         m.d.current.updated_at = m.wall_now();
+        } else {
+            AGT_LOG(Model, Warn, "compaction.empty",
+                    "summary reply had no text; conversation kept");
+        }
 
         // Do NOT rehydrate frozen. The currently-frozen prefix is
         // unchanged by compaction (the transcript is immutable — only
@@ -493,7 +502,7 @@ Cmd finalize_turn(Model& m, StopReason stop_reason) {
         // the compaction reclaimed instead. The estimates only cover the
         // conversation, not the system prompt and tools, so subtracting the
         // difference keeps that fixed part; the next StreamUsage replaces it.
-        {
+        if (got_summary) {
             const auto& last = m.d.current.compactions.back();
             const auto reclaimed = last.reclaimed();
             if (reclaimed && *reclaimed > 0) {
@@ -517,6 +526,9 @@ Cmd finalize_turn(Model& m, StopReason stop_reason) {
         auto now_ts = m.now;
         if (m.s.autocompact_disabled) {
             m.s.status        = "auto-compact disabled (rapid refill); use /compact manually";
+            m.s.status_until  = now_ts + std::chrono::seconds{6};
+        } else if (!got_summary) {
+            m.s.status        = "compaction returned no summary; conversation kept as is";
             m.s.status_until  = now_ts + std::chrono::seconds{6};
         } else if (queued_about_to_fire) {
             // Silent path — the queued message becomes the next visible
@@ -2686,7 +2698,16 @@ Cmd stream_update(Model& m, msg::StreamMsg sm) {
             if (err_ctx && !m.s.compacting && !has_committed
                 && prior_transient < provider::kMaxRetries
                 && provider::is_context_overflow(e.message)) {
-                const long limit = provider::context_limit_from_overflow(e.message);
+                const long stated = provider::context_limit_from_overflow(e.message);
+                // No smaller window stated (the message gives none, or the
+                // window we have; our estimate ran short): aim 15% lower on
+                // each try, the way OpenCode steps down a rejected size.
+                // Without this the turn died on a 400 at the very size
+                // the soft-trim had just allowed. The idle check then
+                // compacts against the smaller window.
+                const long limit = (stated >= 4096 && stated < m.s.context_max)
+                    ? stated
+                    : static_cast<long>(m.s.context_max) * 85 / 100;
                 if (limit >= 4096 && limit < m.s.context_max) {
                     AGT_LOG(Model, Warn, "context.learned",
                             "overflow: window {} -> {}", m.s.context_max, limit);
@@ -2698,8 +2719,11 @@ Cmd stream_update(Model& m, msg::StreamMsg sm) {
                         }))
                         return Cmd::none();
                     auto toast = set_status_toast(
-                        m, "model window is " + std::to_string(limit / 1000)
-                               + "k \xe2\x80\x94 trimmed older turns and resent",
+                        m, limit == stated
+                               ? "model window is " + std::to_string(limit / 1000)
+                                     + "k \xe2\x80\x94 trimmed older turns and resent"
+                               : std::string{"request was too long \xe2\x80\x94 trimmed "
+                                             "older turns and resent"},
                         std::chrono::seconds{6});
                     return Cmd::batch(std::move(toast),
                                       Cmd::after(std::chrono::milliseconds{50},

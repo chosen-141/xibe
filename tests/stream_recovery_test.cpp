@@ -71,10 +71,21 @@ TEST_CASE("recovery: an overflow that names the window shrinks to it and resends
     CHECK(retrying(m), "and the turn is resent");
 }
 
-TEST_CASE("recovery: an overflow with no number is not guessed at") {
+TEST_CASE("recovery: an overflow with no smaller number aims 15% lower and resends") {
+    // It used to change nothing, and the turn died on the 400 at the size
+    // the soft-trim had just allowed.
     Model base = streaming_model();
     base.s.context_max = 200000;
     Model m = fail_with(std::move(base),
                         "Your input exceeds the context window of this model.", 400);
-    CHECK(m.s.context_max == 200000, "no number, no change");
+    CHECK(m.s.context_max == 170000, "the window steps down");
+    CHECK(retrying(m), "and the turn is resent");
+
+    // Our estimate ran short: the stated limit IS the window we had.
+    Model base2 = streaming_model();
+    base2.s.context_max = 200000;
+    Model m2 = fail_with(std::move(base2),
+                         "prompt is too long: 210000 tokens > 200000 maximum", 400);
+    CHECK(m2.s.context_max == 170000);
+    CHECK(retrying(m2));
 }

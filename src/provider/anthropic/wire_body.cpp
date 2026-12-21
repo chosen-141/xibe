@@ -12,6 +12,7 @@
 #include "xibe/provider/anthropic/transport.hpp"
 
 #include "xibe/provider/wire.hpp"            // wire::scrub_utf8 / cap_tool_result_aged
+#include "xibe/provider/wire/tool_ids.hpp"   // ids/names Anthropic accepts on replay
 #include "xibe/provider/msg_shared.hpp"      // wire::is_assistant_with_results
 #include "xibe/provider/wire_supersede.hpp"  // wire::superseded_read_ids / kSupersededReadPointer
 #include "xibe/runtime/composer_attachment.hpp"  // attachment::expand
@@ -221,8 +222,8 @@ void write_tool_use_block(std::string& out, const ToolUse& tc, CachePin pin) {
     out.push_back('{');
     bool first = true;
     json_write_field(out, "type", "tool_use", first);
-    json_write_field(out, "id",   tc.id.value, first);
-    json_write_field(out, "name", tc.name.value, first);
+    json_write_field(out, "id",   wire::anthropic_tool_id(tc.id.value), first);
+    json_write_field(out, "name", wire::safe_tool_name(tc.name.value), first);
     // Splice the cached args dump verbatim. args_dump() guarantees a
     // valid JSON-object string ("{}" minimum, never empty); fall back
     // to a fresh dump if for any reason the cache is in an unexpected
@@ -269,7 +270,7 @@ void write_tool_result_block(std::string& out, const ToolUse& tc,
     out.push_back('{');
     bool first = true;
     json_write_field(out, "type", "tool_result", first);
-    json_write_field(out, "tool_use_id", tc.id.value, first);
+    json_write_field(out, "tool_use_id", wire::anthropic_tool_id(tc.id.value), first);
     // Non-terminal tools (Pending / Approved / Running) carry no
     // output yet. We still MUST emit a tool_result for them — see
     // is_assistant_with_results above for the wire-shape rationale —

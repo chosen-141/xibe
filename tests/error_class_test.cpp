@@ -729,6 +729,33 @@ TEST_CASE("context overflow: every provider's wording, and the real limit") {
     CHECK(context_limit_from_overflow("Your input exceeds the context window of this model.") == 0);
 }
 
+TEST_CASE("context overflow: other hosts' wordings, and throttles that look alike") {
+    for (const char* m : {
+             "input length and `max_tokens` exceed context limit: 180000 + 64000 > 200000",
+             "The input token count (1048577) exceeds the maximum number of tokens allowed (1048576).",
+             "ValidationException: The number of input tokens exceeds maximum length",
+             "Requested input length 140000 exceeds maximum input length 131072",
+             "This endpoint's maximum context length is 65536 tokens",
+             "Input is longer than the model's context length",
+             "`inputs` tokens + `max_new_tokens` must be <= 32768. Given: 40000",
+             "litellm.ContextWindowExceededError: context window exceeded",
+             "Prompt exceeds max length",
+             "Prompt \xe8\xb6\x85\xe9\x95\xbf",
+             "the prompt has 70000 tokens, but the configured context size is 65536 tokens",
+             "model_context_window_exceeded",
+             "input length 9000 exceeds the context length 8192",
+             "Error: too many tokens in the request"})
+        CHECK_MESSAGE(is_context_overflow(m), m);
+    for (const char* m : {
+             "Rate limit reached: too many tokens per minute",
+             "Too many tokens, please wait before trying again.",
+             "Too many tokens per day, please wait",
+             "429 Too Many Requests",
+             "max_tokens must be less than or equal to 8192",
+             "rate_limit_exceeded"})
+        CHECK_MESSAGE(!is_context_overflow(m), m);
+}
+
 TEST_CASE("optional fields: a host that rejects one is learned, not fatal") {
     CHECK(parse_rejected_field("Unknown field: reasoning_details", 400) == OptionalField::ReasoningDetails);
     CHECK(parse_rejected_field("Extra inputs are not permitted: extra_content", 422) == OptionalField::ExtraContent);

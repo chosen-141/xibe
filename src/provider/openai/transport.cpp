@@ -60,6 +60,7 @@
 #include "xibe/provider/wire.hpp"
 #include "xibe/provider/wire/streamed.hpp"
 #include "xibe/provider/wire/tool_calls.hpp"
+#include "xibe/provider/wire/tool_ids.hpp"   // replayed ids/names a strict host accepts
 #include "xibe/provider/wire_supersede.hpp"
 #include "xibe/runtime/composer_attachment.hpp"
 #include "xibe/tool/util/fs_helpers.hpp"   // util::workspace_root/project_root — AGENTS.md anchor + walk start
@@ -2095,7 +2096,7 @@ json build_messages(const Thread& t, std::uint8_t reasoning_echo) {
                 json calls = json::array();
                 for (const auto& tc : m.tool_calls) {
                     json fn;
-                    fn["name"] = tc.name.value;
+                    fn["name"] = wire::safe_tool_name(tc.name.value);
                     // OpenAI wants arguments as a STRING (serialized JSON).
                     fn["arguments"] = tc.args.is_null()
                         ? std::string{"{}"}
@@ -2173,7 +2174,7 @@ json build_messages(const Thread& t, std::uint8_t reasoning_echo) {
                 bool is_error = !tc.is_terminal() || tc.is_failed() || tc.is_rejected();
                 if (out.empty()) {
                     if (tc.is_rejected())      out = "(rejected by user)";
-                    else if (!tc.is_terminal()) out = "(no output)";
+                    else                       out = "(no output)";
                 } else if (auto s = is_error ? std::nullopt
                        : wire::render_superseded(superseded, tc, out, recency_rank)) {
                     out = std::move(*s);
@@ -2812,6 +2813,19 @@ OllamaProbe probe_ollama_model(Io io, const AuthHeader& auth,
 // The exact JSON xibe puts on the wire. Pure: Request in, json out.
 // See the header for why this is not inline in the stream path, and
 // conformance.hpp for the evidence behind each tier decision below.
+// Mistral's API, or a Mistral model served elsewhere (vLLM's Mistral tool
+// parser has the same nine-character id rule). Rewriting ids for a host that
+// takes any id costs nothing, so the model name alone is enough.
+static bool is_mistral_host(std::string_view host, std::string_view model) {
+    if (host.find("mistral.ai") != std::string_view::npos) return true;
+    std::string m{model};
+    for (char& c : m) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    for (std::string_view w : {"mistral", "magistral", "codestral", "devstral",
+                               "ministral", "pixtral"})
+        if (m.find(w) != std::string::npos) return true;
+    return false;
+}
+
 json build_request_body(const Request& req) {
     const bool native = req.endpoint.native_api;
     json body;
@@ -2866,6 +2880,19 @@ json build_request_body(const Request& req) {
         const std::uint8_t echo = reasoning_echo_for(
             host_key(req.endpoint.host, req.endpoint.port), req.model);
         json conv = build_messages(Thread{ThreadId{""}, "", req.messages, {}, {}}, echo);
+        // Mistral 400s any tool-call id that isn't nine letters and digits,
+        // and a thread can carry ids from another provider (or salvaged
+        // ones). Same mapping on the call and its result.
+        if (is_mistral_host(req.endpoint.host, req.model)) {
+            for (auto& m : conv) {
+                if (auto it = m.find("tool_calls"); it != m.end() && it->is_array())
+                    for (auto& c : *it)
+                        if (c.contains("id") && c["id"].is_string())
+                            c["id"] = wire::mistral_tool_id(c["id"].get<std::string>());
+                if (auto it = m.find("tool_call_id"); it != m.end() && it->is_string())
+                    *it = wire::mistral_tool_id(it->get<std::string>());
+            }
+        }
         for (auto& m : conv) messages.push_back(std::move(m));
     }
     body["messages"] = std::move(messages);

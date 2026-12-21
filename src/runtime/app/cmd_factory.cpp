@@ -17,6 +17,7 @@
 
 #include "xibe/auth/auth.hpp"
 #include "xibe/domain/question.hpp"
+#include "xibe/domain/output_budget.hpp"   // max_tokens that fits the window
 #include "xibe/tool/question_tool.hpp"
 #include "xibe/tool/bg_jobs.hpp"   // background_jobs_sub
 #include "xibe/tool/agent_jobs.hpp"   // agents_sub, the Agents panel's actions
@@ -237,6 +238,8 @@ constexpr std::string_view kCompactionSummaryPrompt =
     "  What has been completed so far\n"
     "  Files created, modified, or analyzed (with paths if relevant)\n"
     "  Key outputs or artifacts produced\n"
+    "  Whether changes are uncommitted, committed, pushed or released\n"
+    "  Background jobs and subagents still running, with their ids\n"
     "3. Important Discoveries\n"
     "  Technical constraints or requirements uncovered\n"
     "  Decisions made and their rationale\n"
@@ -252,7 +255,9 @@ constexpr std::string_view kCompactionSummaryPrompt =
     "  Any promises made to the user\n"
     "Be concise but complete \xe2\x80\x94 err on the side of "
     "including information that would prevent duplicate work or "
-    "repeated mistakes. Write in a way that enables immediate "
+    "repeated mistakes. Keep exact file paths, symbols, commands, "
+    "error strings and identifiers. Carry forward only requests that "
+    "are still open. Write in a way that enables immediate "
     "resumption of the task. Do not call any tools; just write "
     "the summary text. Wrap the summary in <summary></summary> "
     "tags.";
@@ -1888,6 +1893,20 @@ Cmd launch_stream(Model& m) {
             for (auto& wm : req.messages)
                 if (wm.turn_tier && wm.role == Role::User)
                     wm.text += prefill::smart_mode_turn_note(*wm.turn_tier);
+        }
+
+        // The output budget the window still has room for, once the prompt
+        // is final (see domain/output_budget.hpp). Only bites near a full
+        // window; max_tokens is not part of any prompt-cache key.
+        if (!compacting && context_max > 0) {
+            std::size_t fixed = req.system_prompt.size();
+            for (const auto& t : req.tools)
+                if (!t.defer_loading)
+                    fixed += t.name.size() + t.description.size() + t.input_schema.dump().size();
+            const int input_est = estimate_messages_tokens(req.messages)
+                                + tokens_from(fixed, 0);
+            req.max_tokens = output_budget::fit_output_tokens(req.max_tokens, context_max,
+                                                              input_est);
         }
 
         // Stamp every stream event with this launch's identity; the reducer

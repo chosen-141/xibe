@@ -233,7 +233,11 @@ enum class ErrorClass {
 
 // Did the request not fit in the model's context window? Anthropic says
 // "prompt is too long", OpenAI "context_length_exceeded" / "maximum context
-// length", llama.cpp "exceeds the available context size".
+// length", llama.cpp "exceeds the available context size". The rest are the
+// other hosts' wordings (Bedrock, Vertex, DeepInfra, Novita, Z.ai, TGI,
+// LiteLLM, Cloudflare; list after OpenCode's provider-error.ts). A miss
+// costs a failed turn where compaction would have saved it, so this errs
+// wide, minus throttles that also say "too many tokens".
 [[nodiscard]] inline bool is_context_overflow(std::string_view message) noexcept {
     auto lower_contains = [&](std::string_view needle) noexcept -> bool {
         if (needle.size() > message.size()) return false;
@@ -248,13 +252,42 @@ enum class ErrorClass {
         }
         return false;
     };
-    return lower_contains("prompt is too long")
-        || lower_contains("context_length_exceeded")
-        || lower_contains("maximum context length")
-        || lower_contains("exceeds the context window")
-        || lower_contains("exceeds the available context size")
-        || lower_contains("exceed_context_size")
-        || lower_contains("request_too_large");
+    // Throttles and output-cap errors that share the words.
+    for (std::string_view no : {"rate limit", "rate_limit", "too many requests",
+                                "please wait", "per minute", "per day",
+                                "max_tokens must be less than",
+                                "max tokens must be less than"})
+        if (lower_contains(no)) return false;
+    for (std::string_view yes : {
+             "prompt is too long", "prompt too long", "prompt exceeds max length",
+             "prompt \xe8\xb6\x85\xe9\x95\xbf",   // Z.ai: "Prompt 超长"
+             "context_length_exceeded", "context length exceeded",
+             "model_context_window_exceeded", "context window exceeded",
+             "context window exceeds limit", "context window limit",
+             "maximum context length", "exceeds the context window",
+             "exceeds the available context size", "exceed_context_size",
+             "request_too_large", "exceed context limit", "input is too long for",
+             "configured input limit", "exceeds the model's context limit",
+             "exceed the model's context limit",
+             "number of input tokens exceeds maximum length",
+             "tokens in request more than max tokens allowed",
+             "maximum prompt length is", "reduce the length of the messages",
+             "exceeds maximum input length", "maximum allowed input length",
+             "longer than the model's context length",
+             "longer than the model context length",
+             "greater than the context length", "context length is only",
+             "exceeded model token limit", "token limit exceeded", "too many tokens",
+             "but the configured context size is", "range of input length should be"})
+        if (lower_contains(yes)) return true;
+    // Two-part wordings: Vertex "input token count (N) exceeds the maximum",
+    // TGI "`inputs` tokens + `max_new_tokens` must be <= N", vLLM "input
+    // length ... exceeds ... context length".
+    if (lower_contains("input token count") && lower_contains("exceeds the maximum")) return true;
+    if (lower_contains("max_new_tokens") && lower_contains("must be <=")) return true;
+    if (lower_contains("input length") && lower_contains("exceeds")
+        && lower_contains("context length"))
+        return true;
+    return false;
 }
 
 // The model's real context limit, when the overflow message states it.
