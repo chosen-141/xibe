@@ -27,6 +27,42 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
   `↵ queues · ctrl+b sends now`. It's also **Move to background** in
   [[Ctrl+K]] and `/background`. When nothing is running, [[Ctrl+B]] is
   still Loop. (#167)
+- **Sandboxed builds and tests keep their toolchain caches.** Go, pip, uv,
+  npm, yarn, bun, cargo, Gradle, Maven and Playwright now cache under
+  `~/.cache/xibe/sandbox`, one directory per project, so a second
+  `go test` or `npm install` doesn't download everything again. Go also
+  reuses your own module cache read-only. Commands in the sandbox can
+  reach a server you run on localhost, and the agent is told that `/tmp`
+  is fresh for each command and can't run programs.
+  `XIBE_SANDBOX_CACHE_DIR` moves the caches, and `off` turns them off.
+- **`xibe run` gets a prompt written for unattended work.** It asks the
+  model to finish the task, check its result and report plainly, since
+  no one is there to answer questions.
+
+### Fixed
+- **Subagents no longer give up with "provider returned an empty
+  completion".** A reply that spent its whole output budget on thinking
+  was taken for an empty one and resent unchanged until the retries ran
+  out, so reviewers ended without finishing. Now xibe sees that the reply
+  was cut off and gives the next try twice the room. Thinking turns start
+  with the model's full output limit.
+- **An agent can't report a result it never saw.** When a test run went
+  past the shell timeout and moved to the background, a model could
+  answer "all tests pass" while the tests were still running. Before a
+  subagent or `xibe run` finishes, it is now shown any job it started
+  that hasn't finished, or whose result it hasn't seen, and is asked to
+  check it first.
+- **Stalled subagent streams are retried.** A subagent whose stream went
+  quiet waited out a 30-minute cap. It now cancels and retries after
+  120 s with no events, or 600 s for local models, like the main turn
+  (`XIBE_SUBAGENT_STALL_SECS`). A run that reaches its deadline stops
+  there, even in the middle of a tool call, and a subagent that crashed
+  no longer leaves its task card spinning.
+- **Large open models on your own server get the full prompt and
+  tools.** DeepSeek V4 behind LiteLLM on a LAN box was treated as a small
+  local model and got the compact prompt and 8 tools. `xibe run` now also
+  stops MCP servers before it exits, and on Windows an inherited open
+  stdin pipe no longer hangs it.
 
 ## [0.9.82] - 2026-12-20
 
