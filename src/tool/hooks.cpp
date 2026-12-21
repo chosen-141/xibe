@@ -389,7 +389,8 @@ struct Active {
 // and stderr kept apart.
 struct HookRun { int exit_code = 0; bool timed_out = false; std::string out, err; };
 [[nodiscard]] HookRun run_hook(const HookEntry& h, std::string_view event,
-                               std::string_view tool, const std::string& payload) {
+                               std::string_view tool, const std::string& payload,
+                               std::stop_token stop) {
     const std::string pf = write_payload(payload);
     // The hook's context goes in ITS command line, not the process env:
     // setenv/unsetenv mutate state every thread shares, so concurrent tools
@@ -401,7 +402,8 @@ struct HookRun { int exit_code = 0; bool timed_out = false; std::string out, err
         {"XIBE_PROJECT_DIR",       fs::current_path().string()},
         {"CLAUDE_PROJECT_DIR",        fs::current_path().string()},
     });
-    auto res = util::sandbox::run_shell_command_io(cmd, payload, kMaxPayloadBytes, h.timeout);
+    auto res = util::sandbox::run_shell_command_io(cmd, payload, kMaxPayloadBytes, h.timeout,
+                                                   stop);
     if (!pf.empty()) {
         std::error_code ec;
         fs::remove(pf, ec);
@@ -604,7 +606,8 @@ std::vector<std::string> pre_tool_matchers(Io) {
 }
 
 PreToolDecision run_pre_tool(std::string_view tool, const json& args,
-                             std::string_view tool_use_id, std::string_view session_id) {
+                             std::string_view tool_use_id, std::string_view session_id,
+                             std::stop_token stop) {
     using P = PreToolDecision::Permission;
     PreToolDecision d;
     if (hooks_disabled()) return d;
@@ -618,8 +621,18 @@ PreToolDecision run_pre_tool(std::string_view tool, const json& args,
     };
     for (const auto& h : hf.pre_tool) {
         if (!entry_matches(h, tool)) continue;
+        // Stopped (Esc, a cancelled run): the hook was killed or never ran,
+        // so nothing vetted the call. Deny it rather than let it through.
+        auto stopped = [&] {
+            if (!stop.stop_requested()) return false;
+            decide(P::Deny, "stopped before the PreToolUse hooks finished");
+            return true;
+        };
+        if (stopped()) break;
         HookRun r = run_hook(h, "pre_tool", tool,
-                             dump(base_payload("PreToolUse", tool, current, tool_use_id, session_id)));
+                             dump(base_payload("PreToolUse", tool, current, tool_use_id, session_id)),
+                             stop);
+        if (stopped()) break;
         const auto reply = r.exit_code == 0 ? reply_json(r.out) : std::nullopt;
 
         if (!h.cc) {
@@ -681,7 +694,7 @@ PreToolDecision run_pre_tool(std::string_view tool, const json& args,
 PostToolDecision run_post_tool(std::string_view tool, const json& args,
                                const std::string& result_text, bool failed,
                                std::string_view tool_use_id, std::string_view session_id,
-                               std::int64_t duration_ms) {
+                               std::int64_t duration_ms, std::stop_token stop) {
     PostToolDecision d;
     if (hooks_disabled()) return d;
     const Active hf = active_hooks(load_hooks());
@@ -697,6 +710,7 @@ PostToolDecision run_post_tool(std::string_view tool, const json& args,
     const std::string_view event = failed ? "PostToolUseFailure" : "PostToolUse";
     std::string current = result_text;
     for (const auto* h : todo) {
+        if (stop.stop_requested()) break;   // the hooks after a stop don't run
         if (!entry_matches(*h, tool)) continue;
         const std::string shown = current.size() > kMaxPayloadBytes
                                       ? current.substr(0, kMaxPayloadBytes) : current;
@@ -712,7 +726,8 @@ PostToolDecision run_post_tool(std::string_view tool, const json& args,
             p["tool_response"] = shown;
         }
         if (duration_ms >= 0) p["duration_ms"] = duration_ms;
-        HookRun r = run_hook(*h, "post_tool", tool, dump(p));
+        HookRun r = run_hook(*h, "post_tool", tool, dump(p), stop);
+        if (stop.stop_requested()) break;   // killed mid-run: its reply is cut
 
         if (h->cc && r.exit_code == 2) {
             // The tool already ran; exit 2 shows stderr to the model.

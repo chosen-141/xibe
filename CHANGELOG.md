@@ -20,6 +20,13 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
   prompt doesn't change at midnight).
 
 ### Fixed
+- **Esc stops a slow hook.** A PreToolUse or PostToolUse hook still
+  running when you press Esc (or a subagent / `xibe run` is stopped) is
+  killed at once instead of holding the turn for its whole timeout (up to
+  10 minutes). The call it was vetting is denied, and later hooks don't run.
+- **A subagent's final report can't run forever.** The report written after
+  the time limit gets two minutes; past that it is cut, and what it wrote is
+  kept with a note instead of being thrown away.
 - **The sandbox no longer costs benchmark tasks.** In a container (Docker,
   Podman, Kubernetes, LXC, nspawn), or for `xibe run` as root, `--sandbox
   auto` now means off: the box is the isolation, and per-command wrapping

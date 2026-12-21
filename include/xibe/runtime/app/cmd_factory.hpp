@@ -140,8 +140,10 @@ void soft_trim_to_ceiling(std::vector<Message>& v, int ceiling);
 
 // Run the PreToolUse hooks for one pending call on a worker; replies with
 // PreToolHooksDone. kick_pending_tools starts it before the permission check.
+// `cancel` (the turn's Esc token) kills a hook still running.
 [[nodiscard]] Cmd run_pre_tool_hooks(ToolCallId id, ToolName tool_name,
-                                     nlohmann::json args, std::string conversation);
+                                     nlohmann::json args, std::string conversation,
+                                     http::CancelTokenPtr cancel = {});
 
 [[nodiscard]] Cmd run_tool(ToolCallId id,
                                       ToolName tool_name,

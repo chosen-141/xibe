@@ -16,12 +16,15 @@
 
 #include <nlohmann/json.hpp>
 
+#include <chrono>
 #include <csignal>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <print>
+#include <stop_token>
 #include <string>
+#include <thread>
 
 #ifdef _WIN32
 #include <process.h>
@@ -377,6 +380,42 @@ void claude_code_protocol(const fs::path& sandbox, const fs::path& home) {
     std::println("PASS\n");
 }
 
+// Esc (or a stopped run) kills a hook still running instead of waiting out
+// its timeout, and the call it was vetting is denied: nothing approved it.
+void stop_kills_a_slow_hook(const fs::path& sandbox, const fs::path& home) {
+    std::println("--- stop_kills_a_slow_hook ---");
+    const fs::path late = sandbox / "late.marker";
+    write_file(sandbox / ".xibe" / "hooks.json",
+               nlohmann::json{
+                   {"pre_tool",  {{{"match", ""}, {"run", "sleep 30"}}}},
+                   {"post_tool", {{{"match", ""}, {"run", "sleep 30; " + touch_cmd(late)}}}},
+               }.dump());
+    approve_current(sandbox / ".xibe" / "hooks.json", home);
+
+    std::stop_source src;
+    std::thread esc([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        src.request_stop();
+    });
+    const auto t0 = std::chrono::steady_clock::now();
+    auto d = hooks::run_pre_tool("shell", nlohmann::json{{"command", "ls"}}, {}, {},
+                                 src.get_token());
+    const auto took = std::chrono::steady_clock::now() - t0;
+    esc.join();
+    check(took < std::chrono::seconds(10), "a stopped PreToolUse hook returns at once");
+    check(d.blocked(), "the call a stopped hook was vetting is denied");
+    check(d.reason.find("stopped") != std::string::npos,
+          "the reason says it was stopped (got '" + d.reason + "')");
+
+    const auto t1 = std::chrono::steady_clock::now();
+    (void)hooks::run_post_tool("shell", nlohmann::json{{"command", "ls"}}, "x", false, {}, {},
+                               -1, src.get_token());
+    check(std::chrono::steady_clock::now() - t1 < std::chrono::seconds(5),
+          "PostToolUse hooks don't start once stopped");
+    check(!fs::exists(late), "the stopped post hook never ran");
+    std::println("PASS\n");
+}
+
 } // namespace
 #endif
 
@@ -418,6 +457,7 @@ TEST_CASE("hooks_gate") {
     global_and_project_merge(sandbox, home);
 #ifndef _WIN32
     claude_code_protocol(sandbox, home);
+    stop_kills_a_slow_hook(sandbox, home);
 #endif
 
     std::error_code ec;

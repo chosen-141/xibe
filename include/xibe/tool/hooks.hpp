@@ -73,6 +73,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -104,10 +105,12 @@ struct PreToolDecision {
 
 // Run the PreToolUse hooks for one call. `session_id` and `tool_use_id` go
 // into the payload. Never throws; a hooks file that is missing, unapproved
-// or unparseable decides nothing.
+// or unparseable decides nothing. `stop` (Esc, a cancelled run) kills a
+// running hook and denies the call instead of waiting out the hook's timeout.
 [[nodiscard]] PreToolDecision
 run_pre_tool(std::string_view tool, const nlohmann::json& args,
-             std::string_view tool_use_id = {}, std::string_view session_id = {});
+             std::string_view tool_use_id = {}, std::string_view session_id = {},
+             std::stop_token stop = {});
 
 // What the PostToolUse hooks decided.
 struct PostToolDecision {
@@ -121,12 +124,13 @@ struct PostToolDecision {
     std::string system_message;
 };
 
-// Run the PostToolUse hooks (PostToolUseFailure when `failed`).
+// Run the PostToolUse hooks (PostToolUseFailure when `failed`). `stop` kills
+// a running hook; the hooks after it are skipped.
 [[nodiscard]] PostToolDecision
 run_post_tool(std::string_view tool, const nlohmann::json& args,
               const std::string& result_text, bool failed = false,
               std::string_view tool_use_id = {}, std::string_view session_id = {},
-              std::int64_t duration_ms = -1);
+              std::int64_t duration_ms = -1, std::stop_token stop = {});
 
 // The matchers of the approved PreToolUse hooks ("*" for match-all), or
 // none. Reads the disk: call it on a worker (cmd::load_library does), and

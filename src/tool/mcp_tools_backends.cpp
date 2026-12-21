@@ -2164,9 +2164,13 @@ provider::StreamResult run_one_completion(Thread& thread,
         return s.kind == provider::Kind::OpenAI && !s.openai_endpoint.use_tls;
     }();
     const auto stall_after = subagent_stall_after(local_wire);
-    // The final report (no tools) is what a run out of time still owes; only
-    // the working turns are cut at the deadline.
-    const auto cut_at = no_tools ? std::nullopt : ctx.deadline;
+    // The final report (no tools) is what a run out of time still owes, so
+    // it gets a grace past the deadline rather than none -- but not an open
+    // end: a model streaming slowly (or a wedged proxy that drips bytes past
+    // the stall watch) must not hold a harness's run forever.
+    constexpr auto kReportGrace = std::chrono::minutes(2);
+    const auto cut_at = !no_tools ? ctx.deadline
+        : ctx.deadline ? std::optional{*ctx.deadline + kReportGrace} : std::nullopt;
     // On screen before the first byte: the view says it's thinking.
     pump(/*force=*/true);
     // Same adapter dispatch_stream applies, so a seam that bypasses dispatch
@@ -3204,6 +3208,15 @@ public:
             parent(head);
         };
 
+        // A hook this run starts dies with it (Esc on the parent, a stopped
+        // or timed-out run) instead of running out its own timeout.
+        const auto hook_stop = [&] {
+            CallContext hc;
+            hc.cancel = ctx.cancel;
+            hc.cancel.push_back(run_reg.token());
+            return hc.merged_stop();
+        }();
+
         while (turns < max_turns && !doomed && !hook_stopped) {
             // Wall-clock stop, checked at the top of every turn. Placed here
             // rather than in the while() condition so `deadline_hit` is set
@@ -3617,7 +3630,8 @@ public:
                     std::string hook_context;
                     {
                         using P = tools::hooks::PreToolDecision::Permission;
-                        auto pre = tools::hooks::run_pre_tool(tc.name.value, tc.args, tc.id.value);
+                        auto pre = tools::hooks::run_pre_tool(tc.name.value, tc.args, tc.id.value,
+                                                              {}, hook_stop->get_token());
                         if (pre.updated_args) tc.args = std::move(*pre.updated_args);
                         hook_context = std::move(pre.additional_context);
                         if (pre.permission == P::Deny || pre.permission == P::Ask) {
@@ -3713,7 +3727,7 @@ public:
                     {
                         auto post = tools::hooks::run_post_tool(
                             tc.name.value, tc.args, res ? res->text : res.error().detail,
-                            !res, tc.id.value, {}, t_ms);
+                            !res, tc.id.value, {}, t_ms, hook_stop->get_token());
                         if (res && post.updated_output) res->text = std::move(*post.updated_output);
                         if (!post.additional_context.empty()) {
                             if (!hook_context.empty()) hook_context += "\n";
@@ -3971,8 +3985,16 @@ public:
                 std::chrono::duration_cast<std::chrono::seconds>(max_wall_clock),
                 /*no_tools=*/true);
             if (!fin.ok() && !thread.messages.empty()
-                && thread.messages.back().role == Role::Assistant)
-                thread.messages.pop_back();
+                && thread.messages.back().role == Role::Assistant) {
+                // Cut at the report's own limit: what it wrote is still the
+                // best answer there is, so keep it and say it is cut.
+                auto& last = thread.messages.back();
+                if (fin.error.value_or("") == kStreamDeadlineCut && !last.text.empty()
+                    && last.tool_calls.empty())
+                    last.text += "\n\n[report cut off at the time limit]";
+                else
+                    thread.messages.pop_back();
+            }
             // A real report arrived: the run ends on prose, and a cut-off that
             // stopped the tool loop is no longer what the caller needs to
             // hear first. (Turn/clock exhaustion is still flagged below.)

@@ -41,6 +41,7 @@
 #include <functional>
 #include <memory>   // shared_ptr — config_snapshot's return type
 #include <optional>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -276,12 +277,14 @@ struct DegradedWall {
 // The same, with bytes fed to the command's stdin and stderr kept apart in
 // SubprocessResult::err. For hooks, which read a JSON payload on stdin and
 // answer with JSON on stdout. No denial note: the caller decides what the
-// model sees.
+// model sees. `stop` kills the command (Esc, a cancelled run) instead of
+// waiting out its timeout.
 [[nodiscard]] SubprocessResult run_shell_command_io(
     std::string_view cmd,
     std::string stdin_data,
     std::size_t max_bytes,
-    std::chrono::seconds timeout);
+    std::chrono::seconds timeout,
+    std::stop_token stop = {});
 
 // argv-form variant for callers that already build a typed argv (e.g.
 // `diagnostics` invoking `cmake --build build`). Same wrap policy as

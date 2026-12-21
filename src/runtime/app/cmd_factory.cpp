@@ -2165,9 +2165,11 @@ Cmd run_tool(ToolCallId id, ToolName tool_name, nlohmann::json args,
                 // replace what the model reads (updatedToolOutput, how RTK
                 // filters output) or add to it. Still on this call's own
                 // thread, so a slow hook costs nobody else anything.
+                // Esc or shutdown kills a hook still running.
+                const auto hook_stop = ctx.merged_stop();
                 auto post = tools::hooks::run_post_tool(
                     name.value, args, result ? result->text : result.error().detail,
-                    !result, id.value, conversation, t_ms);
+                    !result, id.value, conversation, t_ms, hook_stop->get_token());
                 auto with_hooks = [&](ToolExecOutput o) {
                     o.hook_stop        = post.stop;
                     o.hook_stop_reason = post.stop_reason;
@@ -2217,14 +2219,21 @@ Cmd run_tool(ToolCallId id, ToolName tool_name, nlohmann::json args,
 }
 
 Cmd run_pre_tool_hooks(ToolCallId id, ToolName tool_name, nlohmann::json args,
-                       std::string conversation) {
+                       std::string conversation, http::CancelTokenPtr cancel) {
     // Own thread, like run_tool: a slow or wedged hook holds up only this call.
     return Cmd::task_isolated(
-        [](const maya::unlocked&, maya::Sink<Msg> sink, std::stop_token,
-           ToolCallId id, ToolName name, nlohmann::json args, std::string conversation) {
+        [](const maya::unlocked&, maya::Sink<Msg> sink, std::stop_token stop,
+           ToolCallId id, ToolName name, nlohmann::json args, std::string conversation,
+           http::CancelTokenPtr cancel) {
             PreToolHooksDone out{.id = id};
             try {
-                auto d = tools::hooks::run_pre_tool(name.value, args, id.value, conversation);
+                // Esc or shutdown kills a hook still running.
+                tools::CallContext hc;
+                hc.cancel.push_back(stop);
+                if (cancel) hc.cancel.push_back(cancel->token());
+                const auto hook_stop = hc.merged_stop();
+                auto d = tools::hooks::run_pre_tool(name.value, args, id.value, conversation,
+                                                    hook_stop->get_token());
                 out.permission         = static_cast<std::uint8_t>(d.permission);
                 out.reason             = std::move(d.reason);
                 out.updated_args       = std::move(d.updated_args);
@@ -2242,7 +2251,8 @@ Cmd run_pre_tool_hooks(ToolCallId id, ToolName tool_name, nlohmann::json args,
             }
             sink.send(Msg{std::move(out)});
         },
-        std::move(id), std::move(tool_name), std::move(args), std::move(conversation));
+        std::move(id), std::move(tool_name), std::move(args), std::move(conversation),
+        std::move(cancel));
 }
 
 namespace {
@@ -2709,7 +2719,10 @@ Cmd kick_pending_tools(Model& m) {
             continue;
         }
         tc.hook_stage = ToolUse::HookStage::Running;
-        cmds.push_back(run_pre_tool_hooks(tc.id, tc.name, tc.args, m.d.current.id.value));
+        cmds.push_back(run_pre_tool_hooks(tc.id, tc.name, tc.args, m.d.current.id.value,
+                                          active_ctx(m.s.phase)
+                                              ? active_ctx(m.s.phase)->cancel
+                                              : http::CancelTokenPtr{}));
     }
     // A call whose hook verdict isn't in yet may neither prompt nor run.
     auto hook_pending = [](const ToolUse& tc) {
