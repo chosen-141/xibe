@@ -3,8 +3,9 @@
 
 #include <algorithm>
 #include <fstream>
-#include <mutex>
-#include <unordered_map>
+#include <map>
+
+#include <maya/runtime.hpp>   // maya::snapshot
 
 namespace xibe::tools::util::nested_instructions {
 
@@ -106,23 +107,28 @@ std::string format(const std::vector<Found>& found, const fs::path& root) {
 std::string for_read(std::string_view reader, const fs::path& target, const fs::path& root,
                      const fs::path& cwd,
                      const std::function<bool(const fs::path&)>& allowed) {
-    static std::mutex mu;
-    static std::unordered_map<std::string, std::unordered_set<std::string>> seen_by;
+    // Per conversation: the files already handed over. Lock-free; a race
+    // between two reads at most hands one file over twice.
+    using Seen = std::map<std::string, std::vector<std::string>>;
+    static maya::snapshot<Seen> seen_by;
     std::unordered_set<std::string> seen;
     {
-        std::lock_guard lk(mu);
-        // Bounded: a long session with many subagents keeps a few hundred
-        // short sets at most; drop them all rather than track ages.
-        if (seen_by.size() > 512) seen_by.clear();
-        seen = seen_by[std::string{reader}];
+        const auto cur = seen_by.load();
+        if (const auto it = cur->find(std::string{reader}); it != cur->end())
+            seen.insert(it->second.begin(), it->second.end());
     }
     auto found = collect(target, root, cwd, seen, allowed);
     if (found.empty()) return {};
-    {
-        std::lock_guard lk(mu);
-        auto& s = seen_by[std::string{reader}];
-        for (const auto& f : found) s.insert(f.file.string());
-    }
+    std::vector<std::string> added;
+    for (const auto& f : found) added.push_back(f.file.string());
+    seen_by.update([](const Seen& old, const std::string& who, const std::vector<std::string>& add) {
+        // Bounded: a long session with many subagents keeps a few hundred
+        // short lists at most; drop them all rather than track ages.
+        Seen next = old.size() > 512 ? Seen{} : old;
+        auto& v = next[who];
+        v.insert(v.end(), add.begin(), add.end());
+        return next;
+    }, std::string{reader}, std::move(added));
     return format(found, root);
 }
 
