@@ -18,6 +18,7 @@ inline constexpr std::string_view kDoingWork = R"md(<doing-work>
 - Never say a file was created, changed, or deleted unless a tool you called returned that result.
 - A `@read` result tagged [cached] still contains the file's content: use it, do not read the same file again.
 - FINISHING: after a change, verify it ONCE (run the tests or the command that shows it works). When that passes, the task is done: stop calling tools and write a short summary of what you changed. Do not run the same check again.
+- If you could not run it (no runtime, a browser or GUI app), say in your summary that you only read the code, and do not call it working or playable.
 - If a command cannot start at all (the shell itself fails), say so and finish with what you did; retrying will not fix it.
 </doing-work>
 )md";

@@ -55,6 +55,7 @@
 #include "xibe/tool/registry.hpp"
 #include "xibe/tool/tool_loading.hpp"
 #include "xibe/tool/tool_plan.hpp"
+#include "xibe/tool/unrun_work.hpp"   // "it works" on work nothing ran (#159)
 #include "xibe/runtime/app/update/stream_args.hpp"  // canonify_tool_args (`cmd`→`command`)
 #include "xibe/runtime/app/cmd_factory.hpp"        // wire_messages_for, compaction prompts
 #include "xibe/tool/commands.hpp"
@@ -1614,7 +1615,7 @@ void AgentServer::replay_history_body(const Cap& cap, const std::string& session
         replay_compactions_before(mi);
         const auto& m = thread.messages[mi];
         if (m.role == Role::User) {
-            if (m.text.empty()) continue;
+            if (m.text.empty() || m.text.starts_with("[xibe] ")) continue;
             send_update(cap, session_id, a::SU_UserMessageChunk{
                 text_block(m.text), a::Just(a::MessageId{m.id.value})});
         } else if (m.role == Role::Assistant) {
@@ -2741,6 +2742,11 @@ void AgentServer::run_turn(Io io, const Cap& cap, std::string session_id, std::s
     int salvaged_rounds = 0;
     bool force_text_retry = false;   // next sub-turn: re-prompt with NO tools
     bool budget_done = false;        // the one final tool-free retry has fired
+    bool unrun_gated = false;        // the #159 note went out this turn
+    // Where this turn starts in the thread (its user message).
+    const std::size_t turn_start = with_session(cap, session_id, [](Session& cs) {
+        return cs.thread.messages.empty() ? std::size_t{0} : cs.thread.messages.size() - 1;
+    }).value_or(std::size_t{0});
 
     for (int turn = 0; turn < 64; ++turn) {
         // A concurrent session/close|delete ends the turn at the next step.
@@ -2754,7 +2760,45 @@ void AgentServer::run_turn(Io io, const Cap& cap, std::string session_id, std::s
         force_text_retry = false;
         if (!error_msg.empty()) { errored = true; break; }
         if (cancelled) break;
-        if (stop != StopReason::ToolUse) break;
+        if (stop != StopReason::ToolUse) {
+            // "Complete and playable" when the program it needed was never
+            // found here (#159). Once a turn: it re-reads the logic and says
+            // it was only read. The note stays out of history replay.
+            if (!unrun_gated && turn + 1 < 64) {
+                // Copied out: the sessions lock is a leaf, and the check
+                // looks tools up in the registry.
+                auto msgs = with_session(cap, session_id,
+                    [](Session& cs, std::size_t from) {
+                        const auto& ms = cs.thread.messages;
+                        return std::vector<Message>(
+                            ms.begin() + static_cast<std::ptrdiff_t>(std::min(from, ms.size())),
+                            ms.end());
+                    }, turn_start).value_or(std::vector<Message>{});
+                std::string text;
+                if (!msgs.empty() && msgs.back().role == Role::Assistant
+                    && !msgs.back().error && msgs.back().tool_calls.empty()) {
+                    const auto& last = msgs.back();
+                    text = tools::unrun_work_note(
+                        msgs, 0, last.text.empty() ? last.streaming_text : last.text);
+                }
+                if (!text.empty()) {
+                    with_session(cap, session_id, [](Session& cs, std::string t) {
+                        Message n;
+                        n.role = Role::User;
+                        n.text = std::move(t);
+                        cs.thread.messages.push_back(std::move(n));
+                        return true;
+                    }, std::move(text));
+                    // The client shows the rewrite after the claim, not
+                    // glued to its last sentence.
+                    send_update(cap, session_id,
+                                a::SU_AgentMessageChunk{text_block("\n\n"), a::Nothing});
+                    unrun_gated = true;
+                    continue;
+                }
+            }
+            break;
+        }
 
         // Inspect the just-streamed assistant message's tool calls. A leaked
         // call from a weak local model carries the call_salvaged_ id. Memory

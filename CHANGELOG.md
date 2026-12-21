@@ -12,6 +12,15 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
   `xibe run` whose answer claims a run ("I ran…", "Output:" over a code
   block, "all tests pass") while no command ran is asked once to run it
   or call it a manual trace.
+- **xibe no longer calls work it couldn't run "complete and playable"**
+  (#159). With no Node.js, a model reviewed a browser game by reading it,
+  then said it was playable; its bots compared `Date.now()` with
+  `performance.now()` and could never fire. The prompt now says to state
+  when something was only read, and to trace the logic across files rather
+  than check that they parse. When a command's program was never found
+  (`node: not found`) and the final answer calls the work working, a
+  subagent, `xibe run` or an ACP turn is asked once to re-read the logic and
+  say it was checked by reading.
 - **macOS: commands can no longer write `.git/hooks`** or the other files
   git and editors trust. A read-only folder inside the writable project
   got only an "allow read" seatbelt rule, and seatbelt rules add up, so

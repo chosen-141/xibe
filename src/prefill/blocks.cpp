@@ -275,7 +275,7 @@ constexpr bool unchanged(std::string_view marked, std::uint64_t hash) {
 }
 // proof: exhaustive - one assert per fixed section and identity line.
 static_assert(unchanged(blocks::kFileEditing, 0x94640eb05f76bee2ull));
-static_assert(unchanged(blocks::kShell, 0x7f7d0080e53a3ea0ull));
+static_assert(unchanged(blocks::kShell, 0x28c82ee0af307df8ull));
 static_assert(unchanged(blocks::kOutputFormatting, 0x66d5b9035602b2bbull));
 static_assert(unchanged(blocks::kToolBatching, 0x08007ea3f291e66dull));
 static_assert(unchanged(blocks::kSearchStrategy, 0x726b80c0420722f6ull));
@@ -284,7 +284,7 @@ static_assert(unchanged(blocks::kBigCodebases, 0x00e1ca6bc05cdbaeull));
 static_assert(unchanged(blocks::kInHouseLanguages, 0xd3f28ac43b7a893aull));
 static_assert(unchanged(blocks::kConversationMemory, 0xd3596b4f345720fbull));
 static_assert(unchanged(blocks::kToolRules, 0x0864a00ba6fda30dull));
-static_assert(unchanged(blocks::kDoingWork, 0x3f5f30f20af1ae34ull));
+static_assert(unchanged(blocks::kDoingWork, 0x4fbb18f21ff68772ull));
 static_assert(unchanged(blocks::kOutputRules, 0x76fb7f5570131cd3ull));
 static_assert(unchanged(blocks::kMemoryTools, 0x90b91ec2e6007862ull));
 static_assert(unchanged(blocks::kXibeIdentity, 0xd26bd9a7f76991f9ull));

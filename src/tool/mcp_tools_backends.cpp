@@ -16,6 +16,7 @@
 #include "xibe/util/user_root.hpp"
 #include "xibe/tool/mcp_tools_backends.hpp"
 #include "xibe/tool/bg_jobs.hpp"   // background-job notices in the run loop
+#include "xibe/tool/unrun_work.hpp"   // "it works" on work nothing ran (#159)
 #include "xibe/tool/agent_jobs.hpp"   // background subagents, steering (#156)
 #include "xibe/runtime/app/wire_audit.hpp"
 #include "xibe/util/home_dir.hpp"
@@ -3049,6 +3050,8 @@ public:
         bool jobs_gated = false;
         // The finish gate for a claimed run no command backs has fired.
         bool claim_gated = false;
+        // The finish gate for "it works" on work nothing could run has fired.
+        bool unrun_gated = false;
 
         // Turn budget for THIS role. A read-only sweep converges quickly; an
         // implementation loop (edit → build → read errors → fix → re-run) is
@@ -3822,6 +3825,22 @@ public:
                             "you can run it, run it now and report what it actually prints. "
                             "Otherwise rewrite the answer without output or results you did "
                             "not see, and say plainly that it is a manual trace.";
+                        thread.messages.push_back(std::move(note));
+                        continue;
+                    }
+                }
+                // It calls the work working, and a program it needed was
+                // never found here (#159: "node: not found", then "complete
+                // and playable" with bots that could never fire). Once per
+                // run: it re-reads the logic and says it only read it.
+                if (!unrun_gated && !wrapup_nudged && turns < max_turns
+                    && !ctx.cancelled() && !run_reg.cancelled()) {
+                    auto text = tools::unrun_work_note(thread.messages, 0, asst.text);
+                    if (!text.empty()) {
+                        unrun_gated = true;
+                        Message note;
+                        note.role = Role::User;
+                        note.text = std::move(text);
                         thread.messages.push_back(std::move(note));
                         continue;
                     }
