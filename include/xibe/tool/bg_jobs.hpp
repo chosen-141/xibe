@@ -54,6 +54,16 @@ struct Done {
 // Take whatever `reader` has now; never blocks.
 [[nodiscard]] std::vector<Done> take(const maya::unlocked& cap, std::string_view reader);
 
+// Jobs `reader` started that it has not seen end: still running, or ended
+// with the report not yet taken. A run about to finish checks this so it
+// does not end on "tests pass" while the test run is still going.
+struct Open {
+    std::string id;
+    std::string command;
+    bool        ended = false;   // finished; the report is waiting in take()
+};
+[[nodiscard]] std::vector<Open> open_for(const maya::unlocked& cap, std::string_view reader);
+
 // File a finished job's report for `d.reader` (a background subagent's
 // end, which no observer watches).
 void post(const maya::unlocked& cap, Done d);

@@ -1088,6 +1088,17 @@ std::vector<Done> take(const maya::unlocked& cap, std::string_view reader) {
                            std::string{reader});
 }
 
+std::vector<Open> open_for(const maya::unlocked& cap, std::string_view reader) {
+    return bg_state().with(cap, [](const BgJobsState& s, std::string r) {
+        std::vector<Open> out;
+        for (const auto& [id, w] : s.watching)
+            if (w.adopted && w.reader == r) out.push_back({id, w.command, false});
+        for (const auto& d : s.inbox)
+            if (d.reader == r && d.notice.empty()) out.push_back({d.id, d.command, true});
+        return out;
+    }, std::string{reader});
+}
+
 void post(const maya::unlocked& cap, Done d) {
     bg_state().with(cap, [](BgJobsState& s, Done d) { s.deliver(std::move(d)); }, std::move(d));
 }

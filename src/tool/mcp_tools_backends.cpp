@@ -3044,6 +3044,8 @@ public:
         // into the turn cap and never emitting a report (the loop below then
         // salvages a stale early narration line instead of a real answer).
         bool wrapup_nudged = false;
+        // The finish gate for unseen background jobs has fired (once a run).
+        bool jobs_gated = false;
 
         // Turn budget for THIS role. A read-only sweep converges quickly; an
         // implementation loop (edit → build → read errors → fix → re-run) is
@@ -3756,6 +3758,39 @@ public:
                     && !ctx.cancelled() && !run_reg.cancelled()
                     && agent_jobs::has_unread(ctx.capability(), stats->session_id))
                     continue;
+                // It is ending while a job it started (a test run its shell
+                // timeout moved to the background) is still going, or ended
+                // unseen. Seen live: gpt-4.1 backgrounded a hung `make test`
+                // and answered "all tests pass" -- a wrong fix shipped as a
+                // verified one. Once per run, and only with turns left: a
+                // job that should outlive the run (a server) is allowed, the
+                // model just has to say so.
+                if (!jobs_gated && !wrapup_nudged && turns < max_turns
+                    && !ctx.cancelled() && !run_reg.cancelled()) {
+                    const auto open = bg_jobs::open_for(ctx.capability(), run_reader);
+                    if (!open.empty()) {
+                        jobs_gated = true;
+                        std::string text =
+                            "[xibe] Before you finish: background jobs you started have "
+                            "not reported a result you have seen.\n";
+                        for (const auto& o : open)
+                            text += "- " + o.id + " `" + o.command + "`: "
+                                  + (o.ended ? "finished, see below" : "STILL RUNNING") + "\n";
+                        for (auto& d : bg_jobs::take(ctx.capability(), run_reader))
+                            text += "\n" + bg_jobs::format_notice(d) + "\n";
+                        text += "\nDo not claim a result you have not seen. If your answer "
+                                "depends on one of these (tests, a build), get its result "
+                                "first: process_poll with a large wait_ms, or stop it and "
+                                "re-run it with a larger timeout (a test that never ends "
+                                "may be your own bug, e.g. an infinite loop). If a job is "
+                                "meant to keep running (a server), say so in your answer.";
+                        Message note;
+                        note.role = Role::User;
+                        note.text = std::move(text);
+                        thread.messages.push_back(std::move(note));
+                        continue;
+                    }
+                }
                 break;   // final text answer (or nothing left to do)
             }
         }
