@@ -3491,6 +3491,8 @@ public:
                         stats->cancelled  = true;
                         stats->turns      = turns;
                         stats->last_error = err;
+                        // Kept, so the session can be resumed from here.
+                        stats->final_thread = thread;
                     }
                     return "subagent cancelled while waiting to retry: " + err;
                 }
