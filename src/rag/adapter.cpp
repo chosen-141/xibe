@@ -792,6 +792,76 @@ struct Unavailable { std::string reason; };
 using DenseState = std::variant<dense::Unprobed, dense::Ready, dense::Unavailable>;
 
 // ─────────────────────────────────────────────────────────────────────────
+// The retrieval pipeline xibe drives, per Config. Retrieval and rag-bench
+// both build it here, so the bench measures the funnel users actually get
+// (it used to measure its own, with PRF on, which xibe ships off).
+struct PipelineParts {
+    bool prf = false, rerank = true, finish = true;   // finish: dedup/mmr/stitch/autocut
+    // A real embedder answered the probe. Without one the dense side is
+    // rag-cpp's hash fallback, and fusing with it cost MRR on every corpus
+    // measured (this repo's docs: 0.965 -> 0.774 before the reranker; a
+    // reviewer's mixed Chinese/English repo: 0.936 -> 0.705), so BM25 ranks
+    // alone and the reranker refines that.
+    bool dense = true;
+};
+[[nodiscard]] ::rag::pipeline::Pipeline make_pipeline(const Config& cfg, PipelineParts parts = {}) {
+    namespace pl = ::rag::pipeline;
+    pl::HybridRetrieveConfig hy;
+    hy.split        = ::rag::util::Splitter{};
+    hy.candidate_k  = 60;
+    hy.bm25_weight  = std::max(0.0f, cfg.bm25_weight);
+    hy.dense_weight = std::max(0.0f, cfg.dense_weight);
+    if (!parts.dense) {
+        // Weighted RRF is the fusion that honours a zero weight; convex
+        // ignores the weights and would still mix the hash vectors in.
+        hy.dense_weight = 0.0f;
+        hy.bm25_weight  = 1.0f;
+        hy.fusion       = pl::HybridRetrieveConfig::Fusion::rrf;
+    } else if (cfg.fusion == "rrf") {
+        // Weighted reciprocal-rank fusion — the ONLY mode that honours the
+        // public bm25/dense weights (convex ignores them by design).
+        hy.fusion = pl::HybridRetrieveConfig::Fusion::rrf;
+    } else {
+        // Convex (TM2C2) is the default: preserves score distributions RRF
+        // discards. Adaptive shifts alpha per query toward the retriever
+        // with the sharper (more confident) score curve.
+        hy.fusion            = pl::HybridRetrieveConfig::Fusion::convex;
+        hy.convex.adaptive   = cfg.adaptive_fusion;
+    }
+
+    pl::Pipeline p;
+    if (cfg.prf || parts.prf)
+        p.add(std::make_shared<pl::PrfExpandStage>(pl::ExpandConfig{}));
+    p.add(std::make_shared<pl::HybridRetrieveStage>(hy));
+    p.add(std::make_shared<pl::FilterStage>());
+    // The exact accuracy-preserving feature reranker the built-in
+    // standard()/quality()/context() pipelines use (deterministic, no model).
+    if (parts.rerank) p.add(pl::make_feature_rerank_stage());
+    if (parts.finish) {
+        // Fold near-duplicate passages BEFORE diversity/stitch so an LLM
+        // context window isn't spent re-reading paraphrased copies.
+        if (cfg.dedup) {
+            ::rag::rerank::DedupConfig dc;
+            dc.threshold = cfg.dedup_threshold;
+            p.add(::rag::rerank::make_dedup_stage(dc));
+        }
+        if (cfg.mmr)
+            p.add(::rag::rerank::make_mmr_stage(cfg.mmr_lambda));
+        if (cfg.stitch)
+            p.add(std::make_shared<pl::ParentStitchStage>(1));
+        // Autocut runs on the FINAL relevance order, right before top-k: it
+        // trims the low-relevance tail at the score knee so a query with
+        // three strong answers returns three, not k padded with weak matches.
+        if (cfg.autocut) {
+            ::rag::rerank::AutocutConfig ac;
+            ac.sensitivity = cfg.autocut_sensitivity;
+            p.add(::rag::rerank::make_autocut_stage(ac));
+        }
+    }
+    p.add(std::make_shared<pl::TopKStage>());
+    return p;
+}
+
 // Everything a retrieval reads or rebuilds. Lives in Impl::index, a
 // maya::guarded: every method below runs inside index.with(), so the lock is
 // implied by the receiver. Held across whole rebuilds on purpose; the UI's
@@ -953,53 +1023,7 @@ struct Index {
     // retriever is more confident. dedup folds near-duplicate passages and
     // autocut trims the low-relevance tail — both straight from best().
     void apply_pipeline(::rag::Engine& eng) {
-        namespace pl = ::rag::pipeline;
-        pl::HybridRetrieveConfig hy;
-        hy.split        = ::rag::util::Splitter{};
-        hy.candidate_k  = 60;
-        hy.bm25_weight  = std::max(0.0f, cfg.bm25_weight);
-        hy.dense_weight = std::max(0.0f, cfg.dense_weight);
-        if (cfg.fusion == "rrf") {
-            // Weighted reciprocal-rank fusion — the ONLY mode that honours the
-            // public bm25/dense weights (convex ignores them by design).
-            hy.fusion = pl::HybridRetrieveConfig::Fusion::rrf;
-        } else {
-            // Convex (TM2C2) is the default: preserves score distributions RRF
-            // discards. Adaptive shifts alpha per query toward the retriever
-            // with the sharper (more confident) score curve.
-            hy.fusion            = pl::HybridRetrieveConfig::Fusion::convex;
-            hy.convex.adaptive   = cfg.adaptive_fusion;
-        }
-
-        pl::Pipeline p;
-        if (cfg.prf)
-            p.add(std::make_shared<pl::PrfExpandStage>(pl::ExpandConfig{}));
-        p.add(std::make_shared<pl::HybridRetrieveStage>(hy));
-        p.add(std::make_shared<pl::FilterStage>());
-        // The exact accuracy-preserving feature reranker the built-in
-        // standard()/quality()/context() pipelines use (deterministic, no model).
-        p.add(pl::make_feature_rerank_stage());
-        // Fold near-duplicate passages BEFORE diversity/stitch so an LLM context
-        // window isn't spent re-reading paraphrased copies of the same content.
-        if (cfg.dedup) {
-            ::rag::rerank::DedupConfig dc;
-            dc.threshold = cfg.dedup_threshold;
-            p.add(::rag::rerank::make_dedup_stage(dc));
-        }
-        if (cfg.mmr)
-            p.add(::rag::rerank::make_mmr_stage(cfg.mmr_lambda));
-        if (cfg.stitch)
-            p.add(std::make_shared<pl::ParentStitchStage>(1));
-        // Autocut runs on the FINAL relevance order, right before top-k: it
-        // trims the low-relevance tail at the score knee so a query with three
-        // strong answers returns three, not k padded with weak matches.
-        if (cfg.autocut) {
-            ::rag::rerank::AutocutConfig ac;
-            ac.sensitivity = cfg.autocut_sensitivity;
-            p.add(::rag::rerank::make_autocut_stage(ac));
-        }
-        p.add(std::make_shared<pl::TopKStage>());
-        eng.with_pipeline(std::move(p));
+        eng.with_pipeline(make_pipeline(cfg, {.dense = std::holds_alternative<dense::Ready>(dense)}));
     }
 
     ::rag::plugin::Json embedder_spec() const {
@@ -3030,7 +3054,7 @@ int run(const std::string& root) {
                               : pl::HybridRetrieveConfig::Fusion::rrf;
             return hy;
         };
-        struct Rung { const char* name; pl::Pipeline pipe; };
+        struct Rung { std::string name; pl::Pipeline pipe; };
         std::vector<Rung> ladder;
         {   // bm25-only
             pl::Pipeline p;
@@ -3038,25 +3062,20 @@ int run(const std::string& root) {
             p.add(std::make_shared<pl::TopKStage>());
             ladder.push_back({"bm25-only", std::move(p)});
         }
-        {   // hybrid + prf
-            pl::Pipeline p;
-            p.add(std::make_shared<pl::PrfExpandStage>(pl::ExpandConfig{}));
-            p.add(std::make_shared<pl::HybridRetrieveStage>(hybrid_cfg(true)));
-            p.add(std::make_shared<pl::TopKStage>());
-            ladder.push_back({"hybrid+prf", std::move(p)});
-        }
-        {   // + feature-rerank
-            pl::Pipeline p;
-            p.add(std::make_shared<pl::PrfExpandStage>(pl::ExpandConfig{}));
-            p.add(std::make_shared<pl::HybridRetrieveStage>(hybrid_cfg(true)));
-            p.add(pl::make_feature_rerank_stage());
-            p.add(std::make_shared<pl::TopKStage>());
-            ladder.push_back({"+feature-rerank", std::move(p)});
-        }
-        {   // + mmr (the full quality funnel, PRF-prepended)
-            pl::Pipeline p = pl::Pipeline::quality_with(hybrid_cfg(true), cfg.mmr_lambda);
-            ladder.push_back({"+mmr", std::move(p)});
-        }
+        // The rest are xibe's own pipeline (make_pipeline), built up one
+        // stage at a time, with this run's XIBE_RAG_* settings and the same
+        // embedder check retrieval makes. They used to be a separate funnel
+        // with PRF always on -- which xibe ships OFF -- and hash-vector fusion
+        // even with no embedder, which retrieval did too until this bench
+        // showed it losing to BM25.
+        const std::string fused = std::string{have_dense ? "hybrid" : "bm25 (no embedder)"}
+                                + (cfg.prf ? "+prf" : "");
+        ladder.push_back({fused, make_pipeline(cfg, {.rerank = false, .finish = false, .dense = have_dense})});
+        ladder.push_back({"+feature-rerank", make_pipeline(cfg, {.finish = false, .dense = have_dense})});
+        ladder.push_back({"xibe default", make_pipeline(cfg, {.dense = have_dense})});
+        // PRF on top, for comparison, when this run has it off.
+        if (!cfg.prf) ladder.push_back({"  with prf (off)", make_pipeline(cfg, {.prf = true, .dense = have_dense})});
+        (void)hybrid_cfg;
 
         const std::size_t k = 10;
         namespace rep = maya::report;
