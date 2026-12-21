@@ -4,6 +4,8 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
 
 ## [Unreleased]
 
+## [0.9.83] - 2026-12-21
+
 ### Added
 - **Steer a running turn with [[Alt+Enter]].** Messages typed while the
   agent works used to wait for the whole turn to end. Press [[Alt+Enter]]
