@@ -263,13 +263,18 @@ Sent steer(const maya::unlocked& cap, const std::string& id, From from, std::str
 }
 
 bool stop(const maya::unlocked& cap, const std::string& id) {
-    return reg().with(cap, [](Registry& r, std::string id) {
+    // request_stop runs the run's stop_callbacks inline (its stream cancel,
+    // its tool waits); do it after the registry lock is released, so none of
+    // them can ever run, or block, under it.
+    auto src = reg().with(cap, [](Registry& r, std::string id) -> std::optional<std::stop_source> {
         Entry* e = running(r, id);
-        if (!e) return false;
-        e->stop.request_stop();
+        if (!e) return std::nullopt;
         touch(r, *e);
-        return true;
+        return e->stop;
     }, id);
+    if (!src) return false;
+    src->request_stop();
+    return true;
 }
 
 bool move_to_background(const maya::unlocked& cap, const std::string& id) {

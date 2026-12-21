@@ -1,6 +1,7 @@
 #include "xibe/tool/detach.hpp"
 
 #include <map>
+#include <optional>
 #include <utility>
 
 namespace xibe::tools::detach {
@@ -27,10 +28,15 @@ void close(const maya::unlocked& cap, const std::string& id) {
 }
 
 bool request(const maya::unlocked& cap, const std::string& id) {
-    return reg().with(cap, [](Map& m, std::string id) {
+    // Copy the source out and stop it after the lock is released:
+    // request_stop runs every stop_callback inline, and none may run under
+    // this registry's lock.
+    auto src = reg().with(cap, [](Map& m, std::string id) -> std::optional<std::stop_source> {
         auto it = m.find(id);
-        return it != m.end() && it->second.request_stop();
+        if (it == m.end()) return std::nullopt;
+        return it->second;
     }, id);
+    return src && src->request_stop();
 }
 
 } // namespace xibe::tools::detach

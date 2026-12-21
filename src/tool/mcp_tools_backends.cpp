@@ -66,8 +66,11 @@
 #include <mcp/tools/host.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstdint>
+#include <optional>
+#include <stop_token>
 
 #include <chrono>
 #include <cstdio>
@@ -87,6 +90,7 @@
 #include <vector>
 
 #include <nlohmann/json.hpp>
+#include <maya/runtime.hpp>
 
 namespace xibe::tools {
 
@@ -1070,9 +1074,10 @@ ResolvedAgent resolve_agent_type(std::string_view t) {
 
 std::string subagent_system_prompt(Io io, const AgentType& type, int max_turns,
                                    std::chrono::seconds wall,
-                                   const prefill::Reach& reach) {
+                                   const prefill::Reach& reach,
+                                   std::string_view model) {
     return prefill::subagent_prompt(io, provider::active(), type.role, type.read_only,
-                                    max_turns, wall, reach);
+                                    max_turns, wall, reach, model);
 }
 
 std::string summarize_call(const ToolUse& tc) {
@@ -1422,6 +1427,77 @@ bool subagent_tool_allowed(const tools::ToolDef& t, const AgentType& type,
     return true;
 }
 
+// ── Liveness for one blocking step of a subagent run ──────────────────────
+// The main thread has two nets a subagent lacked, which is how subagents got
+// "stuck randomly" while the main turn never did:
+//   stall     a stream that stays connected but makes no progress (a proxy's
+//             keep-alive pings reset the transport's idle clock forever).
+//             The main turn cancels and retries after 120 s of no events
+//             (update/meta.cpp, Tick); a subagent waited out the 30-minute
+//             transport cap.
+//   deadline  the run's wall clock was only checked between turns, so one
+//             stuck stream or tool ran far past it.
+// A helper on the step's own scope watches both and trips `trip`; the step
+// turns that into its cancel. Nothing crosses but atomics and stop sources.
+struct Liveness {
+    std::atomic<std::int64_t> last_ms{0};   // steady ms of the last progress
+    const std::stop_source    trip;         // watcher -> step: stop now
+    const std::stop_source    done;         // step -> watcher: finished
+    std::atomic<int>          why{0};       // 0 none, 1 stalled, 2 deadline
+};
+
+[[nodiscard]] std::int64_t steady_now_ms() noexcept {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+void watch_liveness(const maya::unlocked& cap, std::stop_token, maya::co_owned<Liveness> l,
+                    std::chrono::milliseconds stall_after,
+                    std::optional<std::chrono::steady_clock::time_point> deadline) {
+    while (!maya::delay_for(cap, l->done.get_token(), std::chrono::milliseconds(500))) {
+        if (deadline && std::chrono::steady_clock::now() >= *deadline) { l->why = 2; break; }
+        if (stall_after.count() > 0
+            && steady_now_ms() - l->last_ms.load(std::memory_order_relaxed) >= stall_after.count()) {
+            l->why = 1;
+            break;
+        }
+    }
+    if (l->why.load() != 0) std::stop_source(l->trip).request_stop();
+}
+
+// Run `f` with the watcher beside it. The scope joins the watcher on every
+// exit path; `done` is stopped first so the join is immediate.
+template <class F>
+auto run_watched(const maya::unlocked& cap, const maya::co_owned<Liveness>& l,
+                 std::chrono::milliseconds stall_after,
+                 std::optional<std::chrono::steady_clock::time_point> deadline, F&& f) {
+    l->last_ms.store(steady_now_ms(), std::memory_order_relaxed);
+    return maya::scope(cap, [&](maya::nursery& n) {
+        auto watcher = n.spawn(watch_liveness, l, stall_after, deadline);
+        struct Done {
+            const Liveness& l;
+            ~Done() { std::stop_source(l.done).request_stop(); }
+        } done{*l};
+        return f();
+    });
+}
+
+// The stream stall limit: the main turn's (120 s, 600 s on a server you run,
+// where a long prompt is processed in silence). XIBE_SUBAGENT_STALL_SECS
+// overrides it, 0 turns it off.
+[[nodiscard]] std::chrono::milliseconds subagent_stall_after(bool local) {
+    if (const char* s = std::getenv("XIBE_SUBAGENT_STALL_SECS")) {
+        char* end = nullptr;
+        const long v = std::strtol(s, &end, 10);
+        if (end != s && v >= 0 && v < 86'400) return std::chrono::seconds(v);
+    }
+    return local ? std::chrono::seconds(600) : std::chrono::seconds(120);
+}
+
+// A stream cut at the run's time limit: not an error to retry, the run is
+// out of time and goes straight to its report.
+constexpr std::string_view kStreamDeadlineCut = "stream stopped at the run's time limit";
+
 provider::StreamResult run_one_completion(Thread& thread,
                               const subagent::Config& cfg,
                               const AgentType& type,
@@ -1747,7 +1823,8 @@ provider::StreamResult run_one_completion(Thread& thread,
         // says so (dropping the tools already changes the cached prefix).
         req.system_prompt = subagent_system_prompt(IoAccess::grant(), type, max_turns, wall,   // subagent runs on a tool worker
                                                    no_tools ? prefill::Reach{}
-                                                            : tools::tool_loading::reach_of(tr.pool, plan));
+                                                            : tools::tool_loading::reach_of(tr.pool, plan),
+                                                   req.model);
         if (search_scope) *search_scope = no_tools ? SearchScope{} : std::move(plan.scope);
     }
     // The forced final report: no tools on the wire, so the model can only
@@ -1864,9 +1941,13 @@ provider::StreamResult run_one_completion(Thread& thread,
     // Reasoning and answer text as --events lines; top-level run only.
     TextEvents text_events(stats && stats->events && ctx.depth == 0,
                            stats ? stats->turns + 1 : 0);
+    auto lv = maya::co_owned<Liveness>::make();
     auto sink = [&](Msg m) {
             auto* sm = std::get_if<msg::StreamMsg>(&m);
             if (!sm) return;
+            // Any decoded event is progress (heartbeats included: providers
+            // send them through long reasoning); raw keep-alive bytes are not.
+            lv->last_ms.store(steady_now_ms(), std::memory_order_relaxed);
             std::visit([&](auto&& e) {
                 using T = std::decay_t<decltype(e)>;
                 if constexpr (std::same_as<T, StreamTextDelta>) {
@@ -2044,6 +2125,16 @@ provider::StreamResult run_one_completion(Thread& thread,
         stop_cbs.push_back(std::make_unique<StopCb>(t, trip));
     if (ctx.cancelled()
         || (run_reg && run_reg->cancelled())) cancel->cancel();
+    // The watcher stops the stream the same way Esc does.
+    stop_cbs.push_back(std::make_unique<StopCb>(lv->trip.get_token(), trip));
+    const bool local_wire = [&] {
+        const provider::Selection s = req.selection ? *req.selection : provider::active();
+        return s.kind == provider::Kind::OpenAI && !s.openai_endpoint.use_tls;
+    }();
+    const auto stall_after = subagent_stall_after(local_wire);
+    // The final report (no tools) is what a run out of time still owes; only
+    // the working turns are cut at the deadline.
+    const auto cut_at = no_tools ? std::nullopt : ctx.deadline;
     // On screen before the first byte: the view says it's thinking.
     pump(/*force=*/true);
     // Same adapter dispatch_stream applies, so a seam that bypasses dispatch
@@ -2051,23 +2142,37 @@ provider::StreamResult run_one_completion(Thread& thread,
     // split. A second pass over already-split calls changes nothing.
     provider::ParallelFanout fan{sink};
     const auto fan_sink = fan.sink();
-    if (!route_provider.empty() && cfg.stream_to) {
-        // A role pinned on another endpoint. stream_to resolves that
-        // provider's own credential before dispatching — see the auth block
-        // above for why this path skips the active-provider lookup.
-        result = cfg.stream_to(ctx.capability(), route_provider, std::move(req), fan_sink);
-    } else if (cfg.stream) {
-        result = cfg.stream(ctx.capability(), std::move(req), fan_sink);
-    } else {
+    result = run_watched(ctx.capability(), lv, stall_after, cut_at, [&]() -> provider::StreamResult {
+        if (!route_provider.empty() && cfg.stream_to) {
+            // A role pinned on another endpoint. stream_to resolves that
+            // provider's own credential before dispatching — see the auth block
+            // above for why this path skips the active-provider lookup.
+            return cfg.stream_to(ctx.capability(), route_provider, std::move(req), fan_sink);
+        }
+        if (cfg.stream) return cfg.stream(ctx.capability(), std::move(req), fan_sink);
         provider::anthropic::AnthropicProvider p;
-        result = p.stream(ctx.capability(), std::move(req), fan_sink);
-    }
+        return p.stream(ctx.capability(), std::move(req), fan_sink);
+    });
     fan.finish();
     // Deregister before anything else runs: the callbacks capture `cancel`,
     // and a late stop must not trip it once the stream has already settled.
     // stop_callback's destructor blocks until a callback already in flight on
     // another thread has returned, so this is race-free by the standard.
     stop_cbs.clear();
+    // The watcher cut it: a stall is a transient failure the retry loop
+    // handles ("stall" classifies Transient); the deadline is not retried.
+    if (const int why = lv->why.load(); why != 0 && !result.ok()) {
+        if (why == 1) {
+            result = provider::StreamResult::failed(
+                "stream stalled \xe2\x80\x94 no events for "
+                + std::to_string(std::chrono::duration_cast<std::chrono::seconds>(stall_after).count())
+                + "s");
+        } else {
+            result = provider::StreamResult::failed(std::string{kStreamDeadlineCut});
+        }
+        AGT_LOG(Tool, Warn, "subagent.stream_cut", "why={} model={}",
+                why == 1 ? "stall" : "deadline", req_model);
+    }
     pump(/*force=*/true);   // flush the throttled tail
     text_events.flush();
     if (stats && stats->events && ctx.depth == 0)
@@ -2627,7 +2732,13 @@ public:
 
         bool is_error = false;
         std::string report;
-        {
+        // Everything from here to finish_and_get is fenced: the task call
+        // waiting on this run only returns when the entry leaves Running, so
+        // a throw that skipped finish_and_get (a disk error saving the
+        // transcript, a non-std exception from the run) left its card
+        // spinning until Esc. Every step may fail; the run still finishes.
+        auto fenced = [](auto&& f) { try { f(); } catch (...) {} };
+        fenced([&] {
             // On screen from the first frame: what it was asked.
             std::vector<Message> opening = st.history;
             Message ask;
@@ -2635,18 +2746,23 @@ public:
             ask.text = l.req.prompt;
             opening.push_back(std::move(ask));
             agent_jobs::set_transcript(cap, id, std::move(opening));
-        }
+        });
         try {
             XibeSubagentRunner runner;
             report = runner.run_with_stats(c, l.req, is_error, &st);
         } catch (const std::exception& e) {
             is_error = true;
             report = std::string{"[subagent failed: "} + e.what() + "]";
+        } catch (...) {
+            is_error = true;
+            report = "[subagent failed: unknown error]";
         }
-        if (!st.model.empty()) agent_jobs::set_model(cap, id, st.model);
-        if (!st.final_thread.messages.empty())
-            agent_jobs::set_transcript(cap, id, transcript_snapshot(st.final_thread.messages, st.model, &st));
-        save_finished(l.req, st);
+        fenced([&] {
+            if (!st.model.empty()) agent_jobs::set_model(cap, id, st.model);
+            if (!st.final_thread.messages.empty())
+                agent_jobs::set_transcript(cap, id, transcript_snapshot(st.final_thread.messages, st.model, &st));
+        });
+        fenced([&] { save_finished(l.req, st); });
 
         using agent_jobs::State;
         const State state = l.stop.stop_requested() ? State::Stopped
@@ -2899,6 +3015,9 @@ public:
         const auto run_started = std::chrono::steady_clock::now();
         CallContext live = ctx;
         live.cap.set(ctx.cap.get());
+        // This run's own deadline, not the enclosing one: the stream watcher
+        // cuts at it (run_one_completion reads ctx.deadline).
+        live.deadline = run_deadline;
         // The structured twin of the feed: one Child per tool call, sent
         // with every progress update so the card can draw real nested cards.
         std::vector<ToolUse::Child> children;
@@ -3141,6 +3260,13 @@ public:
                 if (!thread.messages.empty()
                     && thread.messages.back().role == Role::Assistant)
                     thread.messages.pop_back();
+                // Cut at the time limit mid-reply: out of time, not broken.
+                // Same exit as the check at the top of the turn.
+                if (err == kStreamDeadlineCut) {
+                    last_error.clear();
+                    deadline_hit = true;
+                    break;
+                }
                 // CUT OFF at the output limit: the turn is lost, the RUN is
                 // not. This used to end the whole subagent -- 49 turns of
                 // reading thrown away because one `write` was too long to
@@ -3400,7 +3526,19 @@ public:
                                                 && prefetched[call_index].has_value();
                     auto res = was_prefetched
                         ? std::move(*prefetched[call_index])
-                        : tool::DynamicDispatch::execute(child.capability(), tc.name.value, tc.args, tool_ctx);
+                        : [&] {
+                              // A tool still running at the run's deadline is
+                              // stopped the way Esc stops it; the turn after
+                              // then ends the run at the top-of-turn check.
+                              auto tlv = maya::co_owned<Liveness>::make();
+                              tool_ctx.cancel.push_back(tlv->trip.get_token());
+                              return run_watched(child.capability(), tlv,
+                                                 std::chrono::milliseconds{0}, run_deadline,
+                                                 [&] {
+                                  return tool::DynamicDispatch::execute(
+                                      child.capability(), tc.name.value, tc.args, tool_ctx);
+                              });
+                          }();
                     // Same tool.exec record the main loop emits, so a headless
                     // `xibe run` and a subagent turn are as diagnosable as
                     // an interactive one. A failing tool is Warn (and therefore
