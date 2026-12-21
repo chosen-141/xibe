@@ -5,6 +5,26 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
 ## [Unreleased]
 
 ### Fixed
+- **A thread that changes provider keeps working.** Tool-call ids from one
+  provider went back to the next unchanged, and Anthropic takes only
+  `[a-zA-Z0-9_-]` (Kimi's are `functions.read:0`) while Mistral wants exactly
+  nine letters and digits, so the request 400'd. Ids and invented tool names
+  are now rewritten to what each provider takes; its own ids pass untouched.
+- **A long session no longer dies on its last turns.** The output budget was
+  the model's full 64k-128k even when the prompt filled most of the window,
+  and Anthropic and OpenAI reject input + max_tokens over the window. It now
+  fits the room left. An overflow error that names no smaller window used to
+  end the turn; it now resends 15% smaller and compacts at the next pause,
+  and xibe recognises the wordings of Bedrock, Vertex, DeepInfra, Novita,
+  Z.ai, TGI, LiteLLM and vLLM besides Anthropic and OpenAI.
+- **An empty compaction reply no longer replaces the conversation** with
+  "[compaction produced no text]"; the conversation is kept as it was. The
+  summary now also keeps exact paths, commands and errors, the git state
+  (committed, pushed) and the ids of jobs and subagents still running.
+- **The prompt now covers git safety, scope and the final answer**: don't
+  reset or discard changes xibe didn't make, commit or push only when
+  asked; a question gets an answer, not an edit; the final answer leads
+  with the outcome and names what wasn't verified.
 - **xibe no longer reports a run that didn't happen** (#165). Asked to
   check a tie-break, a model showed "output from a temporary script" that
   no script produced, and the hand trace behind it was wrong. The prompt
