@@ -684,6 +684,28 @@ int main() {
         check(!saw_note->load(), "E3: no 'smaller pieces' note for a thinking cut-off");
     }
 
+    // ── E4. A final answer that presents a run no command backs (#165). ──
+    // "Output from a temporary script" with no script run gets one note;
+    // the corrected answer is the report. A second claim is not nudged again.
+    {
+        auto saw_note = std::make_shared<std::atomic<int>>(0);
+        install_scripted_stream([saw_note](int turn, const provider::Request& req,
+                                           const provider::EventSink& sink) {
+            for (const auto& m : req.messages)
+                if (m.role == Role::User && has(m.text, "no command ran in this session"))
+                    ++*saw_note;
+            if (turn == 0)
+                emit_text(sink, "Output from a temporary script:\n```\n['J', 'L', 'K']\n```");
+            else
+                emit_text(sink, "MANUAL_TRACE: L (900) before J (915), so L, J, K.");
+            emit_finish(sink, StopReason::EndTurn);
+        });
+        auto out = run_task("check the shortlist tie-break");
+        check(!out.is_error && has(out.text, "MANUAL_TRACE"),
+              "E4: the claimed run is questioned and the corrected answer kept");
+        check(saw_note->load() == 1, "E4: exactly one note");
+    }
+
     // ── F. Cancellation interrupts retry backoff. ────────────────────────
     {
         auto cancel = std::make_shared<std::stop_source>();

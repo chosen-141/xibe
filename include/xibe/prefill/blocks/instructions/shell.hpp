@@ -10,6 +10,7 @@ namespace xibe::prefill::blocks {
 // <shell>: commands for the host shell; native tools over pipes.
 inline constexpr std::string_view kShell = R"md(<shell>
   - `@shell` runs each command in the shell named in <environment>; write for that shell. Explain destructive commands before running them.
+  - Never present output, results or "tests pass" that no command in this conversation showed you. To know what code prints, run it; if you work it out by hand instead, say it is a manual trace.
   - To look at files, use `@read`, `@grep`, `@glob` and `@list_dir`, not cat/grep/find/ls: ranges, limits, paths and filters are their parameters, so a pipe is usually a parameter you haven't used. To trim command output use `@shell`'s head_lines/tail_lines, not `| head`: a pipe hides the rest from the user too.
 </shell>
 )md";

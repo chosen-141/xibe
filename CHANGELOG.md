@@ -4,6 +4,15 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
 
 ## [Unreleased]
 
+### Fixed
+- **xibe no longer reports a run that didn't happen** (#165). Asked to
+  check a tie-break, a model showed "output from a temporary script" that
+  no script produced, and the hand trace behind it was wrong. The prompt
+  now says never to present output no command showed, and a subagent or
+  `xibe run` whose answer claims a run ("I ran…", "Output:" over a code
+  block, "all tests pass") while no command ran is asked once to run it
+  or call it a manual trace.
+
 ## [0.9.83] - 2026-12-21
 
 ### Added

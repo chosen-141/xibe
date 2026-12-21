@@ -43,6 +43,7 @@
 #include "xibe/prefill/gather.hpp"   // default_system_prompt, learned_ids_in_prompt
 #include "xibe/prefill/policy.hpp"
 #include "xibe/domain/retrieved_context.hpp"
+#include "xibe/domain/run_claims.hpp"
 #include "xibe/domain/static_assert_msg.hpp"
 #include "xibe/provider/provider.hpp"
 #include "xibe/provider/selection.hpp"
@@ -3046,6 +3047,8 @@ public:
         bool wrapup_nudged = false;
         // The finish gate for unseen background jobs has fired (once a run).
         bool jobs_gated = false;
+        // The finish gate for a claimed run no command backs has fired.
+        bool claim_gated = false;
 
         // Turn budget for THIS role. A read-only sweep converges quickly; an
         // implementation loop (edit → build → read errors → fix → re-run) is
@@ -3787,6 +3790,38 @@ public:
                         Message note;
                         note.role = Role::User;
                         note.text = std::move(text);
+                        thread.messages.push_back(std::move(note));
+                        continue;
+                    }
+                }
+                // It presents a program's output, or "all tests pass", and
+                // no command ran in this run (#165: "output from a temporary
+                // script" that was a hand trace, and a wrong one). Once per
+                // run: it runs the thing, or says the result is a trace.
+                if (!claim_gated && !wrapup_nudged && turns < max_turns
+                    && !ctx.cancelled() && !run_reg.cancelled()) {
+                    const auto claim = run_claims::claimed_run(asst.text);
+                    const bool ran_a_command = [&] {
+                        for (const auto& msg : thread.messages)
+                            for (const auto& tc : msg.tool_calls) {
+                                if (!tc.is_terminal()) continue;
+                                const auto def = tools::find(tc.name.value);
+                                tools::EffectSet eff = def ? def->effects : tools::EffectSet{};
+                                if (const auto* sp = tools::spec::lookup(tc.name.value)) eff = sp->effects;
+                                if (eff.has(tools::Effect::Exec)) return true;
+                            }
+                        return false;
+                    }();
+                    if (!claim.empty() && !ran_a_command) {
+                        claim_gated = true;
+                        Message note;
+                        note.role = Role::User;
+                        note.text =
+                            "[xibe] Your answer presents a run (\"" + claim + "\"), but no "
+                            "command ran in this session, so that output was never seen. If "
+                            "you can run it, run it now and report what it actually prints. "
+                            "Otherwise rewrite the answer without output or results you did "
+                            "not see, and say plainly that it is a manual trace.";
                         thread.messages.push_back(std::move(note));
                         continue;
                     }
