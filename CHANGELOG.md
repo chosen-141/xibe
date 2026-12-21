@@ -25,6 +25,11 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
   reset or discard changes xibe didn't make, commit or push only when
   asked; a question gets an answer, not an edit; the final answer leads
   with the outcome and names what wasn't verified.
+- **Tool misses say where to look next.** A read of a path whose folder
+  doesn't exist names the nearest one that does; a minified file's one huge
+  line comes back as a marked excerpt; an edit whose old text is gone but
+  whose new text is there says it may already be applied; a command moved
+  to the background on timeout says not to start a second copy.
 - **xibe no longer reports a run that didn't happen** (#165). Asked to
   check a tie-break, a model showed "output from a temporary script" that
   no script produced, and the hand trace behind it was wrong. The prompt
