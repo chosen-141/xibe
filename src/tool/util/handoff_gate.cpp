@@ -476,18 +476,24 @@ maya::snapshot<MaskMemo>& mask_memo() {
 }  // namespace
 
 bool masked_for_tools(const fs::path& p) {
+    // Not tied to --sandbox off: this keeps secrets out of the search index,
+    // whose passages are sent to embedders and injected unasked.
     if (sandbox_cfg::is_masked_name(xibe::util::path_utf8(p.filename()))) return true;
     return under_mask_root(absolute_in_workspace(p));
 }
 
 Verdict check_masked(const fs::path& raw, std::string_view tool, bool writing) {
     Verdict v;
+    // Off: a project's own .env is the task's business (the shell reads it
+    // anyway), so the name masks lift. The credential dirs under home and
+    // the user's own mask list stay: those were never the project's.
+    const bool off = sandbox::requested_mode() == sandbox::Mode::Off;
     const fs::path p = absolute_in_workspace(raw);
     std::error_code ec;
     const fs::path canon = fs::weakly_canonical(p, ec);
     const bool under = under_mask_root(p) || (!ec && under_mask_root(canon));
-    bool named = sandbox_cfg::is_masked_name(xibe::util::path_utf8(p.filename()))
-                 || (!ec && sandbox_cfg::is_masked_name(xibe::util::path_utf8(canon.filename())));
+    bool named = !off && (sandbox_cfg::is_masked_name(xibe::util::path_utf8(p.filename()))
+                 || (!ec && sandbox_cfg::is_masked_name(xibe::util::path_utf8(canon.filename()))));
     // A NEW credential file is the user's to create ("add FOO to .env"), as
     // it is from a command: only an existing one holds a secret to protect.
     if (writing && named && !fs::exists(fs::symlink_status(p, ec))) named = false;
@@ -497,8 +503,10 @@ Verdict check_masked(const fs::path& raw, std::string_view tool, bool writing) {
                + (named ? "(a credential file: .env, keys, tokens)"
                         : "(Settings \xe2\x80\xba Sandbox \xe2\x80\xba Masked, or a credential "
                           "path under your home)")
-               + ", so commands can't " + (writing ? "write" : "read")
-               + " it either. Ask the user for what you need instead.";
+               + (off ? std::string{". "}
+                      : std::string{", so commands can't "} + (writing ? "write" : "read")
+                            + " it either. ")
+               + "Ask the user for what you need instead.";
     return v;
 }
 

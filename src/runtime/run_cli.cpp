@@ -7,6 +7,7 @@
 #include "xibe/io/shared_file.hpp"
 
 #include "xibe/tool/one_shot.hpp"
+#include "xibe/tool/util/live_children.hpp"   // the forced exit
 
 #include <maya/runtime.hpp>
 #include <nlohmann/json.hpp>
@@ -127,6 +128,21 @@ void watch_signals(std::stop_token, maya::co_owned<Watch> w,
     w->ready = true;
     w->ready.notify_all();
     int seen = 0;
+    // Once the run is told to stop (a signal or --timeout), it has this long
+    // to unwind. A step that ignores the token (a hook command, a wedged
+    // syscall) must not keep a harness waiting on a run it already gave up
+    // on: past the grace, its children die and xibe exits.
+    constexpr auto kStopGrace = std::chrono::seconds{15};
+    std::optional<clock::time_point> stop_by;
+    auto force_exit = [&](const char* why) {
+        std::fputs(why, stderr);
+        std::fflush(stderr);
+        tools::util::kill_live_children();
+        std::fflush(nullptr);
+        const int g = w->got.load();
+        std::_Exit(g >= 0 ? exit_code_for(Status::Cancelled, static_cast<maya::sig>(g))
+                          : exit_code_for(Status::Timeout, std::nullopt));
+    };
     while (!w->done.stop_requested()) {
         std::chrono::milliseconds wait{20};
         if (deadline && !w->cancel.stop_requested()) {
@@ -138,16 +154,16 @@ void watch_signals(std::stop_token, maya::co_owned<Watch> w,
             w->timed_out = true;
             std::stop_source(w->cancel).request_stop();
         }
+        if (w->cancel.stop_requested() && !stop_by) stop_by = clock::now() + kStopGrace;
+        if (stop_by && clock::now() >= *stop_by && !w->done.stop_requested())
+            force_exit("xibe run: still stopping after 15s; forced exit\n");
         for (auto s : sigs->take()) {
             if (++seen == 1) {
                 w->got = static_cast<int>(s);
                 std::fputs("\nxibe run: stopping (again to force)\n", stderr);
                 std::stop_source(w->cancel).request_stop();
             } else {
-                std::fputs("xibe run: forced exit\n", stderr);
-                std::fflush(stderr);
-                std::_Exit(exit_code_for(Status::Cancelled,
-                                         static_cast<maya::sig>(w->got.load())));
+                force_exit("xibe run: forced exit\n");
             }
         }
     }

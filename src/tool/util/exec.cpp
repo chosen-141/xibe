@@ -8,8 +8,10 @@
 
 #include <maya/core/target.hpp>
 #include "xibe/tool/util/exec.hpp"
+#include "xibe/tool/util/live_children.hpp"
 
 #include <algorithm>
+#include <map>
 #include <thread>
 #include <cstdlib>
 #include <cstring>
@@ -39,6 +41,7 @@
 #endif
 
 #if !MAYA_OS_WINDOWS
+#  include <csignal>      // kill_live_children
 #  include <fcntl.h>
 #  include <sys/stat.h>    // FullLog: mkdir/lstat
 #  include <unistd.h>
@@ -78,6 +81,54 @@ constexpr std::uint64_t kBrokerToken = 3;
 constexpr std::uint64_t kInToken   = 4;
 constexpr std::uint64_t kErrToken  = 5;
 constexpr std::uint64_t kBridgeToken = 6;
+
+// Every running child's pid, for kill_live_children. A child leaves the
+// list when its exit is SEEN (it is a zombie until reaped, so its pid can't
+// have been reused yet), before it is reaped.
+struct LiveChildren {
+    std::map<std::uint64_t, long> pids;
+    std::uint64_t                 next = 0;
+};
+maya::guarded<LiveChildren>& live_children() {
+    static maya::guarded<LiveChildren> r;
+    return r;
+}
+// Registered for the scope of one child; drop() when its exit is seen.
+// Called from a pump or run_child, outside every lock, so it re-states
+// `unlocked` for its two short map operations.
+class LiveChild {
+  public:
+    explicit LiveChild(long pid) {
+        if (pid <= 0) return;
+        key_ = maya::thread_root([&](const maya::unlocked& cap) {
+            return live_children().with(cap, [](LiveChildren& l, long p) {
+                l.pids.emplace(++l.next, p);
+                return l.next;
+            }, pid);
+        });
+    }
+    void drop() noexcept {
+        if (key_ == 0) return;
+        maya::thread_root([&](const maya::unlocked& cap) {
+            live_children().with(cap, [](LiveChildren& l, std::uint64_t k) { l.pids.erase(k); }, key_);
+        });
+        key_ = 0;
+    }
+    ~LiveChild() { drop(); }
+    LiveChild(const LiveChild&) = delete;
+    LiveChild& operator=(const LiveChild&) = delete;
+  private:
+    std::uint64_t key_ = 0;
+};
+
+template <class Proc>
+[[nodiscard]] long live_pid([[maybe_unused]] Proc& p) {
+#if MAYA_OS_WINDOWS
+    return 0;   // the job object kills the tree with xibe
+#else
+    return static_cast<long>(p.id());
+#endif
+}
 
 // XIBE_STOP_TRACE=1 logs the exec stop sequence to stderr, each line
 // prefixed with ms since `since`.
@@ -711,6 +762,7 @@ class JaalSession final : public mt::Session {
         // The pump is the only thread that waits on or registers with the
         // reactor; Core owns it so the waker stays valid for stop().
         auto& reactor = core->reactor.drive(PumpKey{});
+        LiveChild live{live_pid(proc)};
         core->s.with(cap, [](Stream& s, std::size_t w) { s.cap = w; }, window);
         auto exit_reg = reactor.watch(proc.exit_handle().get(), pf::interest::read, kExitToken);
         if (!exit_reg) {
@@ -745,10 +797,22 @@ class JaalSession final : public mt::Session {
         // After a stop, the pipe can stay open forever if a descendant left
         // the process group. Stop waiting for EOF this long after the exit.
         std::optional<clock_t_::time_point> give_up_eof;
+        // Process shutdown asks through the pool's token, which nothing
+        // used to connect to the reactor: an idle job's pump slept through
+        // it, the pool abandoned it, and the job outlived xibe (in the
+        // sandbox, still holding the caller's stdout). Wake on it.
+        std::stop_callback wake_on_shutdown{pool_stop, [&core] { core->reactor.wake(); }};
 
         while (!(exited && eof)) {
             // Stop: asked by the handle, or the process is shutting down.
-            const bool stopping = core->stop.load() || pool_stop.stop_requested();
+            const bool shutting_down = pool_stop.stop_requested();
+            const bool stopping = core->stop.load() || shutting_down;
+            // Exiting: no time for a graceful stop (the pool's grace is
+            // about as long as ours), so the whole tree goes now.
+            if (shutting_down && !exited && (!kill_at || *kill_at != clock_t_::time_point::max())) {
+                kill_all();
+                kill_at = clock_t_::time_point::max();
+            }
             if (stopping && !kill_at && !exited) {
 #if MAYA_OS_WINDOWS
                 // A graceful stop only ends the leader here, and a surviving
@@ -792,6 +856,7 @@ class JaalSession final : public mt::Session {
                     if (closed) { out_reg.reset(); eof = true; }
                 } else if (r.token == kExitToken && (r.readable || r.hangup)) {
                     exited = true;
+                    live.drop();
                     exit_reg = {};
                 } else if (r.token == kBrokerToken && (r.readable || r.hangup)) {
                     // false: the listener is done (guest gone). Stop watching
@@ -1020,6 +1085,7 @@ ChildResult run_child(const ChildRun& run) {
     auto st = start_child(run);
     if (!st) { r.start_error = st.error(); stamp(); return r; }
     auto& proc = st->proc;
+    LiveChild live{live_pid(proc)};
 
     auto reactor = reactor_t::create();
     if (!reactor) {
@@ -1277,6 +1343,7 @@ ChildResult run_child(const ChildRun& run) {
                 else if (e.hangup) err_reg.reset();
             } else if (e.token == kExitToken && (e.readable || e.hangup)) {
                 exited = true;
+                live.drop();
             } else if (e.token == kInToken && (e.writable || e.hangup)) {
                 feed();
             } else if (e.token == kBrokerToken && e.readable) {
@@ -1404,6 +1471,32 @@ std::size_t fan_out_width() noexcept {
 
 mt::Splitter make_splitter() {
     return mt::Splitter{scope_fan_out, fan_out_width()};
+}
+
+// Re-states `unlocked` for one map read: called on the way to _Exit, from
+// the signal watcher or main, with no xibe lock held.
+void kill_live_children() noexcept {
+#if !MAYA_OS_WINDOWS
+    std::vector<long> pids;
+    try {
+        pids = maya::thread_root([](const maya::unlocked& cap) {
+            return live_children().read(cap, [](const LiveChildren& l) {
+                std::vector<long> out;
+                for (const auto& [_, p] : l.pids) out.push_back(p);
+                return out;
+            });
+        });
+    } catch (...) {
+        return;
+    }
+    // Each child leads its own process group (new_session), so the group
+    // takes its descendants; the pid itself covers a sandboxed one, whose
+    // box dies with it.
+    for (const long p : pids) {
+        ::kill(static_cast<pid_t>(-p), SIGKILL);
+        ::kill(static_cast<pid_t>(p), SIGKILL);
+    }
+#endif
 }
 
 }  // namespace xibe::tools::util

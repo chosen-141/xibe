@@ -326,13 +326,29 @@ Both apply to that run only. Your saved sandbox setting is untouched.
 
 | Mode | Behaviour |
 | --- | --- |
-| `auto` (default) | Use a sandbox if one is available; otherwise run without and say so. |
+| `auto` (default) | Use a sandbox if one is available; otherwise run without and say so. In a container, `auto` means off (see below). |
 | `on` | Require one. Refuse to start if the machine can't provide it. |
-| `off` | No sandbox, including the write gate above. "Off" means off. |
+| `off` | No sandbox, including the write gate above. xibe's own file tools may then read a project's `.env` (the shell can); the credential folders under your home and your mask list stay masked. "Off" means off. |
 
 ```sh
 xibe --sandbox on
 ```
+
+`XIBE_SANDBOX=auto|on|off` does the same as the flag, for a harness that sets the environment more easily than the command line. The flag wins.
+
+### Containers, CI boxes and benchmarks
+
+A container is already the isolation. Wrapping each command again would cost a task in a throwaway box what it needs: a file written to `/tmp` in one command would be gone in the next, a server started in one command couldn't be reached from another, and writes outside the project (installing a package system-wide, editing `/etc/nginx`) would be refused. So when xibe sees it runs in a container (Docker, Podman, Kubernetes, LXC, systemd-nspawn), or `xibe run` runs as root (how agent benchmarks and cloud sandboxes run agents), `--sandbox auto` turns the sandbox off and says why:
+
+```text
+xibe: sandbox: off (running in a container (Docker), which is the isolation; --sandbox on to wrap commands anyway)
+```
+
+There, `xibe run` also lets its own file tools read and write anywhere on the machine, as the shell can.
+
+- A VM or box xibe can't recognise: set `XIBE_HOST_DISPOSABLE=1`.
+- A container you want walls inside: `--sandbox on`, or `XIBE_HOST_DISPOSABLE=0`.
+- `--no-network` keeps the sandbox, since it's the only way to take the network away.
 
 If your machine blocks a feature xibe needs, `--sandbox auto` runs unsandboxed and prints why, and `--sandbox on` refuses to start. On Linux, on a host that blocks unprivileged user namespaces, you can allow them: an AppArmor profile for `/usr/bin/bwrap` containing `userns,`, or `sudo sysctl -w kernel.unprivileged_userns_clone=1`. (claybin's default path doesn't need user namespaces, which is why it's tried first.) On macOS there's nothing to enable: seatbelt is always present.
 

@@ -147,6 +147,7 @@
 #include "xibe/workspace/symbols.hpp"
 #include "xibe/util/modelsdev.hpp"       // join_background_refresh
 #include "xibe/tool/util/sandbox.hpp"
+#include "xibe/tool/util/live_children.hpp"   // the stray-thread exit
 #include "xibe/tool/subagent.hpp"
 #include "xibe/tool/mcp_tools_bridge.hpp"
 #include "xibe/runtime/run_cli.hpp"
@@ -1662,6 +1663,10 @@ int run_main(int argc, char** argv, const maya::unlocked& cap) {
     // run unsandboxed at all. `off`: explicit opt-out for environments
     // where the user has external isolation (Docker, VM, whatever).
     {
+        // XIBE_SANDBOX stands in for the flag (a harness can set env more
+        // easily than it can change a command line); the flag wins.
+        if (args.cli_sandbox.empty())
+            if (const char* e = std::getenv("XIBE_SANDBOX"); e && *e) args.cli_sandbox = e;
         auto mode = tools::util::sandbox::Mode::Auto;
         if (args.cli_sandbox == "off")       mode = tools::util::sandbox::Mode::Off;
         else if (args.cli_sandbox == "on")   mode = tools::util::sandbox::Mode::On;
@@ -1672,6 +1677,25 @@ int run_main(int argc, char** argv, const maya::unlocked& cap) {
                 "xibe: --sandbox must be auto, on, or off (got '%s')\n",
                 args.cli_sandbox.c_str());
             return 2;
+        }
+        // A container (or `xibe run` as root, how agent benchmarks and
+        // cloud sandboxes run) is already the isolation. There `auto`
+        // means off: wrapping each command costs it its /tmp, its localhost
+        // and any server it leaves running, and blocks writes outside the
+        // workspace, which tasks in a throwaway box need. --no-network
+        // still needs the wall, and `on` keeps it.
+        std::string disposable;
+        if (mode != tools::util::sandbox::Mode::On
+            && !(args.subcommand == "run" && args.cli_run_no_network)) {
+            disposable = tools::util::sandbox::disposable_host();
+            if (disposable == "root" && args.subcommand != "run") disposable.clear();
+            if (!disposable.empty()) mode = tools::util::sandbox::Mode::Off;
+            // Headless in a throwaway box: the file tools reach the whole
+            // machine, as the shell does ("edit /etc/nginx/...").
+            if (!disposable.empty() && args.subcommand == "run" && args.cli_workspace.empty())
+                tools::util::sandbox::set_files_unbounded(true);
+            // An explicit off needs no note of where it came from.
+            if (args.cli_sandbox == "off") disposable.clear();
         }
         // The saved policy, before init() -- init probes, and the policy
         // decides what is worth probing for. A config that never touched the
@@ -1787,7 +1811,11 @@ int run_main(int argc, char** argv, const maya::unlocked& cap) {
         //
         // On stderr via render_to_string so it cannot be mistaken for tool
         // output on stdout, which `xibe run` callers parse.
-        if (mode == tools::util::sandbox::Mode::Off) {
+        if (mode == tools::util::sandbox::Mode::Off && !disposable.empty()) {
+            std::fprintf(stderr,
+                "xibe: sandbox: off (running in %s, which is the isolation; "
+                "--sandbox on to wrap commands anyway)\n", disposable.c_str());
+        } else if (mode == tools::util::sandbox::Mode::Off) {
             const auto warn = ui::status_warn;
             auto banner = maya::report::banner(
                 " \xe2\x9a\xa0  SANDBOX IS OFF ",
@@ -2783,6 +2811,9 @@ int main(int argc, char** argv) {
     // that is still running, returning would destroy statics under it, so
     // skip that: flush what we wrote and leave now.
     if (maya::strays() != 0) {
+        // A stray may be a pump that never got to kill its job: take the
+        // children with us rather than orphan them.
+        xibe::tools::util::kill_live_children();
         std::fflush(nullptr);
         std::_Exit(rc);
     }

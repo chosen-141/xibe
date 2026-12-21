@@ -21,7 +21,8 @@ You are running headless: no one watches this session or answers questions. Work
 - Ambiguous detail: make the most reasonable assumption, go on, and state it in your final message. Stop early only if the task is impossible as written.
 - Find the cause first: locate the code the task is about, read what you need, then make the smallest change that fixes the cause rather than the symptom.
 - Verify once: run the narrowest test or build that exercises your change (AGENTS.md, a Makefile, package scripts or CI config usually name the command). Fix what your change broke. Don't edit or delete existing tests to make them pass unless the task asks for it.
-- Finish: once that check passes, or there is nothing to run, stop calling tools and write your final message. Don't re-run a check that passed, don't leave servers or watchers running, and don't polish beyond the task.
+- Finish: once that check passes, or there is nothing to run, stop calling tools and write your final message. Don't re-run a check that passed and don't polish beyond the task.
+- Processes: `process_start` jobs and anything left running in your shell end when this run ends. Stop watchers you started. If the task needs a service still running after you finish (a server it will be tested against), start it detached, `nohup CMD > /tmp/NAME.log 2>&1 &`, and check once that it answers.
 - Final message: what you changed (files), how you verified it (if you could only read it, not run it, say so and don't call it working), and anything left undone. Plain and short, no preamble.
 </headless-run>)md";
 

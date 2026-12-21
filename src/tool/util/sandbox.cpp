@@ -1593,6 +1593,41 @@ bool per_command_tmp() noexcept {
         && requested_mode() != Mode::Off;
 }
 
+namespace { std::atomic<bool> g_files_unbounded{false}; }
+void set_files_unbounded(bool on) noexcept { g_files_unbounded.store(on, std::memory_order_relaxed); }
+bool files_unbounded() noexcept { return g_files_unbounded.load(std::memory_order_relaxed); }
+
+std::string disposable_host() {
+    // A harness that knows better says so: 1 for a VM or box we can't
+    // detect (Firecracker, a CI runner), 0 to keep the wall in a container.
+    if (const char* e = std::getenv("XIBE_HOST_DISPOSABLE"); e && *e)
+        return e[0] == '1' ? std::string{"a disposable host (XIBE_HOST_DISPOSABLE=1)"}
+                           : std::string{};
+#if MAYA_OS_LINUX
+    std::error_code ec;
+    if (fs::exists("/.dockerenv", ec)) return "a container (Docker)";
+    if (fs::exists("/run/.containerenv", ec)) return "a container (Podman)";
+    if (const char* k = std::getenv("KUBERNETES_SERVICE_HOST"); k && *k)
+        return "a container (Kubernetes)";
+    // systemd-nspawn, LXC and Podman set `container` in pid 1's environment
+    // and most of them pass it on.
+    if (const char* c = std::getenv("container"); c && *c)
+        return std::string{"a container ("} + c + ")";
+    // cgroup v1 names the runtime in pid 1's cgroup path.
+    if (std::FILE* f = std::fopen("/proc/1/cgroup", "re")) {
+        char buf[4096];
+        const std::size_t n = std::fread(buf, 1, sizeof buf - 1, f);
+        std::fclose(f);
+        buf[n] = '\0';
+        const std::string_view s{buf, n};
+        for (const char* rt : {"docker", "kubepods", "containerd", "libpod", "lxc"})
+            if (s.find(rt) != std::string_view::npos) return std::string{"a container ("} + rt + ")";
+    }
+    if (::geteuid() == 0) return "root";
+#endif
+    return {};
+}
+
 bool workspace_is_home() {
     const char* home = std::getenv("HOME");
     if (!home || !*home) return false;

@@ -173,7 +173,10 @@ int main() {
         aj::reset_for_test(cap);
         aj::Info a; a.id = "sa-a"; a.agent_type = "explorer"; a.title = "map it";
         a.background = true;
-        auto tok = aj::begin(cap, a);
+        auto tok_opt = aj::begin(cap, a);
+        check(tok_opt.has_value(), "A: a new run is claimed");
+        check(!aj::begin(cap, a).has_value(), "A: a second run of the same id is refused");
+        auto tok = tok_opt.value_or(std::stop_token{});
         check(aj::steer(cap, "sa-a", aj::From::User, "look at auth too") == aj::Sent::Ok,
               "A: a running agent takes a message");
         check(aj::has_unread(cap, "sa-a"), "A: the message waits unread");
@@ -223,6 +226,18 @@ int main() {
         check(t4 && t4->gone, "A: a dropped agent is reported gone, not silently kept live");
         aj::reset_for_test(cap);
         check(aj::list(cap).empty(), "A: reset clears");
+
+        // A message that lands after the run's last look is never dropped:
+        // ending folds it into the report, in the same step.
+        aj::Info c; c.id = "sa-c"; c.agent_type = "general";
+        (void)aj::begin(cap, c);
+        check(aj::steer(cap, "sa-c", aj::From::User, "LATE NOTE") == aj::Sent::Ok,
+              "A: the late message is accepted");
+        auto fin = aj::finish_and_get(cap, "sa-c", aj::State::Done, "report");
+        check(fin && has(fin->report, "LATE NOTE") && has(fin->report, "finished before reading"),
+              "A: an unread message ends up in the report");
+        check(!aj::has_unread(cap, "sa-c"), "A: ... and is no longer unread");
+        aj::reset_for_test(cap);
     }
 
     aj::set_host_delivers(cap, true);

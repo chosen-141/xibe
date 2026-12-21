@@ -1214,7 +1214,7 @@ json build_messages(const std::vector<Message>& msgs, bool json_protocol) {
                 bool is_error = !tc.is_terminal() || tc.is_failed() || tc.is_rejected();
                 if (out.empty()) {
                     if (tc.is_rejected())       out = "(rejected by user)";
-                    else if (!tc.is_terminal()) out = "(no output)";
+                    else if (!tc.is_terminal()) out = "(not run: the turn was stopped before this call)";
                 } else if (auto s = is_error ? std::nullopt
                        : wire::render_superseded(superseded, tc, out, recency_rank)) {
                     out = std::move(*s);
@@ -1263,7 +1263,7 @@ json build_messages(const std::vector<Message>& msgs, bool json_protocol) {
                 bool is_error = !tc.is_terminal() || tc.is_failed() || tc.is_rejected();
                 if (out.empty()) {
                     if (tc.is_rejected())       out = "(rejected by user)";
-                    else if (!tc.is_terminal()) out = "(no output)";
+                    else if (!tc.is_terminal()) out = "(not run: the turn was stopped before this call)";
                 } else if (auto s = is_error ? std::nullopt
                        : wire::render_superseded(superseded, tc, out, recency_rank)) {
                     out = std::move(*s);

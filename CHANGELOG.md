@@ -20,6 +20,31 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
   prompt doesn't change at midnight).
 
 ### Fixed
+- **The sandbox no longer costs benchmark tasks.** In a container (Docker,
+  Podman, Kubernetes, LXC, nspawn), or for `xibe run` as root, `--sandbox
+  auto` now means off: the box is the isolation, and per-command wrapping
+  there lost files in `/tmp` between commands, servers started in one
+  command, and writes outside the project. `xibe run` there also lets its
+  file tools reach the whole machine. `XIBE_SANDBOX` sets the mode from the
+  environment; `XIBE_HOST_DISPOSABLE=1|0` overrides the detection.
+  `--sandbox off` now also lets xibe's own file tools read a project's
+  `.env` (the shell could anyway, and the refusal said it couldn't); the
+  credential folders under home and your own mask list stay masked, and the
+  search index still never takes them in.
+- **`xibe run` always lets go of its caller.** A `process_start` job in the
+  sandbox kept the run's stdout open after xibe exited, so a harness reading
+  it waited until the job ended (forever, for a server). Jobs also outlived
+  xibe: shutdown never woke an idle job's watcher. Both fixed; jobs end with
+  the run, and the headless prompt says how to start a service that must
+  stay up (`nohup … &`). After SIGTERM or `--timeout`, a run that hasn't
+  unwound in 15 s kills its child processes and exits.
+- **Subagent races.** Two resumes of one session could start two runs on one
+  transcript; a message sent just as a subagent finished was accepted and
+  then lost (it now lands in the report); a wide fan-out ending at once could
+  report "the subagent run was lost"; a flood of finished jobs could push a
+  background subagent's report out of the inbox; a run whose thread failed to
+  start spun forever. Calls a stopped turn never ran now say so instead of
+  "(no output)".
 - **Long subagent and `xibe run` sessions no longer die of a full
   context.** Near the end of the window, and on an overflow, old tool
   outputs are cleared (first line kept, the call itself stays) and the run

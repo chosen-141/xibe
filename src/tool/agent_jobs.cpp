@@ -37,13 +37,21 @@ maya::guarded<Registry>& reg() {
 void touch(Registry& r, Entry& e) { e.info.rev = ++r.rev; }
 
 void evict_ended(Registry& r) {
+    // An attached call reads its run's report from here, polling every
+    // 100 ms; a wide fan-out ending at once must not evict a report before
+    // its call has read it ("the subagent run was lost"). Fresh ones stay,
+    // within a hard bound.
+    const auto now = std::chrono::steady_clock::now();
+    constexpr auto kFresh = std::chrono::seconds{30};
     std::size_t ended = 0;
     for (const auto& [_, e] : r.by_id)
         if (e.info.state != State::Running) ++ended;
     while (ended > kKeepEnded) {
+        const bool spare_fresh = ended <= kKeepEnded * 8;
         auto oldest = r.by_id.end();
         for (auto it = r.by_id.begin(); it != r.by_id.end(); ++it) {
             if (it->second.info.state == State::Running) continue;
+            if (spare_fresh && now - it->second.info.ended < kFresh) continue;
             if (oldest == r.by_id.end() || it->second.info.ended < oldest->second.info.ended)
                 oldest = it;
         }
@@ -76,8 +84,11 @@ bool host_delivers(const maya::unlocked& cap) {
     return reg().read(cap, [](const Registry& r) { return r.delivers; });
 }
 
-std::stop_token begin(const maya::unlocked& cap, Info info) {
-    return reg().with(cap, [](Registry& r, Info info) -> std::stop_token {
+std::optional<std::stop_token> begin(const maya::unlocked& cap, Info info) {
+    return reg().with(cap, [](Registry& r, Info info) -> std::optional<std::stop_token> {
+        if (const auto it = r.by_id.find(info.id);
+            it != r.by_id.end() && it->second.info.state == State::Running)
+            return std::nullopt;
         info.state   = State::Running;
         info.started = std::chrono::steady_clock::now();
         info.ended   = {};
@@ -242,6 +253,23 @@ std::optional<Info> finish_and_get(const maya::unlocked& cap, const std::string&
         e.info.state  = state;
         e.info.ended  = std::chrono::steady_clock::now();
         e.info.report = std::move(report);
+        // A message sent after the run's last look but before this: steer()
+        // said "it reads your message before its next step", and there is
+        // no next step. Say so in the report, in the same lock that ends the
+        // run, so no note is ever accepted and then dropped.
+        std::string unread;
+        for (auto& n : e.info.notes)
+            if (!n.read) {
+                n.read = true;
+                unread += "\n- " + (n.from == From::User ? std::string{"(from the user) "}
+                                                       : std::string{}) + n.text;
+            }
+        if (!unread.empty()) {
+            e.info.report += "\n\n[It finished before reading these messages; send them "
+                             "again with task(session_id: \"" + id + "\", prompt) to carry "
+                             "on:" + unread + "]";
+            ++e.info.transcript_rev;
+        }
         e.info.usage.streaming = false;
         touch(r, e);
         std::optional<Info> out = e.info;

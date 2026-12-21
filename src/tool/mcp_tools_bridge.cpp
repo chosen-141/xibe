@@ -588,11 +588,24 @@ class GuardedToolState final : public mt::StateAccess {
         for (auto& r : grants.read)
             if (std::find(roots.begin(), roots.end(), r) == roots.end()) roots.push_back(std::move(r));
         // One hold: the scope fields and the body see each other atomically.
+        // Sandbox off lifts the .env-style NAME masks for the file tools (a
+        // project's own .env is the task's, and the shell reads it anyway);
+        // the credential dirs and the user's mask list (deny_roots) stay.
+        const bool off = util::sandbox::requested_mode() == util::sandbox::Mode::Off;
+        const bool anywhere = util::sandbox::files_unbounded();
+        if (anywhere) {
+            roots.emplace_back("/");
+            grants.write.assign(1, std::filesystem::path{"/"});
+        }
         auto body = [&](mt::ToolState& s) {
             s.workspace_root = std::move(ws);
             s.read_roots     = std::move(roots);
             s.write_roots    = std::move(grants.write);
             s.deny_roots     = std::move(grants.deny);
+            s.private_names.clear();
+            if (!off)
+                for (const char* n : sandbox_cfg::kAlwaysMaskedNames)
+                    s.private_names.emplace_back(n);
             f(s);
         };
         maya::thread_root([&](const maya::unlocked& cap) { st_.with_foreign(cap, body); });
@@ -629,7 +642,25 @@ struct BgJobsState {
     std::vector<bg_jobs::Done>   inbox;
     static constexpr std::size_t kInboxCap = 64;   // unread reports kept
     void deliver(bg_jobs::Done d) {
-        if (inbox.size() >= kInboxCap) inbox.erase(inbox.begin());
+        if (inbox.size() >= kInboxCap) {
+            // Make room from the reader that has the most waiting (a
+            // finished subagent's jobs nobody will ever read), never by
+            // dropping the main conversation's oldest report, which may be
+            // the only word that a background subagent finished.
+            std::map<std::string, std::size_t> per;
+            for (const auto& x : inbox) ++per[x.reader];
+            std::string worst;
+            std::size_t most = 0;
+            for (const auto& [r, n] : per)
+                if (n > most) { worst = r; most = n; }
+            // Within it, a job's end before a subagent's report (notice).
+            auto victim = inbox.end();
+            for (auto it = inbox.begin(); it != inbox.end() && victim == inbox.end(); ++it)
+                if (it->reader == worst && it->notice.empty()) victim = it;
+            for (auto it = inbox.begin(); it != inbox.end() && victim == inbox.end(); ++it)
+                if (it->reader == worst) victim = it;
+            inbox.erase(victim);
+        }
         inbox.push_back(std::move(d));
     }
 };

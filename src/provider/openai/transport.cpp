@@ -1657,7 +1657,7 @@ void feed_sse(StreamCtx& ctx, const char* data, size_t len) {
                 bool is_error = !tc.is_terminal() || tc.is_failed() || tc.is_rejected();
                 if (out.empty()) {
                     if (tc.is_rejected())       out = "(rejected by user)";
-                    else if (!tc.is_terminal()) out = "(no output)";
+                    else if (!tc.is_terminal()) out = "(not run: the turn was stopped before this call)";
                 } else if (auto s = is_error ? std::nullopt
                        : wire::render_superseded(superseded, tc, out, recency_rank)) {
                     out = std::move(*s);
@@ -2182,6 +2182,7 @@ json build_messages(const Thread& t, std::uint8_t reasoning_echo) {
                 bool is_error = !tc.is_terminal() || tc.is_failed() || tc.is_rejected();
                 if (out.empty()) {
                     if (tc.is_rejected())      out = "(rejected by user)";
+                    else if (!tc.is_terminal()) out = "(not run: the turn was stopped before this call)";
                     else                       out = "(no output)";
                 } else if (auto s = is_error ? std::nullopt
                        : wire::render_superseded(superseded, tc, out, recency_rank)) {

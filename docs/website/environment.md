@@ -42,6 +42,8 @@ channel list and line format.
 | `XIBE_TRACE_TOOLS` | Older spelling of `--events jsonl`; `=1` selects the same stream. Prefer the flag — it shows up in `--help`. |
 | `XIBE_RAG_TRACE` | Fold rag-cpp's per-stage trace into the retrieval `mode` string shown on the tool card. On by default; `=0` disables. |
 | `XIBE_NO_STDERR_REDIRECT` | Keep subsystem stderr (MCP servers, sandbox) on the terminal instead of capturing it. Debug-only — it will scribble over the TUI. |
+| `XIBE_SANDBOX` | `auto`, `on` or `off`: the same as `--sandbox`, which wins when both are given. |
+| `XIBE_HOST_DISPOSABLE` | `1`: treat this machine as a throwaway box (a VM xibe can't recognise), so `--sandbox auto` turns the sandbox off. `0`: never, even in a container. See **[Sandboxing](/docs/sandboxing#containers-ci-boxes-and-benchmarks)**. |
 | `XIBE_STARTUP_TRACE` | A file path. Each startup stage appends `+12.3 ms  name` to it, timed from launch, so you can see where launch time goes. Unset: no cost. |
 | `MIMALLOC_PURGE_DELAY` | mimalloc's own knob. xibe sets it to `0` (give freed memory back to the OS at once) unless you set it. |
 

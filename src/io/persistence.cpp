@@ -2713,12 +2713,14 @@ struct AsyncWriter {
 
     // Wait until everything queued before this call is on disk. The worker
     // keeps running; a save queued after this returns is the caller's.
+    // Bounded: a disk that stops answering (a dead network mount) must not
+    // hold the process at exit forever.
     void flush(const maya::unlocked& cap) {
-        st.wait_with(cap,
+        (void)st.wait_with_for(cap, std::chrono::seconds{10},
             [](const WriterState& s) {
                 return (s.pending.empty() && s.in_flight.empty()) || !s.started;
             },
-            [](WriterState&) {});
+            [](WriterState&) { return 0; });
     }
 
     // Process exit (or a test's clean slate): drain, join the worker, and

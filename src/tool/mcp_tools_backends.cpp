@@ -2649,7 +2649,16 @@ public:
         info.title      = title_of(sreq);
         info.model      = st.model_override;   // auto: filled in at its first request
         info.background = sreq.background;
-        std::stop_token stop = agent_jobs::begin(cap, std::move(info));
+        auto claimed = agent_jobs::begin(cap, std::move(info));
+        if (!claimed) {
+            // Another call resumed it first (parallel calls, or the user
+            // carrying it on): this prompt becomes a message to that run.
+            if (auto sent = steer_run(ctx, sreq); !sent.empty()) return sent;
+            is_error = true;
+            return "task: " + id + " is already running; wait for its report or send it "
+                   "a message with task(session_id: \"" + id + "\", prompt: \"...\").";
+        }
+        std::stop_token stop = std::move(*claimed);
         // Started by the main conversation: once it ends the user can carry
         // it on from inside its view, its report going where this one does.
         if (ctx.depth == 0) {
@@ -2678,10 +2687,19 @@ public:
         l.deadline          = ctx.deadline;
         l.stop              = std::move(stop);
         l.user_followup     = user_followup_of(l.req.prompt);
-        ::xibe::util::run_isolated_detached("subagent.run",
-            [](const maya::unlocked& c, std::stop_token pool, Launch l) {
-                run_detached(c, std::move(pool), std::move(l));
-            }, std::move(l));
+        try {
+            ::xibe::util::run_isolated_detached("subagent.run",
+                [](const maya::unlocked& c, std::stop_token pool, Launch l) {
+                    run_detached(c, std::move(pool), std::move(l));
+                }, std::move(l));
+        } catch (const std::exception& e) {
+            // No thread behind the entry: end it now, or the card spins and
+            // an attached relay waits forever.
+            agent_jobs::finish(cap, id, agent_jobs::State::Failed,
+                               std::string{"could not start: "} + e.what());
+            is_error = true;
+            return "task: the subagent could not start (" + std::string{e.what()} + ").";
+        }
 
         if (sreq.background)
             return "Started " + id + " (" + type_name + ") in the background. Keep "
@@ -2839,7 +2857,7 @@ public:
                            std::chrono::steady_clock::now() - info->started).count();
         d.reader       = l.reader;
         d.conversation = l.conversation;
-        d.notice       = background_notice(*info, state, report, d.elapsed_ms, l.user_followup);
+        d.notice       = background_notice(*info, state, info->report, d.elapsed_ms, l.user_followup);
         bg_jobs::post(cap, std::move(d));
     }
 

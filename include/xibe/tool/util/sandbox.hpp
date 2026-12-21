@@ -184,6 +184,20 @@ void reset_config_for_test() noexcept;
 [[nodiscard]] Mode    requested_mode() noexcept;
 [[nodiscard]] Backend detected_backend() noexcept;
 
+// Why this machine is already a sandbox of its own, or "" if it isn't:
+// "a container" (Docker, Podman, Kubernetes, LXC, nspawn) or "root" (the
+// account benchmark sandboxes such as E2B, Daytona and Modal run agents
+// as). There, `--sandbox auto` means off: the wrapping costs a fresh /tmp
+// and localhost per command, no background servers that outlive a command,
+// and no writes outside the workspace, which is what tasks in a throwaway
+// box need, and it protects nothing the box doesn't already. Linux only.
+[[nodiscard]] std::string disposable_host();
+
+// `xibe run` in a disposable host: the native file tools may read and
+// write anywhere, like the shell can. Set once at startup.
+void set_files_unbounded(bool on) noexcept;
+[[nodiscard]] bool files_unbounded() noexcept;
+
 // True when sandbox is both requested AND a backend is available —
 // i.e. when wrap_shell_command will actually wrap. Used for status
 // banners and for skipping wrap on shorter paths (none yet, but the

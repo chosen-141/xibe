@@ -130,8 +130,10 @@ void set_host_delivers(const maya::unlocked& cap, bool on);
 
 // ── The runner's side ───────────────────────────────────────────────────
 // Register a run. A finished entry with the same id (a resumed session) is
-// replaced. Returns the token that stop() trips.
-[[nodiscard]] std::stop_token begin(const maya::unlocked& cap, Info info);
+// replaced. Returns the token that stop() trips, or nothing when a run with
+// that id is already going (two resumes of one session racing): one id, one
+// run, checked and claimed under one lock.
+[[nodiscard]] std::optional<std::stop_token> begin(const maya::unlocked& cap, Info info);
 void set_feed(const maya::unlocked& cap, const std::string& id, std::string feed,
               std::vector<ToolUse::Child> children);
 void set_model(const maya::unlocked& cap, const std::string& id, std::string model);
