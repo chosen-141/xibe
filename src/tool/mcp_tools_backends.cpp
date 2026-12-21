@@ -46,6 +46,7 @@
 #include "xibe/domain/retrieved_context.hpp"
 #include "xibe/domain/run_claims.hpp"
 #include "xibe/domain/static_assert_msg.hpp"
+#include "xibe/domain/tool_prune.hpp"   // long runs clear old tool outputs
 #include "xibe/provider/provider.hpp"
 #include "xibe/provider/selection.hpp"
 #include "xibe/provider/credentials.hpp"
@@ -980,6 +981,7 @@ ResolvedAgent resolve_agent_type(std::string_view t) {
          "names. Read widely, trace call sites and definitions, and return a "
          "precise map: the key files, the functions/types involved, how they "
          "connect, and any gotchas. Cite exact file paths and line numbers. "
+         "When something isn't there, say where you looked. "
          "You are READ-ONLY \xe2\x80\x94 never modify anything.",
          {"read", "grep", "glob", "list_dir", "find_definition", "repo_map",
           "web_search", "web_fetch"}, MR::Utility},
@@ -988,7 +990,11 @@ ResolvedAgent resolve_agent_type(std::string_view t) {
          "names. Look for bugs, edge cases, race conditions, security issues, "
          "and deviations from the surrounding conventions. Return findings as "
          "a prioritised list (blocker / major / minor / nit), each with the "
-         "exact file:line and a concrete fix suggestion. You are READ-ONLY.",
+         "exact file:line and a concrete fix suggestion. Before you flag "
+         "something, read enough of the surrounding code (callers, guards, "
+         "tests) to be sure it is real; if you are not sure, leave it out or "
+         "mark it as a question. If you find nothing significant, say so "
+         "instead of padding the list. You are READ-ONLY.",
          {"read", "grep", "glob", "list_dir", "find_definition", "repo_map",
           "git_diff", "git_log", "git_status"}, MR::Strategic},
         {"tester", false,
@@ -2939,6 +2945,7 @@ public:
         constexpr int kMaxStreamRetries = 3;
         int stream_failures = 0;
         int cutoffs = 0;   // consecutive output-limit cut-offs (recovered, max 2)
+        int overflow_prunes = 0;   // window overflows answered by clearing old outputs
         bool routed_fallback = false;   // the router's pick 404'd; now on the parent model
         bool cutoff_window_full = false;   // the last cut-off was the context window
         // Wall-clock ceiling for the WHOLE run, independent of turns.
@@ -3290,6 +3297,22 @@ public:
                 }
             }
 
+            // Near the end of the window: clear old tool outputs before the
+            // run dies of a full context (domain/tool_prune.hpp). The last
+            // request's measured prompt says how close it is.
+            if (stats && stats->context_window > 0
+                && stats->last_input_tokens > stats->context_window * 7 / 10) {
+                if (const auto pr = tool_prune::prune(thread.messages); pr.cleared > 0) {
+                    log += "\n  \xe2\x86\xbb cleared " + std::to_string(pr.cleared)
+                         + " old tool outputs to make room";
+                    live.emit(log);
+                    AGT_LOG(Tool, Info, "subagent.prune",
+                            "cleared={} freed={} last_prompt={} window={}",
+                            pr.cleared, pr.freed_bytes, stats->last_input_tokens,
+                            stats->context_window);
+                }
+            }
+
             SearchScope round_scope;
             provider::StreamResult stream_result =
                 run_one_completion(thread, cfg, type, log, live, &run_reg, stats, &cutoff_window_full,
@@ -3316,6 +3339,24 @@ public:
                 if (!thread.messages.empty()
                     && thread.messages.back().role == Role::Assistant)
                     thread.messages.pop_back();
+                // The window overflowed: clear old tool outputs, harder the
+                // second time, and send it again instead of ending the run.
+                if ((provider::is_context_overflow(err)
+                     || (stream_result.stop == StopReason::MaxTokens && cutoff_window_full))
+                    && !ctx.cancelled() && overflow_prunes < 2) {
+                    const auto pr = tool_prune::prune(
+                        thread.messages, overflow_prunes == 0 ? 40 * 1024 : 8 * 1024,
+                        /*min_free_bytes=*/1);
+                    ++overflow_prunes;
+                    if (pr.cleared > 0) {
+                        if (stats) stats->context_full = false;
+                        log += "\n  \xe2\x86\xbb context full \xe2\x80\x94 cleared "
+                             + std::to_string(pr.cleared) + " old tool outputs, retrying";
+                        live.emit(log);
+                        last_error.clear();
+                        continue;
+                    }
+                }
                 // Cut at the time limit mid-reply: out of time, not broken.
                 // Same exit as the check at the top of the turn.
                 if (err == kStreamDeadlineCut) {

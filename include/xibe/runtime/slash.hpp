@@ -32,6 +32,7 @@ enum class Action : std::uint8_t {
     Tools,      // open the Plugins pane: what's loaded, on demand, pinned (#98)
     Login,
     Background, // stop waiting on the running shell / subagent (#167)
+    Goal,       // keep working until an objective is met (update/goal.cpp)
     Quit,
 };
 

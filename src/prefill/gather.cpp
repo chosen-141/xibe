@@ -9,9 +9,11 @@
 #include "xibe/tool/util/sandbox.hpp"      // is_active / config_snapshot / degraded_walls
 #include "xibe/util/dbglog.hpp"
 
+#include <maya/core/target.hpp>   // MAYA_OS_WINDOWS: localtime_s
 #include <maya/runtime.hpp>
 #include <algorithm>
 #include <cstdint>
+#include <ctime>
 #include <filesystem>
 #include <string>
 #include <unordered_map>
@@ -85,6 +87,23 @@ namespace {
     return out;
 }
 
+// Today's local date for the <environment> block, e.g. "2026-12-21
+// (Monday)". Models otherwise guess from their training cutoff: "latest"
+// versions, changelog dates and copyright years all come out a year or two
+// behind. "" if the clock can't be read.
+[[nodiscard]] std::string local_date() {
+    const std::time_t t = std::time(nullptr);
+    std::tm tm{};
+#if MAYA_OS_WINDOWS
+    if (localtime_s(&tm, &t) != 0) return {};
+#else
+    if (!localtime_r(&t, &tm)) return {};
+#endif
+    char buf[40];
+    if (std::strftime(buf, sizeof buf, "%Y-%m-%d (%A)", &tm) == 0) return {};
+    return buf;
+}
+
 // current_path().string() narrows a wide Windows path through the ANSI code
 // page, so a non-ASCII path would poison the prompt's UTF-8; u8string() does
 // not. A cwd that cannot be read is left out rather than failing the turn.
@@ -120,6 +139,7 @@ Inputs gather(Io io, SectionSet on) {
     Inputs in;
     if (on.has(S::Environment)) {
         in.cwd = cwd_utf8();
+        in.date = local_date();
         if (on.has(S::SandboxStanza)) in.sandbox = sandbox_facts();
     }
     if (on.has(S::AgentsMd))

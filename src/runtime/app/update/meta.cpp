@@ -155,6 +155,7 @@ Cmd compact_if_window_shrank(Model& m, int old_window) {
 
 Cmd meta_update(Model& m, msg::MetaMsg mm) {
     return std::visit(overload{
+        [&](GoalJudged& e) -> Cmd { return goal_judged(m, std::move(e)); },
         [&](CompactContext) -> Cmd {
             // Refuse if a turn is already in flight or compaction is
             // already running — the next CompactContext lands cleanly

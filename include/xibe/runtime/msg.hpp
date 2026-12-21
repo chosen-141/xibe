@@ -1522,6 +1522,16 @@ struct RejectAllChanges { bool confirmed = false; };
 // that lands the summary.
 struct CompactContext {};
 
+// The `/goal` reviewer answered (update/goal.cpp). `at` is the thread's
+// message count when the review went out: if anything was added since, the
+// verdict is about a conversation that no longer ends there and is dropped.
+struct GoalJudged {
+    ThreadId    id;
+    std::size_t at = 0;
+    std::string reply;   // empty when the request failed
+    int         attempt = 1;
+};
+
 // `back` steps the other way (← on a Settings row); every cycle wraps.
 struct CycleProfile { bool back = false; };
 // Show / hide the persistent "N changes" banner. A display PREFERENCE, so
@@ -1849,7 +1859,7 @@ using SandboxMsg = std::variant<
     SandboxEditList, SandboxListKey, SandboxListPaste, SandboxListClose>;
 
 using MetaMsg = std::variant<
-    CompactContext, CycleProfile, ToggleChangesStrip, ToggleAutoTitle, CycleCompactAt, ToggleCommitAttribution, ToggleKeepRetrying, ToggleQuestions, CycleToolLoading, CycleToolProfile,
+    CompactContext, GoalJudged, CycleProfile, ToggleChangesStrip, ToggleAutoTitle, CycleCompactAt, ToggleCommitAttribution, ToggleKeepRetrying, ToggleQuestions, CycleToolLoading, CycleToolProfile,
     RestoreCheckpoint, CheckpointRestored,
     ToggleRetrievedExpanded,
     TerminalFocus,

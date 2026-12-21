@@ -35,6 +35,7 @@
 #include "xibe/tool/util/sandbox.hpp"
 #include "xibe/tool/util/sandbox_netproxy.hpp"   // native_tool_refusal: web tools obey Network
 #include "xibe/tool/util/handoff_gate.hpp"
+#include "xibe/tool/util/nested_instructions.hpp"
 #include <mcp/cap/capability.hpp>
 #include <mcp/cap/local.hpp>
 #include <mcp/codec.hpp>
@@ -1004,6 +1005,30 @@ std::vector<ToolDef> build_mcp_tool_defs() {
                 }
                 tools::util::sandbox::record_denials(r.text, cwd);
                 r.text += tools::util::sandbox::denial_note();
+            }
+
+            // A file under a folder with its own AGENTS.md / CLAUDE.md: hand
+            // the model those rules the first time it reads there (the
+            // prompt only carries the root's and the cwd's).
+            if (tool_name == "read" && !r.is_error) {
+                std::string path;
+                for (const char* key : {"path", "file_path"})
+                    if (auto it = args.find(key); it != args.end() && it->is_string()) {
+                        path = it->get<std::string>();
+                        break;
+                    }
+                if (!path.empty() && !path.starts_with("~")) {
+                    const std::filesystem::path root = ctx.workspace.empty()
+                        ? tools::util::workspace_root() : std::filesystem::path{ctx.workspace};
+                    // The main thread reads as ""; key it by conversation.
+                    const std::string who = !ctx.reader.empty() ? ctx.reader
+                                          : "conversation:" + ctx.conversation;
+                    r.text += tools::util::nested_instructions::for_read(
+                        who, path, root, root,
+                        [](const std::filesystem::path& f) {
+                            return tools::util::handoff::check_masked(f, "read", false).allowed;
+                        });
+                }
             }
 
             auto out = decode_result(tool_name, std::move(r));

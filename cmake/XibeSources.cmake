@@ -58,6 +58,7 @@ set(XIBE_IO_SOURCES
     src/domain/compact_at.cpp
     src/domain/web_search_config.cpp
     src/domain/question.cpp
+    src/domain/goal.cpp
     src/i18n/i18n.cpp
     src/i18n/startup.cpp
     src/domain/model_name.cpp
@@ -205,6 +206,7 @@ set(XIBE_TOOL_SOURCES
     src/tool/util/sandbox_netproxy.cpp
     src/tool/util/sandbox_broker.cpp
     src/tool/util/handoff_gate.cpp
+    src/tool/util/nested_instructions.cpp
     src/tool/util/arg_reader.cpp
     src/tool/util/partial_json.cpp
     src/tool/util/call_leak.cpp
@@ -286,6 +288,7 @@ set(XIBE_RUNTIME_NOMAIN_SOURCES
     src/runtime/app/update/fork.cpp
     src/runtime/app/update/diff_review.cpp
     src/runtime/app/update/meta.cpp
+    src/runtime/app/update/goal.cpp
     src/runtime/app/subscribe.cpp
 
     src/runtime/view/cache.cpp

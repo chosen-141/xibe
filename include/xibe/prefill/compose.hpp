@@ -90,6 +90,10 @@ struct LearnedMemory {
 // prefill::gather (gather.hpp). A field compose does not emit may be empty.
 struct Inputs {
     std::string cwd;                        // UTF-8; empty when it could not be read
+    // The local date when the inputs were gathered: pinned per thread and
+    // compaction (gather_pinned), so it is the thread's start date and the
+    // cached prompt doesn't change at midnight. "" leaves the line out.
+    std::string date;
     std::optional<SandboxFacts> sandbox;
     AgentsMd agents_md;
     std::string claude_user, claude_project, claude_local;

@@ -324,6 +324,7 @@ std::string compose(const Composition& c, const Inputs& in) {
             << "  os: " << os_name << "\n"
             << "  shell: " << shell << "\n";
         if (!cwd.empty()) oss << "  cwd: " << cwd << "\n";
+        if (!in.date.empty()) oss << "  date: " << in.date << " (when this thread started)\n";
         if (on(S::SandboxStanza)) oss << sandbox_stanza(in.sandbox);
         oss << "</environment>\n\n";
     }

@@ -1420,17 +1420,25 @@ void cache_last_text(json& msg, json cache) {
 }
 
 // Claude via OpenRouter: system prompt cached for an hour, the newest
-// user/tool message for the default 5 minutes. Two of Anthropic's four.
+// user/tool message for the default 5 minutes, and the newest user/tool
+// message before the last assistant reply: that is exactly where the
+// previous request put its mark, so this request reads that entry back even
+// when the new tool results add more than the 20 blocks Anthropic looks
+// back from a mark. Three of Anthropic's four.
 void mark_claude_cache_points(json& messages) {
     if (!messages.is_array() || messages.empty()) return;
     if (messages[0].value("role", "") == "system")
         cache_last_text(messages[0], {{"type", "ephemeral"}, {"ttl", "1h"}});
-    for (auto it = messages.rbegin(); it != messages.rend(); ++it) {
+    int marked = 0;
+    bool crossed_reply = false;
+    for (auto it = messages.rbegin(); it != messages.rend() && marked < 2; ++it) {
         const auto role = it->value("role", "");
         if (role == "system") break;
-        if (role == "user" || role == "tool") {
+        if (role == "assistant") { if (marked == 1) crossed_reply = true; continue; }
+        if (role != "user" && role != "tool") continue;
+        if (marked == 0 || crossed_reply) {
             cache_last_text(*it, {{"type", "ephemeral"}});
-            break;
+            ++marked;
         }
     }
 }

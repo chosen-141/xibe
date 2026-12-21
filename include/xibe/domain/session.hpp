@@ -971,6 +971,8 @@ struct StreamState {
     bool summaries_filling = false;
     // A title request for this thread is out (see generate_thread_title).
     ThreadId titling;
+    // A `/goal` review is out for this thread (see update/goal.cpp).
+    ThreadId goal_judging;
     // True while a background single-thread JSON load is in flight
     // (kicked off by `ThreadListSelect`). The status bar shows a
     // "loading thread…" chip; the previous thread stays visible

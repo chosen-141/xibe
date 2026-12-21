@@ -43,6 +43,8 @@ const std::vector<Entry>& builtin_actions() {
         action("tools",    "Plugin tools: loaded, on demand, pinned", Action::Tools),
         action("login",    "Sign in or add an account",             Action::Login),
         action("background", "Move the running command or subagent to the background", Action::Background),
+        action("goal",     "Keep working until an objective is met", Action::Goal,
+               "<objective> | pause | resume | clear"),
         action("quit",     "Quit xibe",                          Action::Quit),
     };
     return v;

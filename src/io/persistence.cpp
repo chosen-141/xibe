@@ -1054,6 +1054,8 @@ parse_thread_meta_only(const json& j) {
             && v <= static_cast<int>(store::RagMode::Off))
             t.rag_mode_override = static_cast<store::RagMode>(v);
     }
+    if (const auto it = j.find("goal"); it != j.end())
+        t.goal = goal::from_json(*it);
     if (j.contains("created_at"))
         t.created_at = std::chrono::system_clock::time_point{
             std::chrono::seconds{j["created_at"].get<long long>()}};
@@ -1751,6 +1753,7 @@ json thread_meta_to_json(const Thread& t) {
                          {"messages", t.imported->messages}};
     if (t.rag_mode_override)
         j["rag_mode_override"] = static_cast<int>(*t.rag_mode_override);
+    if (t.goal) j["goal"] = goal::to_json(*t.goal);
     j["created_at"] = std::chrono::duration_cast<std::chrono::seconds>(
         t.created_at.time_since_epoch()).count();
     j["updated_at"] = std::chrono::duration_cast<std::chrono::seconds>(
@@ -2547,6 +2550,7 @@ Thread thread_header(const Thread& t) {
     h.forked_from       = t.forked_from;
     h.imported          = t.imported;
     h.rag_mode_override = t.rag_mode_override;
+    h.goal              = t.goal;
     h.created_at        = t.created_at;
     h.updated_at        = t.updated_at;
     h.renamed_at        = t.renamed_at;

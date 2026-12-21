@@ -82,6 +82,14 @@ nlohmann::json salvage_args(const ToolUse& tc);
 Cmd finalize_turn(Model& m, StopReason stop_reason = StopReason::Unspecified);
 // After a finished turn: ask for a chat title if the thread needs one.
 Cmd maybe_auto_title(Model& m);
+// `/goal` (update/goal.cpp). goal_command runs `/goal <args>`;
+// maybe_review_goal, at a turn's idle end, sends the round to the reviewer
+// when a goal is active; goal_judged acts on its verdict; pause_goal stops
+// the loop (Esc) without clearing the objective.
+[[nodiscard]] Cmd goal_command(Model& m, std::string_view args);
+[[nodiscard]] Cmd maybe_review_goal(Model& m);
+[[nodiscard]] Cmd goal_judged(Model& m, GoalJudged e);
+void pause_goal(Model& m, std::string why);
 // Save m.d.current: a delta against the last save described for it, so a
 // long thread costs only its new messages. Use this, never SaveThread{}.
 [[nodiscard]] Cmd save_current(Model& m);

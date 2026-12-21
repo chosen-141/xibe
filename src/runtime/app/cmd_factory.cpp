@@ -18,6 +18,8 @@
 #include "xibe/auth/auth.hpp"
 #include "xibe/domain/question.hpp"
 #include "xibe/domain/output_budget.hpp"   // max_tokens that fits the window
+#include "xibe/domain/image_budget.hpp"    // oldest images leave a big request
+#include "xibe/domain/tool_prune.hpp"      // soft-trim clears old outputs first
 #include "xibe/tool/question_tool.hpp"
 #include "xibe/tool/bg_jobs.hpp"   // background_jobs_sub
 #include "xibe/tool/agent_jobs.hpp"   // agents_sub, the Agents panel's actions
@@ -453,11 +455,22 @@ void soft_trim_to_ceiling(std::vector<Message>& v, int ceiling) {
     std::vector<MsgWeight> w(n);
     std::size_t bytes = 0;
     int images = 0;
-    for (std::size_t i = 0; i < n; ++i) {
-        w[i] = message_weight(v[i]);
-        bytes  += w[i].bytes;
-        images += w[i].images;
-    }
+    auto weigh = [&] {
+        bytes = 0;
+        images = 0;
+        for (std::size_t i = 0; i < n; ++i) {
+            w[i] = message_weight(v[i]);
+            bytes  += w[i].bytes;
+            images += w[i].images;
+        }
+    };
+    weigh();
+    // Over: clear old tool outputs first (domain/tool_prune.hpp). That
+    // keeps every turn's words and calls and usually frees enough, where
+    // dropping turns loses the conversation itself.
+    if (tokens_from(bytes, images) > ceiling
+        && tool_prune::prune(v, tool_prune::kProtectBytes, 1).cleared > 0)
+        weigh();
 
     std::vector<char> drop(n, 0);
     auto over = [&] { return tokens_from(bytes, images) > ceiling; };
@@ -1793,6 +1806,12 @@ Cmd launch_stream(Model& m) {
                                               : "declared_text_only");
                 }
             }
+            // The oldest images stay in the transcript but leave the
+            // request once there are many (domain/image_budget.hpp).
+            if (const auto ib = image_budget::fit(req.messages); ib.dropped > 0)
+                AGT_LOG(Model, Info, "wire.images_budget",
+                        "model={} dropped={} kept={} bytes={}",
+                        model_id, ib.dropped, ib.kept, ib.bytes);
             // ── Preflight: what is WRONG with this payload? ──────────
             //
             // The payload is final here — compaction substituted, trimming
@@ -3451,6 +3470,61 @@ Cmd generate_thread_title(const Model& m) {
                                               detail::active_provider_id(m)),
             .user      = std::move(user),
             .reply     = std::move(reply),
+            .selection = m.d.selection,
+        });
+}
+
+Cmd review_goal(const Model& m, std::string system, std::string prompt,
+                std::size_t at, int attempt) {
+    struct ReviewInputs {
+        ThreadId            id;
+        std::string         model;
+        std::string         system;
+        std::string         prompt;
+        std::size_t         at = 0;
+        int                 attempt = 1;
+        provider::Selection selection;
+    };
+    return cmd::io_task_isolated(
+        [](Io io, const maya::unlocked& cap, maya::Sink<Msg> out, std::stop_token, ReviewInputs in) {
+            provider::Request req;
+            req.model         = in.model;
+            req.session_key   = in.id.value;
+            // One line of JSON, but a thinking model needs room first.
+            req.max_tokens    = 2048;
+            req.quick         = true;
+            req.selection     = in.selection;
+            req.auth          = auth_snapshot(io, in.selection);
+            req.system_prompt = std::move(in.system);
+            Message ask;
+            ask.role = Role::User;
+            ask.text = std::move(in.prompt);
+            req.messages.push_back(std::move(ask));
+
+            std::string text;
+            bool failed = false;
+            try {
+                deps(io).stream(cap, std::move(req), [&](Msg ev) {
+                    const auto* s = std::get_if<msg::StreamMsg>(&ev);
+                    if (!s) return;
+                    if (const auto* d = std::get_if<StreamTextDelta>(s)) text += d->text;
+                    else if (std::holds_alternative<StreamError>(*s)) failed = true;
+                });
+            } catch (...) { failed = true; }
+            if (text == provider::openai::kEmptyTurnText) failed = true;
+            AGT_LOG(Model, Info, "goal.review", "id={} model={} attempt={} ok={} bytes={}",
+                    in.id.value, in.model, in.attempt, failed ? 0 : 1, text.size());
+            out.send(Msg{GoalJudged{in.id, in.at, failed ? std::string{} : std::move(text),
+                                    in.attempt}});
+        },
+        ReviewInputs{
+            .id        = m.d.current.id,
+            .model     = smart::utility_model(m.d.model_id.value, m.d.available_models,
+                                              m.d.smart, detail::active_provider_id(m)),
+            .system    = std::move(system),
+            .prompt    = std::move(prompt),
+            .at        = at,
+            .attempt   = attempt,
             .selection = m.d.selection,
         });
 }

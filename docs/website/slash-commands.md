@@ -50,7 +50,7 @@ Type `/` at the start of the composer. A menu opens right above the composer and
 
 The menu lists everything you can run by name, in this order:
 
-- built-in actions: `/new`, `/compact`, `/model`, `/rename <title>`, `/fork`, `/rewind`, `/review`, `/threads`, `/settings`, `/tools`, `/login`, `/quit`
+- built-in actions: `/new`, `/compact`, `/model`, `/rename <title>`, `/fork`, `/rewind`, `/review`, `/threads`, `/settings`, `/tools`, `/login`, `/background`, `/goal <objective>`, `/quit`
 - your commands (this page)
 - [skills](/docs/skills): `/name task` loads the skill and runs the task with it
 - MCP server prompts: `/name args`, filled in from the prompt's arguments
@@ -69,6 +69,16 @@ Keys while it's open:
 Enter never runs a guess. If the name you typed isn't a known one, the menu closes by itself and the text is sent as a normal message, so starting a message with a path like `/etc/hosts` works.
 
 The same names work over [ACP](/docs/acp) and with `xibe run "/name args"`.
+
+## Keep going until it's done: `/goal`
+
+`/goal make the test suite pass` sets an objective and starts work on it (in the terminal app). Each time a turn ends, a cheap model reviews what happened in that round, using only evidence it can see (command output, test results, file contents; the agent saying it's done doesn't count), and answers:
+
+- **done**: the goal is met; xibe stops and says why.
+- **continue**: xibe sends the next round with the reviewer's note and next step. Your draft in the composer is left alone.
+- **blocked**: it needs you (a decision, a credential, a manual step); the goal pauses.
+
+The loop pauses after 50 rounds, after three rounds in a row that make no progress (no tool ran, or the same thing is still missing), when you press [[Esc]], or when you ask it to stop. `/goal pause`, `/goal resume` and `/goal clear` control it; `/goal` alone shows where it stands. The goal is saved with the thread and comes back paused after a restart.
 
 ## Namespacing
 

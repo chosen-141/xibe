@@ -408,6 +408,13 @@ struct LoopBreak {
 // dispatches ThreadTitleGenerated (empty title on any failure).
 [[nodiscard]] Cmd generate_thread_title(const Model& m);
 
+// Ask the cheap utility model whether the thread's `/goal` is met: one
+// request with `system` and `prompt` (goal::judge_*), no tools. Off the UI
+// thread; dispatches GoalJudged (empty reply on any failure). `at` is the
+// message count the review was taken at.
+[[nodiscard]] Cmd review_goal(const Model& m, std::string system, std::string prompt,
+                              std::size_t at, int attempt);
+
 // Connect/snapshot the MCP servers off the UI thread and dispatch
 // `PluginsUpdated{model}` when done — the reducer stores it in m.ui.plugins,
 // the single source the Plugins panel renders. reconnect=true respawns +

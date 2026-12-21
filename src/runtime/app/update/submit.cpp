@@ -262,6 +262,7 @@ void clear_composer(Model& m) {
         case A::Login:    return emit_msg(m, Msg{OpenLogin{}});
         case A::Background: return emit_msg(m, Msg{MoveToBackground{}});
         case A::Quit:     return emit_msg(m, Msg{Quit{}});
+        case A::Goal:     return goal_command(m, args);
         case A::Rename:
             if (args.empty()) {
                 // No title: open the picker with the open thread's rename

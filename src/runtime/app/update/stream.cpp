@@ -26,6 +26,7 @@
 
 #include "xibe/auth/auth.hpp"
 #include "xibe/domain/catalog.hpp"
+#include "xibe/domain/image_budget.hpp"   // too many images: drop the oldest half
 #include "xibe/domain/smart_mode.hpp"   // utility_model: which model compacted
 #include "xibe/domain/smart_cost.hpp"   // settle_smart_turn: price a finished turn
 #include "xibe/domain/smart_tuning.hpp"
@@ -563,11 +564,14 @@ Cmd finalize_turn(Model& m, StopReason stop_reason) {
             auto sub_cmd = submit_message(m);
             return Cmd::batch(std::move(save), std::move(sub_cmd));
         }
-        if (m.s.status.empty()) return save;
+        // A goal review held off while the context was compacted; the
+        // conversation is the same, so ask now.
+        Cmd review = maybe_review_goal(m);
+        if (m.s.status.empty()) return Cmd::batch(std::move(save), std::move(review));
         auto stamp = m.s.status_until;
         auto ttl_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
             m.s.status_until - now_ts);
-        return Cmd::batch(std::move(save),
+        return Cmd::batch(std::move(save), std::move(review),
                           Cmd::after(ttl_ms + std::chrono::milliseconds{50},
                                      Msg{ClearStatus{stamp}}));
     }
@@ -1259,6 +1263,8 @@ Cmd finalize_turn(Model& m, StopReason stop_reason) {
     // domain/compact_at.hpp: by default the live context is capped at 200k.
     // The summarised slice is bounded in wire_messages_for_compaction so the
     // summary request itself stays cheap even on a 1 M window.
+    // Compaction first: the `/goal` review then runs when it lands (the
+    // compaction branch of finalize_turn), on the same conversation.
     if (due_for_compaction(m)) {
         {
             // Dispatch CompactContext as an async Msg so it goes
@@ -1283,9 +1289,12 @@ Cmd finalize_turn(Model& m, StopReason stop_reason) {
     }
 
     // The turn may have added or edited a skill, command or hooks file;
-    // re-read them off the fold so the next lookup sees it.
+    // re-read them off the fold so the next lookup sees it. With a `/goal`
+    // active and nothing else to do, the reviewer decides whether to go on.
+    Cmd review = maybe_review_goal(m);
     return Cmd::batch(
-        std::move(kp), std::move(block_toast), cmd::load_library());
+        std::move(kp), std::move(block_toast), cmd::load_library(),
+        std::move(review));
 }
 
 // ============================================================================
@@ -3024,16 +3033,24 @@ Cmd stream_update(Model& m, msg::StreamMsg sm) {
 
                     // Strip and retry. The transcript keeps its images for
                     // display — only the wire payload loses them, rebuilt
-                    // from m.d.current on the retry.
-                    for (auto& msg : m.d.current.messages) {
-                        msg.images.clear();
-                        for (auto& tc : msg.tool_calls)
-                            if (auto* d = std::get_if<ToolUse::Done>(&tc.status);
-                                d && !d->images.empty()) {
-                                d->images.clear();
-                                d->output += "\n[image removed: the provider "
-                                             "could not process it]";
-                            }
+                    // from m.d.current on the retry. Too many images is a
+                    // count, not a capability: drop the oldest half (the
+                    // newest screenshot is the one being asked about) and
+                    // try again; it halves down to none at worst.
+                    if (vis == provider::VisionRejection::TooManyImages && carried > 1) {
+                        (void)image_budget::fit(m.d.current.messages, carried / 2, 1,
+                                                static_cast<std::size_t>(-1));
+                    } else {
+                        for (auto& msg : m.d.current.messages) {
+                            msg.images.clear();
+                            for (auto& tc : msg.tool_calls)
+                                if (auto* d = std::get_if<ToolUse::Done>(&tc.status);
+                                    d && !d->images.empty()) {
+                                    d->images.clear();
+                                    d->output += "\n[image removed: the provider "
+                                                 "could not process it]";
+                                }
+                        }
                     }
 
                     if (!reschedule_streaming(m.s.phase, [&](phase::Active& c) {
@@ -3049,7 +3066,7 @@ Cmd stream_update(Model& m, msg::StreamMsg sm) {
                               "retried without the image"
                         : vis == provider::VisionRejection::TooManyImages
                             ? "too many images for this model — retried "
-                              "without them"
+                              "with fewer of them"
                         : vis == provider::VisionRejection::MediaType
                             ? "this image format isn't supported — retried "
                               "without it"
@@ -3405,6 +3422,8 @@ Cmd stream_update(Model& m, msg::StreamMsg sm) {
         },
         [&](CancelStream) -> Cmd {
             seal_thinking(m, m.now);
+            // Esc stops a `/goal` loop too; `/goal resume` carries it on.
+            if (!m.s.compacting) pause_goal(m, "stopped with Esc");
             // Esc — full synchronous teardown.
             if (auto* a = active_ctx(m.s.phase); a && a->cancel) a->cancel->cancel();
 

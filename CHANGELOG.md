@@ -4,7 +4,33 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
 
 ## [Unreleased]
 
+### Added
+- **`/goal <objective>` keeps xibe working until it's done.** After each
+  turn a cheap model reads the round's evidence (tool output, not the
+  agent's claims) and answers done, continue with the next step, or
+  blocked. Continue sends the next round without touching what you're
+  typing. It pauses after 50 rounds, after three rounds that make no
+  progress, or when you press Esc; `/goal pause`, `resume`, `clear`, and
+  `/goal` alone to see where it stands. The goal is saved with the thread
+  and comes back paused.
+- **A subfolder's AGENTS.md reaches the model.** The prompt carries the
+  root's and the cwd's; reading a file under `packages/api/` now hands over
+  `packages/api/AGENTS.md` (and `CLAUDE.md`) once per conversation.
+- **The prompt knows the date** (the thread's start date, so the cached
+  prompt doesn't change at midnight).
+
 ### Fixed
+- **Long subagent and `xibe run` sessions no longer die of a full
+  context.** Near the end of the window, and on an overflow, old tool
+  outputs are cleared (first line kept, the call itself stays) and the run
+  carries on. The main conversation does the same before dropping whole
+  turns to fit.
+- **Screenshot-heavy threads stay under the request limit.** The oldest
+  images leave the request (the transcript keeps them) once there are many
+  or they pass ~15 MB, in steps so the prompt cache holds; "too many
+  images" now retries with the newer half instead of none.
+- **Claude through OpenRouter keeps its cache across long tool bursts**:
+  the previous request's cache point is marked again.
 - **A thread that changes provider keeps working.** Tool-call ids from one
   provider went back to the next unchanged, and Anthropic takes only
   `[a-zA-Z0-9_-]` (Kimi's are `functions.read:0`) while Mistral wants exactly

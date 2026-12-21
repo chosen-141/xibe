@@ -17,6 +17,7 @@
 #include <nlohmann/json.hpp>
 
 #include "xibe/domain/id.hpp"
+#include "xibe/domain/goal.hpp"
 #include "xibe/domain/rag_mode.hpp"
 #include "xibe/domain/lazy_bytes.hpp"
 #include "xibe/domain/smart_mode.hpp"
@@ -1126,6 +1127,9 @@ struct Thread {
     // be a cycle. It is vocabulary, not storage, so domain/ is where it
     // belongs; store:: keeps an alias so existing spellings still compile.
     std::optional<RagMode> rag_mode_override;
+    // `/goal`: the objective this thread keeps working toward, and how far
+    // the loop has got. Persisted; an active goal loads back paused.
+    std::optional<goal::Goal> goal;
     std::chrono::system_clock::time_point created_at = std::chrono::system_clock::now();
     std::chrono::system_clock::time_point updated_at = std::chrono::system_clock::now();
     // When the user last renamed the thread (0 = never). A save only writes

@@ -126,6 +126,15 @@ TEST_CASE("openrouter: Claude gets cache points, other models don't") {
     gpt.messages = r.messages;
     CHECK(oa::build_request_body(gpt)["messages"][0]["content"].is_string(),
           "only Claude needs explicit cache points");
+
+    // The previous request's mark is marked again, so a turn that adds many
+    // blocks still reads the last entry back; the answer itself isn't.
+    const json& prev = b["messages"][1];
+    REQUIRE(prev["role"] == "user");
+    REQUIRE(prev["content"].is_array());
+    CHECK(prev["content"].back()["cache_control"]["type"] == "ephemeral",
+          "previous turn's end cached");
+    CHECK(!b["messages"][2].dump().contains("cache_control"), "the reply isn't marked");
 }
 
 TEST_CASE("openrouter: effort as `reasoning`, plus a sticky session") {
