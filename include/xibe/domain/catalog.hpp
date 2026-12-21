@@ -2252,6 +2252,32 @@ learned_effort_sets_snapshot() {
     return ModelCapabilities::from_id(model_id).is_weak_tool_user();
 }
 
+// A frontier-size open-weight model: one that is self-hosted only on serious
+// hardware (a DGX, a GPU cluster behind LiteLLM/vLLM) and must get the same
+// prompt and tools as a hosted model. "Self-hosted" used to mean "small", so
+// DeepSeek V4 on a LAN box was handed the compact local prompt and the 8
+// lean tools meant for an 8B, and lost measurably to every other harness on
+// the same model. A size tag decides when there is one (>= 70B, so a
+// `deepseek-r1:7b` distill stays small); without one, the families that only
+// ship large.
+[[nodiscard]] inline bool is_large_open_model(std::string_view model_id) noexcept {
+    if (model_id.empty()) return false;
+    const auto caps = ModelCapabilities::from_id(model_id);
+    if (caps.is_weak_tool_user()) return false;
+    if (caps.params_b > 0) return caps.params_b >= 70;
+    std::string id{model_id};
+    for (auto& c : id) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
+    static constexpr std::string_view kLarge[] = {
+        "deepseek-v3", "deepseek-v4", "deepseek-v5", "deepseek-r1", "deepseek-r2",
+        "deepseek-chat", "deepseek-reasoner", "kimi-k", "glm-4.5", "glm-4.6",
+        "glm-4.7", "glm-5", "minimax-m", "qwen3-max", "qwen3-coder-plus",
+        "qwen3.5-plus", "mistral-large", "devstral-medium", "grok", "ling-1t", "ring-1t",
+    };
+    for (auto k : kLarge)
+        if (id.find(k) != std::string::npos) return true;
+    return false;
+}
+
 // Does this model BEGIN its output in reasoning with NO opening think-tag?
 // vLLM calls this reason-by-default; the families that do it are Magistral
 // (Mistral's reasoning line — emits thoughts, then [/THINK], then the

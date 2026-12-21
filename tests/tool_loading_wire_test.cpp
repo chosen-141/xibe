@@ -169,6 +169,10 @@ TEST_CASE("tool loading wire: auto goes lean for local servers and small models"
     local.openai_endpoint.port = 8080;
     local.openai_endpoint.use_tls = false;
     CHECK(tl::auto_lean(local, 200'000, "some-model"));
+    // A frontier model on your own cluster keeps the full tool set.
+    CHECK(!tl::auto_lean(local, 200'000, "deepseek-v4.1-flash"));
+    CHECK(!tl::auto_lean(local, 200'000, "qwen3-coder:480b"));
+    CHECK(tl::auto_lean(local, 200'000, "deepseek-r1:7b"));
 
     provider::Selection api;
     api.kind = provider::Kind::OpenAI;

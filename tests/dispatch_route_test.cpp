@@ -296,6 +296,18 @@ TEST_CASE("hosted models share agent prompt policy") {
           == prefill::system_prompt_for(::xibe::IoAccess::grant(), ollama, ::xibe::prefill::kReachEverything));
     CHECK(prefill::local_system_prompt(::xibe::IoAccess::grant(), ::xibe::prefill::kReachEverything)
           == prefill::system_prompt_for(::xibe::IoAccess::grant(), local, ::xibe::prefill::kReachEverything));
+
+    // A frontier model on your own cluster (DeepSeek V4 behind LiteLLM on a
+    // DGX) is not the small local model the compact prompt is for. A small
+    // or distilled one still is.
+    CHECK(!prefill::uses_local_prompt(lan, "deepseek-v4.1-flash"));
+    CHECK(!prefill::uses_local_prompt(lan, "openai/DeepSeek-V3.2"));
+    CHECK(!prefill::uses_local_prompt(local, "qwen3-coder:480b"));
+    CHECK(!prefill::uses_local_prompt(local, "kimi-k2:1t"));
+    CHECK(prefill::uses_local_prompt(local, "deepseek-r1:7b"));
+    CHECK(prefill::uses_local_prompt(local, "qwen3:8b"));
+    CHECK(prefill::uses_local_prompt(local, "my-finetune"));
+    CHECK(!prefill::is_local_model(lan, "deepseek-v4.1-flash"));
 }
 
 

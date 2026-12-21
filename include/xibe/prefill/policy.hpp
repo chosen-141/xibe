@@ -56,7 +56,10 @@ struct PrefillPin {
 // True when `selection` gets the compact local-model prompt: an OpenAI-compat
 // server you run (loopback / LAN, plain HTTP). Shared so the main turn and
 // subagents / `xibe run` can't disagree about which prompt a model gets.
-[[nodiscard]] bool uses_local_prompt(const provider::Selection& selection);
+// With `model_id`, a frontier-size model (catalog is_large_open_model) gets
+// the full prompt even there: a DGX serving DeepSeek is not an 8B on a laptop.
+[[nodiscard]] bool uses_local_prompt(const provider::Selection& selection,
+                                     std::string_view model_id = {});
 
 // A model served by a server you run: uses_local_prompt, minus Ollama cloud
 // models (`*-cloud`, `*:cloud`), which the local daemon forwards to
@@ -81,6 +84,7 @@ struct PrefillPin {
 [[nodiscard]] std::string subagent_prompt(Io, const provider::Selection& selection,
                                           std::string_view role, bool read_only,
                                           int max_turns, std::chrono::seconds wall,
-                                          const prefill::Reach& reach);
+                                          const prefill::Reach& reach,
+                                          std::string_view model_id = {});
 
 } // namespace xibe::prefill

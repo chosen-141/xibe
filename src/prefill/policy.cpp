@@ -77,12 +77,12 @@ prefill::Config effective_prefill(const prefill::Config& stored) {
     return stored;
 }
 
-bool uses_local_prompt(const provider::Selection& selection) {
-    return provider::runs_locally(selection);
+bool uses_local_prompt(const provider::Selection& selection, std::string_view model_id) {
+    return provider::runs_locally(selection) && !is_large_open_model(model_id);
 }
 
 bool is_local_model(const provider::Selection& selection, std::string_view model_id) {
-    if (!uses_local_prompt(selection)) return false;
+    if (!uses_local_prompt(selection, model_id)) return false;
     return !(model_id.ends_with("-cloud") || model_id.ends_with(":cloud"));
 }
 
@@ -109,13 +109,13 @@ static_assert(mentions::fault(blocks::kSubagentBudget).empty());
 
 std::string subagent_prompt(Io io, const provider::Selection& selection, std::string_view role,
                             bool read_only, int max_turns, std::chrono::seconds wall,
-                            const prefill::Reach& reach) {
+                            const prefill::Reach& reach, std::string_view model_id) {
     // A local model gets the same compact prompt (with its "do the work,
     // never refuse a big task" rules) the main turn gives it. The lean hosted
     // prompt left `xibe run` and every subagent on a small local model
     // without them, which is the refusal in #91.
-    std::string out = uses_local_prompt(selection) ? local_system_prompt(io, reach)
-                                                   : default_system_prompt(io, /*lean=*/true, reach);
+    std::string out = uses_local_prompt(selection, model_id) ? local_system_prompt(io, reach)
+                                                             : default_system_prompt(io, /*lean=*/true, reach);
     out += "\n\n<subagent>\n";
     out += role;
     out += "\n\n";

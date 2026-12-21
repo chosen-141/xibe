@@ -305,8 +305,9 @@ bool auto_lean(const provider::Selection& sel, std::size_t context_window,
     // A server you run (llama.cpp, Ollama, vLLM, LM Studio on this box or
     // the LAN). The model there is almost always small, the prefill is paid
     // on your own GPU, and the compact system prompt already applies to
-    // exactly this set (provider::runs_locally).
-    if (provider::runs_locally(sel)) return true;
+    // exactly this set (provider::runs_locally). Not a frontier-size model
+    // on your own cluster, though: that is a hosted model in all but billing.
+    if (provider::runs_locally(sel) && !is_large_open_model(model)) return true;
     // Known size, small: <= 32B total parameters.
     if (!model.empty()) {
         const int b = ModelCapabilities::from_id(model).params_b;

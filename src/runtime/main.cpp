@@ -2400,21 +2400,37 @@ int run_main(int argc, char** argv, const maya::unlocked& cap) {
         // there is nothing to drain). want_stdin bypasses the peek so
         // `xibe run -` still waits, which is its whole point.
         //
-        // Windows has no poll(); keep the old permissive behaviour there
-        // (drain any non-tty). No easy WaitForSingleObject dance reliably
-        // distinguishes an empty-but-open pipe from a ready one on every
-        // Windows console/redirect combination, and Windows CI never hit
-        // this shape.
+        // Windows has no poll(). The same answer comes from the handle type:
+        // a file redirect is always ready, a pipe is ready when PeekNamedPipe
+        // reports bytes or the writer is gone (ERROR_BROKEN_PIPE: EOF now),
+        // and a char device (NUL, a console) has nothing to drain. Before
+        // this, Windows drained any non-tty stdin, so an orchestrator that
+        // spawns workers with an inherited, never-closed pipe hung xibe
+        // forever even with the prompt on the command line.
 #if !MAYA_OS_WINDOWS
         auto stdin_has_data = []() noexcept {
             pollfd pfd{fileno(stdin), POLLIN, 0};
             return ::poll(&pfd, 1, 0) > 0
                 && (pfd.revents & (POLLIN | POLLHUP | POLLERR)) != 0;
         };
-        if (want_stdin || (!isatty(fileno(stdin)) && stdin_has_data())) {
 #else
-        if (want_stdin || !isatty(fileno(stdin))) {
+        auto stdin_has_data = []() noexcept {
+            const auto raw = ::_get_osfhandle(fileno(stdin));
+            if (raw == -1) return false;
+            const HANDLE h = reinterpret_cast<HANDLE>(raw);
+            switch (::GetFileType(h)) {
+                case FILE_TYPE_DISK: return true;
+                case FILE_TYPE_PIPE: {
+                    DWORD avail = 0;
+                    if (::PeekNamedPipe(h, nullptr, 0, nullptr, &avail, nullptr))
+                        return avail > 0;
+                    return ::GetLastError() == ERROR_BROKEN_PIPE;
+                }
+                default: return false;
+            }
+        };
 #endif
+        if (want_stdin || (!isatty(fileno(stdin)) && stdin_has_data())) {
             std::ostringstream ss;
             ss << std::cin.rdbuf();
             piped = ss.str();
@@ -2475,6 +2491,11 @@ int run_main(int argc, char** argv, const maya::unlocked& cap) {
         ro.prompt = std::move(prompt);
         const int code = run_cli::run(cap, ro);
         persistence::flush_pending_saves(::xibe::IoAccess::grant(), cap);
+        // Stop MCP servers now, as the TUI does on quit, rather than at
+        // static destruction: a headless worker must exit the moment its
+        // answer is out, and a child still holding the inherited stdout
+        // keeps an orchestrator waiting for EOF until its own timeout.
+        mcp::release_servers();
         return code;
     }
 
