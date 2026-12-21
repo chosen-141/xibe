@@ -402,6 +402,9 @@ What claybin's macOS profile closes that a simple seatbelt profile leaves open (
 - **The map of your disk.** A file's *metadata* (does `~/.ssh/id_ed25519` exist, how big is it) leaks even when its contents are walled off. A command can only look up the folders on the way to what it was granted.
 - **The network.** A command can reach one place: xibe's proxy, on a private port on `127.0.0.1`. No LAN, no other local services, no DNS of its own.
 - **Apple's own tools still work.** `/usr/bin/git`, `cc` and `python3` are launchers that load the real tool from Xcode and write a cache to your per-user temp folder. Both are allowed.
+- **Files git and your editor trust.** `.git/hooks`, `.git/config` and the like stay read-only for commands, as on Linux. Seatbelt rules only add up, so a read-only folder inside your writable project needs its own deny rule; without it a shell redirect could plant a hook that git then runs outside the sandbox.
+
+What macOS can't give is a private `/tmp`. Commands write to the real `/tmp` and your per-user temp folder (`$TMPDIR`), which other programs can read and which keep what a command leaves there. The startup line says `/tmp: shared with this Mac`. Don't put secrets there; keep scratch files in the project.
 
 Two things no seatbelt profile can do: `launchctl print` (read-only) always works, because it uses a channel every process is born with; and setuid programs like `/bin/ps` refuse to run inside any sandbox on macOS.
 

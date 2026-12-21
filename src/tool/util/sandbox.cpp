@@ -1621,7 +1621,14 @@ std::string degraded_phrase(const DegradedWall& w) {
     if (w.wall == "process.isolation")
         return "other processes: visible";
     if (w.wall == "filesystem.write")
+#if MAYA_OS_APPLE
+        // Seatbelt denies writes under read-only binds (.git/hooks and the
+        // other trusted files), so those are walled here too. What seatbelt
+        // cannot give is a private /tmp: "partial" is the shared one.
+        return none ? "writes: not confined" : "/tmp: shared with this Mac";
+#else
         return none ? "writes: not confined" : "protected files: tool gate only";
+#endif
     if (w.wall == "filesystem.read")
         return none ? "reads: not confined" : "reads: partly confined";
     return w.wall + ": " + w.strength;
@@ -1639,6 +1646,14 @@ std::string degraded_meaning(const DegradedWall& w) {
         return "process isolation is unavailable on this host; commands can see "
                "your other processes (ps, /proc), so do not inspect or signal them";
     if (w.wall == "filesystem.write")
+#if MAYA_OS_APPLE
+        return none ? "write confinement is unavailable on this host; write only "
+                      "inside the workspace"
+                    : "/tmp and the per-user temp dir ($TMPDIR) are this Mac's own, "
+                      "not fresh per command: what a command leaves there stays, "
+                      "and other programs can read it, so never write secrets "
+                      "there; keep scratch files in the workspace";
+#else
         return none ? "write confinement is unavailable on this host; write only "
                       "inside the workspace"
                     : "files the host trusts inside the workspace (.git/hooks, "
@@ -1646,6 +1661,7 @@ std::string degraded_meaning(const DegradedWall& w) {
                       "write-protected for commands on this host; do not change "
                       "them from the shell, and every change there is reported "
                       "to the user";
+#endif
     if (w.wall == "filesystem.read")
         return none ? "read confinement is unavailable on this host; do not read "
                       "outside the workspace and your toolchain"
