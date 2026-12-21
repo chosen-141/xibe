@@ -42,8 +42,8 @@ The model decides what to do; the **harness** is everything around it: the tools
 sandbox they run in, what goes into its context, which model handles which turn, and the interface
 you steer it from. xibe is that harness, written in C++26 and shipped as a single static binary.
 
-- **One small binary.** About 23 MB, starts in milliseconds, no Node, Python or Electron, no
-  `npm install`. Download it and run it.
+- **One small binary.** About 23 MB on Linux (larger on macOS), starts in milliseconds, no Node,
+  Python or Electron, no `npm install`. Download it and run it.
 - **Any model.** Sign in with the Claude Pro/Max, ChatGPT, GitHub Copilot or Kimi plan you already
   have, use an API key for OpenAI, DeepSeek, Gemini, Grok, Mistral, Groq, OpenRouter and more, or run
   a local model through Ollama. Switch mid-thread with `^P` and `^/`.
@@ -82,7 +82,9 @@ login, runs interleaved across tools; median of 10 launches (30 for `--version`)
 <sub>Measured 2026-11-08 on an Intel i5-6200U (4 threads, 16 GB), Linux. "Ready to type" is the time
 until the first prompt is fully drawn, read from the rendered terminal. xibe and jcode launch
 within the same range; call that a tie. Method, ranges and the script to reproduce it:
-<a href="https://xibe.ai/benchmarks/">xibe.ai/benchmarks</a>.</sub>
+<a href="https://xibe.ai/benchmarks/">xibe.ai/benchmarks</a>. On macOS the numbers differ: an
+independent run of 0.9.81 on an Apple M2 measured 81 ms ready to type, 42 MB idle, a 48 MB
+binary and 70 ms for <code>--version</code> (Claude Code: 826 ms, 121 MB; Codex CLI: 382 ms).</sub>
 
 ## Getting started
 

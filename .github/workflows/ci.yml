@@ -362,7 +362,30 @@ jobs:
       - name: Build
         run: cmake --build build -j"$(sysctl -n hw.ncpu)" --target xibe
       - name: Smoke
-        run: ./build/xibe --version
+        run: |
+          ./build/xibe --version
+          # Size and cold-ish start, so a macOS regression shows up here and
+          # not in a reviewer's benchmark (48 MB / 70 ms --version on M2).
+          ls -l build/xibe | awk '{printf "size: %.1f MB\n", $5/1048576}'
+          python3 - <<'EOF'
+          import subprocess, time, statistics
+          ts = []
+          for _ in range(20):
+              t = time.perf_counter(); subprocess.run(["./build/xibe", "--version"], capture_output=True)
+              ts.append((time.perf_counter() - t) * 1000)
+          print(f"--version median: {statistics.median(ts):.1f} ms (min {min(ts):.1f})")
+          EOF
+      - name: Seatbelt live checks (claybin)
+        # The macOS walls only mean anything on a Mac: this ENTERS seatbelt
+        # and checks a write to <ws>/.git/hooks-shaped dirs is refused.
+        run: |
+          GXX="$(brew --prefix gcc@16)/bin/g++-16"
+          GCC="$(brew --prefix gcc@16)/bin/gcc-16"
+          cmake -S third_party/claybin -B build-clay -GNinja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER="$GCC" -DCMAKE_CXX_COMPILER="$GXX" -DCLAYBIN_BUILD_TESTS=ON
+          cmake --build build-clay -j"$(sysctl -n hw.ncpu)" --target macos_backend_test macos_live_check
+          ./build-clay/macos_backend_test
+          ./build-clay/macos_live_check
 
   # Compile-only Windows gate. Mirrors release.yml's build-windows configure
   # (vcpkg static openssl+nghttp2, MSVC, Release) but stops at the build:

@@ -12,6 +12,26 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
   `xibe run` whose answer claims a run ("I ran…", "Output:" over a code
   block, "all tests pass") while no command ran is asked once to run it
   or call it a manual trace.
+- **macOS: commands can no longer write `.git/hooks`** or the other files
+  git and editors trust. A read-only folder inside the writable project
+  got only an "allow read" seatbelt rule, and seatbelt rules add up, so
+  the project's write rule still covered it: `echo > .git/hooks/post-commit`
+  landed, and git would run it outside the sandbox. It now gets a deny
+  rule. The startup line on macOS names the remaining gap instead:
+  `/tmp: shared with this Mac`.
+- **`xibe config` (and every report) printed Chinese, Japanese and Korean
+  text with a space after each character** when piped:
+  `2026-12-21_实 测 Xibe终 端`.
+- **Retrieval without an embedding model ranks by BM25 again.** With no
+  embedder (no Ollama, the common case) the fused ranking still mixed in
+  rag-cpp's hash vectors, which cost about 0.2 MRR before the reranker
+  repaired most of it. `xibe rag-bench` now measures the pipeline xibe
+  actually ships: it used to run its own with PRF on (xibe ships it off),
+  which is where a reported 0.94 → 0.71 drop came from. PRF is still
+  shown, as a comparison row.
+- **The macOS release binary is dead-stripped** (`-Wl,-dead_strip`); it was
+  48 MB against 24 MB on Linux. CI now prints its size and `--version`
+  time and runs the seatbelt live checks on a Mac.
 
 ## [0.9.83] - 2026-12-21
 

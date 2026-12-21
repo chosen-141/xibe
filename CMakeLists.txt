@@ -872,6 +872,15 @@ if(NOT MSVC AND NOT MAYA_TARGET_APPLE AND NOT XIBE_SANITIZE
           OR CMAKE_BUILD_TYPE STREQUAL "MinSizeRel"))
     target_link_options(xibe PRIVATE -Wl,--strip-all)
 endif()
+# macOS: ld64 drops unreferenced functions and data with -dead_strip (Mach-O
+# objects are already split per symbol, so no -ffunction-sections needed).
+# Without it the arm64 release was 48 MB against 24 MB on Linux, where LTO
+# and --gc-sections do the same job; GCC on macOS gets no LTO (see above).
+if(MAYA_TARGET_APPLE AND NOT XIBE_SANITIZE
+        AND (CMAKE_BUILD_TYPE STREQUAL "Release"
+          OR CMAKE_BUILD_TYPE STREQUAL "MinSizeRel"))
+    target_link_options(xibe PRIVATE -Wl,-dead_strip)
+endif()
 
 # Opt-in profile-guided optimization (-DXIBE_PGO=generate|use).
 include(XibePGO)
