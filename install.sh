@@ -40,6 +40,26 @@ info() { printf '\033[1;34m::\033[0m %s\n' "$*"; }
 ok()   { printf '\033[1;32m✓\033[0m %s\n' "$*"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
+# Stage on the destination filesystem. Only replace the working copy after
+# the new executable passes its version probe. Return 42 for an incompatible
+# binary so the download path can still try a source build.
+install_candidate() (
+    _dest=$2
+    [ ! -d "$_dest/$BIN_NAME" ] || exit 1
+    _candidate_dir=$(mktemp -d "$_dest/.xibe-install.XXXXXX") || exit 1
+    trap 'rm -rf "$_candidate_dir"' EXIT
+    _candidate="$_candidate_dir/$BIN_NAME"
+    cp "$1" "$_candidate" || exit 1
+    chmod +x "$_candidate" || exit 1
+    _output=$("$_candidate" --version 2>/dev/null) || _output=""
+    _version=$(printf '%s\n' "$_output" | awk '/^(xibe|agentty) / {print $2; exit}')
+    if [ -z "$_version" ] && [ "$os" != windows ]; then
+        exit 42
+    fi
+    mv -f "$_candidate" "$_dest/$BIN_NAME" || exit 1
+    printf '%s\n' "$_version"
+)
+
 # build_from_source PREFIX VERSION
 # Clones the repo at the requested ref and compiles a binary into $PREFIX/bin.
 # Used when --build is given, or as an automatic fallback when a downloaded
@@ -94,8 +114,7 @@ build_from_source() {
     [ -x "$_bfs_bin" ] || err "build produced no binary at $_bfs_src/build/xibe"
 
     mkdir -p "$_bfs_bindir"
-    chmod +x "$_bfs_bin"
-    mv "$_bfs_bin" "$_bfs_bindir/$BIN_NAME"
+    install_candidate "$_bfs_bin" "$_bfs_bindir" >/dev/null || err "could not install the built binary"
     ok "built + installed $_bfs_bindir/$BIN_NAME"
 }
 
@@ -320,19 +339,12 @@ if [ -x "$bindir/$BIN_NAME" ]; then
     prior_version=$("$bindir/$BIN_NAME" --version 2>/dev/null | awk '/^(xibe|agentty) / {print $2}')
 fi
 
-chmod +x "$tmp/$asset"
-mv "$tmp/$asset" "$bindir/$BIN_NAME"
-
-new_version=$("$bindir/$BIN_NAME" --version 2>/dev/null | awk '/^(xibe|agentty) / {print $2}')
-
-# The downloaded binary may be incompatible with this system — a musl static
-# build with no PT_INTERP can segfault on glibc, or an arch/ABI mismatch slips
-# past detection. If it won't even print its version, recover by building from
-# source rather than leaving a broken binary in place. (Skip on Windows: no
-# in-place toolchain assumption, and cross-exec checks don't apply here.)
-if [ -z "$new_version" ] && [ "$os" != "windows" ]; then
+if new_version=$(install_candidate "$tmp/$asset" "$bindir"); then
+    :
+else
+    status=$?
+    [ "$status" -eq 42 ] || err "could not install $asset in $bindir"
     info "prebuilt binary won't run on this system — falling back to a source build"
-    rm -f "$bindir/$BIN_NAME"
     build_from_source "$PREFIX" "$VERSION"
     new_version=$("$bindir/$BIN_NAME" --version 2>/dev/null | awk '/^(xibe|agentty) / {print $2}')
 fi
