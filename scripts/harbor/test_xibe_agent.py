@@ -218,6 +218,9 @@ def test_provider_mapping() -> None:
     check(arg("openai/gpt-5", base_url="https://h/v1") == "https://h/v1", "provider: base URL -> custom host")
     check(arg("anthropic/claude-opus-4-5", base_url="https://p/v1").startswith("error"),
           "provider: anthropic + base URL is refused, not sent as OpenAI")
+    a = xibe_agent.Xibe(logs_dir=Path(tempfile.mkdtemp()), model_name="anthropic/x")
+    check(a.parse_version("xibe 0.9.83\nlog: /root/.xibe/logs/xibe.log\n") == "0.9.83",
+          "version: taken from the 'xibe X' line, not the log path")
 
 
 def main() -> int:
