@@ -147,6 +147,9 @@ esac
 case "$arch" in
     x86_64|amd64)  arch=x86_64 ;;
     aarch64|arm64) arch=aarch64 ;;
+    i686)
+        [ "$os" = linux ] || err "unsupported arch: $arch"
+        ;;
     *) err "unsupported arch: $arch" ;;
 esac
 
@@ -166,6 +169,7 @@ elif [ "$os" = "darwin" ]; then
 else
     case "$arch" in
         aarch64) suffixes="linux-aarch64 linux-arm64" ;;
+        i686)    suffixes="linux-i686" ;;
         *)       suffixes="linux-${arch} linux-amd64" ;;
     esac
 fi
