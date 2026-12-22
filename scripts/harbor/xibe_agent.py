@@ -203,6 +203,9 @@ class Xibe(BaseInstalledAgent):
 
     @override
     async def install(self, environment: BaseEnvironment) -> None:
+        # The static binary verifies TLS against the system CA store, which
+        # slim task images often lack ("certificate verify failed").
+        await self.ensure_system_dependencies(environment, ("ca_certificates",))
         if self.options.binary:
             local = Path(self.options.binary).expanduser()
             if not local.is_file():
