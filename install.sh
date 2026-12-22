@@ -71,10 +71,8 @@ build_from_source() {
 
     info "cloning $REPO ($_bfs_ref) for source build"
     git clone --recursive --depth 1 --branch "$_bfs_ref" \
-        "https://github.com/$REPO.git" "$_bfs_src" 2>/dev/null \
-        || git clone --recursive --depth 1 \
-             "https://github.com/$REPO.git" "$_bfs_src" \
-        || err "git clone failed"
+        "https://github.com/$REPO.git" "$_bfs_src" \
+        || err "could not clone $REPO at $_bfs_ref"
 
     info "configuring (Release, standalone)"
     cmake -S "$_bfs_src" -B "$_bfs_src/build" \
