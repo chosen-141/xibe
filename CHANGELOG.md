@@ -18,6 +18,13 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
   `packages/api/AGENTS.md` (and `CLAUDE.md`) once per conversation.
 - **The prompt knows the date** (the thread's start date, so the cached
   prompt doesn't change at midnight).
+- **xibe runs on Terminal-Bench.** `scripts/harbor/xibe_agent.py` is a
+  Harbor installed agent: `harbor run -d terminal-bench@2.0 -a
+  xibe_agent:Xibe -m anthropic/claude-opus-4-5` puts the static release
+  binary (SHA256-checked) in each task container and runs `xibe run`
+  headless, the way Harbor runs Claude Code and Codex. Each trial keeps the
+  transcript and an ATIF trajectory with token totals. See
+  `scripts/harbor/README.md`.
 
 ### Fixed
 - **Explorer subagents are faster.** With nothing set for them, they
