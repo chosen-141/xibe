@@ -20,6 +20,17 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
   prompt doesn't change at midnight).
 
 ### Fixed
+- **A subagent or `xibe run` whose window fills up summarises itself and
+  carries on.** When clearing old tool outputs no longer frees enough room,
+  the run writes a continuation summary (as `/compact` does) and goes on from
+  it, instead of ending on `context_full` and losing its work. Up to twice a
+  run; also done ahead of time once the last prompt passes 85% of the window.
+- **`x-should-retry: false` is believed.** A provider error that says it won't
+  clear on a retry is reported at once instead of after the whole backoff
+  ladder, and 409 (a lock or conflict) is retried, as the official SDKs do.
+- **`xibe run` ends its background jobs as soon as the run ends**, not in
+  teardown, so a SIGTERM that lands while xibe is writing its output can't
+  leave a job running.
 - **Esc stops a slow hook.** A PreToolUse or PostToolUse hook still
   running when you press Esc (or a subagent / `xibe run` is stopped) is
   killed at once instead of holding the turn for its whole timeout (up to

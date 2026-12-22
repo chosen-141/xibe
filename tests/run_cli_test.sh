@@ -76,6 +76,11 @@ grep -q "context_full: .*exceeds the available context size" "$S/err" \
     && pass "context 400: says why" || fail "context 400: says why ($(cat "$S/err"))"
 out=$(XIBE_HOME="$SMALL" "$A" run --json "CTXLEN go" 2>/dev/null)
 check "context: json window" "$(j 'd["usage"]["context_window"]')" 25000
+# a full window with nothing left to clear: the run summarises itself and
+# goes on from the summary instead of ending on context_full
+out=$(XIBE_HOME="$SMALL" "$A" run "CTXONCE go" 2>"$S/err"); rc=$?
+check "context summary: exit 0" "$rc" 0
+check "context summary: answered after it" "$out" "resumed after summary"
 
 # --max-turns stops a run that never finishes: exit 1, status turn_limit
 out=$("$A" run --json --max-turns 3 "LOOP forever" 2>/dev/null); rc=$?

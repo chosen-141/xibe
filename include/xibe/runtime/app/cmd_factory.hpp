@@ -17,6 +17,7 @@
 #include "xibe/runtime/model.hpp"
 #include "xibe/runtime/cmd.hpp"
 #include "xibe/runtime/msg.hpp"
+#include "xibe/runtime/app/wire_view.hpp"
 #include "xibe/io/http.hpp"   // http::CancelTokenPtr (run_tool)
 #include "xibe/provider/selection.hpp"  // provider::Selection (fetch_models)
 #include "xibe/provider/acp_agents.hpp" // provider::AcpAgentSpec (add_acp_agent)
@@ -106,22 +107,8 @@ struct TurnRouting {
 // dispatches.
 [[nodiscard]] std::optional<Message> build_smart_routing_card(const Model& m);
 
-// What the model actually sees on the next request: applies any
-// Thread::CompactionRecord substitution (latest record's summary
-// replaces messages[0..up_to_index) on the wire). Mirrors what
-// launch_stream's normal-turn branch ships. Callers use this when
-// they need to reason about the wire payload size or shape — the
-// auto-compaction triggers in particular need to estimate the
-// COMPACTED prefix, not the raw transcript, otherwise they re-fire
-// immediately after every compaction.
-[[nodiscard]] std::vector<Message> wire_messages_for(const Thread& t);
-
-// The request that asks the model to summarise `t` for /compact: the wire
-// view (trimmed to fit `context_max`) plus the default summarisation prompt.
-[[nodiscard]] std::vector<Message> compaction_request_messages(const Thread& t,
-                                                              int context_max);
-// The summary text out of the model's reply (strips <summary> tags).
-[[nodiscard]] std::string summary_from_reply(std::string_view reply);
+// wire_messages_for / compaction_request_messages / summary_from_reply:
+// see wire_view.hpp (included above).
 
 // Wire-only trim to fit `ceiling` estimated tokens. Keeps the head, the
 // latest User message and the newest message; drops the rest oldest-first,

@@ -103,6 +103,7 @@ struct StreamScaffold {
     int         http_status = 0;
     std::string error_body;         // capped at kErrorBodyCap
     std::optional<std::chrono::seconds> retry_after_hint;
+    std::optional<bool> should_retry;   // x-should-retry on an error response
 
     [[nodiscard]] bool ok() const noexcept {
         return http_status >= 200 && http_status < 300;
@@ -126,6 +127,7 @@ struct StreamScaffold {
                     dialect, status);
             if (ok()) return;
             retry_after_hint = parse_retry_after(hh);
+            should_retry     = parse_should_retry(hh);
         };
         h.on_activity = [this] {
             sink(StreamHeartbeat{.transport_only = true});

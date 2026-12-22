@@ -1085,6 +1085,7 @@ provider::StreamResult stream_attempt(const Site& site, const Target& tgt,
             return site.explain_http_error(sc.http_status, sc.error_body);
         },
         .retry_after = sc.retry_after(),
+        .should_retry = sc.should_retry,
         .transport_error_message = [&]() -> std::string {
             return result.error().render();
         },

@@ -776,6 +776,7 @@ provider::StreamResult run_stream_sync(Request req, EventSink sink, http::Cancel
             return msg;
         },
         .retry_after = sc.retry_after(),
+        .should_retry = sc.should_retry,
         // Network / TLS / nghttp2-level error — never produced a complete SSE
         // stream. The typed HttpError's render() is embedded so the
         // downstream error_class substring sniff still routes it.

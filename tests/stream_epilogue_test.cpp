@@ -10,6 +10,7 @@
 
 #include "agtest.hpp"
 
+#include <optional>
 #include <variant>
 #include <vector>
 
@@ -76,4 +77,39 @@ TEST_CASE("epilogue: a dialect where a plain close is normal still ends cleanly"
     const Run r = finish(/*terminated=*/false, /*expects_terminal=*/false);
     CHECK(error_in(r.got) == nullptr);
     CHECK(finished_in(r.got));
+}
+
+TEST_CASE("epilogue: x-should-retry: false makes an HTTP error final") {
+    CHECK(P::parse_should_retry({{"X-Should-Retry", " FALSE\r"}}) == false);
+    CHECK(P::parse_should_retry({{"x-should-retry", "true"}}) == true);
+    CHECK(!P::parse_should_retry({{"x-should-retry", "maybe"}}).has_value());
+    CHECK(!P::parse_should_retry({{"retry-after", "3"}}).has_value());
+
+    auto http_error = [](std::optional<bool> verdict) {
+        Run r;
+        bool term = false;
+        const P::EventSink sink = [&](Msg m) { r.got.push_back(std::move(m)); };
+        r.result = P::finish_stream({
+            .terminated  = term,
+            .sink        = sink,
+            .result_ok   = true,
+            .http_status = 503,
+            .cancel      = nullptr,
+            .http_error_message      = [] { return std::string{"overloaded"}; },
+            .should_retry            = verdict,
+            .transport_error_message = [] { return std::string{}; },
+        });
+        return r;
+    };
+    const Run no = http_error(false);
+    const StreamError* e = error_in(no.got);
+    REQUIRE(e != nullptr);
+    CHECK(e->non_replayable, "the reducers never retry a non-replayable error");
+    CHECK(no.result.non_replayable, "nor does the subagent loop");
+
+    const Run unsaid = http_error(std::nullopt);
+    REQUIRE(error_in(unsaid.got) != nullptr);
+    CHECK(!error_in(unsaid.got)->non_replayable, "no header: the status decides");
+    CHECK(P::classify_stream_error("conflict", 409) == P::ErrorClass::Transient,
+          "409 is retried, as both official SDKs do");
 }

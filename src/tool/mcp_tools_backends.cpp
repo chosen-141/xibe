@@ -19,6 +19,7 @@
 #include "xibe/tool/unrun_work.hpp"   // "it works" on work nothing ran (#159)
 #include "xibe/tool/agent_jobs.hpp"   // background subagents, steering (#156)
 #include "xibe/runtime/app/wire_audit.hpp"
+#include "xibe/runtime/app/wire_view.hpp"   // a run that summarises itself
 #include "xibe/util/home_dir.hpp"
 
 #include "xibe/scope/scope.hpp"
@@ -1770,7 +1771,10 @@ provider::StreamResult run_one_completion(Thread& thread,
             if (!it->turn_effort) it->turn_effort = req.effort;
             break;
         }
-    req.messages      = thread.messages;
+    // A run that summarised itself (compact_run) sends the summary in place
+    // of the messages it covers, as the main loop does after /compact.
+    req.messages      = thread.compactions.empty() ? thread.messages
+                                                   : app::cmd::wire_messages_for(thread);
     // Same preflight the main loop runs. The subagent assembles its own
     // request — its own thread, its own tool advertisement, its own
     // trimming — so a defect here is invisible to cmd_factory's audit.
@@ -3217,6 +3221,60 @@ public:
             return hc.merged_stop();
         }();
 
+        // Summarise the run so far and go on from the summary, as /compact
+        // does for the main conversation: the window is full and clearing
+        // old tool outputs no longer frees enough. Wire-only, like /compact:
+        // the transcript keeps every message, a CompactionRecord says the
+        // model now sees the summary in place of them (wire_messages_for).
+        // Used to end the run on context_full, throwing away its work.
+        int compactions_done = 0;
+        auto compact_run = [&](std::string_view why) -> bool {
+            if (compactions_done >= 2 || ctx.cancelled() || run_reg.cancelled()) return false;
+            if (!thread.compactions.empty()
+                && thread.compactions.back().up_to_index >= thread.messages.size())
+                return false;   // nothing new since the last summary
+            ++compactions_done;
+            log += "\n  \xe2\x86\xbb ";
+            log += why;
+            log += " \xe2\x80\x94 summarising the run so far";
+            live.emit(log);
+            const long long window = stats && stats->context_window > 0
+                ? stats->context_window
+                : xibe::catalog_context_window_for(cfg.model);
+            Thread sum;
+            sum.messages = app::cmd::compaction_request_messages(
+                thread, static_cast<int>(window > 0 ? window : 128'000));
+            std::string sum_log = log;   // its text streams here, not into the feed
+            bool sum_full = false;
+            const bool was_full = stats && stats->context_full;
+            const auto sr = run_one_completion(
+                sum, cfg, type, sum_log, live, &run_reg, stats, &sum_full, max_turns,
+                std::chrono::duration_cast<std::chrono::seconds>(max_wall_clock),
+                /*no_tools=*/true);
+            std::string summary;
+            if (sr.ok() && !sum.messages.empty() && sum.messages.back().role == Role::Assistant)
+                summary = app::cmd::summary_from_reply(sum.messages.back().text);
+            if (summary.empty()) {
+                if (stats) stats->context_full = was_full;
+                log += " (failed)";
+                live.emit(log);
+                AGT_LOG(Tool, Warn, "subagent.compact_failed", "err={}",
+                        sr.error.value_or("empty summary"));
+                return false;
+            }
+            Thread::CompactionRecord rec;
+            rec.up_to_index = thread.messages.size();
+            rec.summary     = std::move(summary);
+            thread.compactions.push_back(std::move(rec));
+            if (stats) {
+                stats->context_full      = false;
+                stats->last_input_tokens = 0;   // the next request measures anew
+            }
+            AGT_LOG(Tool, Info, "subagent.compacted", "messages={} window={}",
+                    thread.messages.size(), window);
+            return true;
+        };
+
         while (turns < max_turns && !doomed && !hook_stopped) {
             // Wall-clock stop, checked at the top of every turn. Placed here
             // rather than in the while() condition so `deadline_hit` is set
@@ -3341,6 +3399,10 @@ public:
                             "cleared={} freed={} last_prompt={} window={}",
                             pr.cleared, pr.freed_bytes, stats->last_input_tokens,
                             stats->context_window);
+                } else if (stats->last_input_tokens > stats->context_window * 85 / 100) {
+                    // Nothing left to clear and still nearly full: summarise
+                    // now rather than send a request that won't fit.
+                    (void)compact_run("context nearly full");
                 }
             }
 
@@ -3372,9 +3434,9 @@ public:
                     thread.messages.pop_back();
                 // The window overflowed: clear old tool outputs, harder the
                 // second time, and send it again instead of ending the run.
-                if ((provider::is_context_overflow(err)
-                     || (stream_result.stop == StopReason::MaxTokens && cutoff_window_full))
-                    && !ctx.cancelled() && overflow_prunes < 2) {
+                const bool overflowed = provider::is_context_overflow(err)
+                    || (stream_result.stop == StopReason::MaxTokens && cutoff_window_full);
+                if (overflowed && !ctx.cancelled() && overflow_prunes < 2) {
                     const auto pr = tool_prune::prune(
                         thread.messages, overflow_prunes == 0 ? 40 * 1024 : 8 * 1024,
                         /*min_free_bytes=*/1);
@@ -3387,6 +3449,13 @@ public:
                         last_error.clear();
                         continue;
                     }
+                }
+                // Nothing left to clear: summarise the run and go on from
+                // the summary instead of ending it on a full window.
+                if (overflowed && compact_run("context full")) {
+                    overflow_prunes = 0;   // a fresh window gets its own prunes
+                    last_error.clear();
+                    continue;
                 }
                 // Cut at the time limit mid-reply: out of time, not broken.
                 // Same exit as the check at the top of the turn.
@@ -3552,12 +3621,19 @@ public:
                     constexpr std::size_t kMaxParallel = 8;
                     const auto owner = std::this_thread::get_id();
                     const maya::unlocked& owner_cap = child.capability();
+                    // Same deadline as the serial pass: a read still going
+                    // at the run's time limit is stopped like Esc stops it.
+                    auto plv = maya::co_owned<Liveness>::make();
+                    const std::stop_token past_deadline = plv->trip.get_token();
+                    (void)run_watched(owner_cap, plv, std::chrono::milliseconds{0}, run_deadline,
+                                      [&] {
                     maya::parallel_for(owner_cap, idx.size(),
                                        std::min(idx.size(), kMaxParallel),
                         [&](std::size_t j) {
                             const std::size_t k = idx[j];
                             const auto& tc = asst.tool_calls[k];
                             CallContext tool_ctx = child;
+                            tool_ctx.cancel.push_back(past_deadline);
                             tool_ctx.progress = {};   // the feed is written by the serial pass
                             tool_ctx.active_skills = skills_now;
                             if (tools::plan::reads_scope(tc.name.value))
@@ -3575,6 +3651,8 @@ public:
                             if (std::this_thread::get_id() == owner) run(owner_cap);
                             else maya::thread_root(run);
                         });
+                        return 0;
+                    });
                 }
             }
             if (!asst.tool_calls.empty()) {

@@ -286,6 +286,11 @@ int run(const maya::unlocked& cap, const Options& o) {
 
     tools::OneShotResult r = run_with_signals(
         cap, o, got, fmt == OutputFormat::StreamJson ? &observer : nullptr);
+    // The run is over, so are its jobs (the headless prompt promises it).
+    // Now, not in teardown: the signal watcher is gone, so a SIGTERM from
+    // the harness from here on kills xibe outright, and a job still alive
+    // then (a dev server in its own process group) would outlive it.
+    tools::util::kill_live_children();
     const int code = exit_code_for(r.status, got);
     if (r.session_id.empty()) r.session_id = session_id;
     // A run that failed before its first request still opens the stream.

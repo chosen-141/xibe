@@ -2704,6 +2704,7 @@ provider::StreamResult run_stream_sync(Request req, EventSink sink, http::Cancel
             return msg;
         },
         .retry_after = sc.retry_after(),
+        .should_retry = sc.should_retry,
         .transport_error_message = [&]() -> std::string {
             std::string msg = std::string{"http: "} + result.error().render();
             if (!req.endpoint.use_tls)

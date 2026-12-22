@@ -192,6 +192,11 @@ struct StreamOutcome {
     std::function<std::string()>                 http_error_message;
     // Optional Retry-After hint to attach to an HTTP error (429/529).
     std::optional<std::chrono::seconds>          retry_after;
+    // The server's `x-should-retry` verdict (Anthropic, OpenAI and their
+    // proxies send it). false: this error won't clear on a retry, so it is
+    // never retried whatever its status says. Unset or true: the status
+    // decides.
+    std::optional<bool>                          should_retry;
     // Render the transport-level error (connection/TLS/reset). Required.
     std::function<std::string()>                 transport_error_message;
     // Success-only hook: flush held text / close a tool block / salvage a
@@ -301,8 +306,11 @@ inline StreamResult finish_stream(StreamOutcome o) {
                     o.http_status, *tr.error);
             // Stamp the precise status on the Msg so the retry reducer can
             // classify via the typed provider::classify(HttpError) path.
+            // A server that said `x-should-retry: false` is believed: the
+            // error goes out non-replayable, which every retry loop honours.
+            if (o.should_retry == false) tr.non_replayable = true;
             finish_turn_once(terminated, sink, o.stop, tr.error, o.retry_after,
-                             {}, o.http_status);
+                             {}, o.http_status, tr.non_replayable);
             return tr;
         case StreamEnd::TransportError:
             tr.error = o.transport_error_message
@@ -361,6 +369,29 @@ parse_retry_after(const http::Headers& headers) noexcept {
         if (const auto v = util::parse_num<std::uint32_t>(h.value); v && *v > 0)
             return std::chrono::seconds(*v);
         return std::nullopt;   // matched the header; don't scan further
+    }
+    return std::nullopt;
+}
+
+// The `x-should-retry` header: "true" / "false", case-insensitive; anything
+// else (or no header) is no verdict.
+[[nodiscard]] inline std::optional<bool>
+parse_should_retry(const http::Headers& headers) noexcept {
+    auto lower = [](std::string_view s) {
+        std::string out{s};
+        for (auto& c : out) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
+        return out;
+    };
+    for (const auto& h : headers) {
+        if (lower(h.name) != "x-should-retry") continue;
+        std::string_view v{h.value};
+        while (!v.empty() && (v.front() == ' ' || v.front() == '\t')) v.remove_prefix(1);
+        while (!v.empty() && (v.back() == ' ' || v.back() == '\t' || v.back() == '\r'))
+            v.remove_suffix(1);
+        const std::string lv = lower(v);
+        if (lv == "true")  return true;
+        if (lv == "false") return false;
+        return std::nullopt;
     }
     return std::nullopt;
 }

@@ -82,6 +82,17 @@ class H(BaseHTTPRequestHandler):
             # prompt + reply add up to the 25k window.
             events = [chunk({"role": "assistant", "content": "I was about to"}), chunk({}, "length")]
             usage_override = {"prompt_tokens": 24500, "completion_tokens": 500, "total_tokens": 25000}
+        elif "CTXONCE" in first_user:
+            # The window is full until the run summarises itself: the
+            # summary request is answered, anything else overflows.
+            if "continuation summary" in (text or ""):
+                events = [chunk({"role": "assistant", "content": "<summary>The user wants the job "}),
+                          chunk({"content": "finished.</summary>"}), chunk({}, "stop")]
+            else:
+                return self._json({"error": {"code": 400, "type": "exceed_context_size_error",
+                                   "message": "the request exceeds the available context size, try increasing it"}}, 400)
+        elif "being continued from a previous conversation" in first_user:
+            events = [chunk({"role": "assistant", "content": "resumed after summary"}), chunk({}, "stop")]
         elif "LOOP" in first_user:
             # Never finishes: a fresh harmless tool call every turn.
             n = sum(1 for m in msgs if m.get("role") == "tool")

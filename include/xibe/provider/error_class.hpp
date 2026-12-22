@@ -77,8 +77,10 @@ enum class ErrorClass {
             if (e.http_status == 429) return ErrorClass::RateLimit;
             // 408 and every 5xx (500 included) are the server's problem, not
             // the request's: the same request can succeed on a retry. 501
-            // (not implemented) is the one 5xx that never will.
-            if (e.http_status == 408
+            // (not implemented) is the one 5xx that never will. 409 is a
+            // lock or conflict the server clears itself (both official SDKs
+            // retry it); a server that disagrees says x-should-retry: false.
+            if (e.http_status == 408 || e.http_status == 409
              || (e.http_status >= 500 && e.http_status <= 599 && e.http_status != 501))
                 return ErrorClass::Transient;
             return ErrorClass::Terminal;
