@@ -27,6 +27,9 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
   `scripts/harbor/README.md`.
 
 ### Fixed
+- **Harbor keeps Unicode line separators in xibe transcripts.** Assistant
+  messages and tool results containing those characters no longer disappear
+  from the trajectory. Conversion reads the log one JSON record at a time.
 - **`xibe run` and `xibe acp` take Anthropic credentials from the env.**
   With only `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` set (a
   container, CI), every request failed "not authenticated" even though

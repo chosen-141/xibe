@@ -17,9 +17,11 @@ reasoning_effort=high, max_turns=500. See scripts/harbor/README.md.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import shlex
 import urllib.request
+from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Any, Literal, override
 
@@ -333,12 +335,13 @@ class Xibe(BaseInstalledAgent):
         if not path.is_file():
             return
         try:
-            traj = stream_json_to_atif(
-                path.read_text(errors="replace"),
-                version=self.version() or "unknown",
-                model=self.model_name,
-                instruction=getattr(self, "_instruction", None),
-            )
+            with path.open(encoding="utf-8", errors="replace", newline="\n") as lines:
+                traj = stream_json_to_atif(
+                    lines,
+                    version=self.version() or "unknown",
+                    model=self.model_name,
+                    instruction=getattr(self, "_instruction", None),
+                )
         except Exception:
             self.logger.exception("could not convert xibe's transcript to ATIF")
             return
@@ -379,20 +382,13 @@ def _text(content: Any) -> str:
 
 
 def stream_json_to_atif(
-    text: str, *, version: str, model: str | None, instruction: str | None = None
+    text: str | Iterable[str], *, version: str, model: str | None, instruction: str | None = None
 ) -> Trajectory | None:
     """Convert `xibe run --output-format stream-json` output to an ATIF trajectory."""
-    events = []
-    for line in text.splitlines():
-        line = line.strip()
-        if not line.startswith("{"):
-            continue
-        try:
-            events.append(json.loads(line))
-        except json.JSONDecodeError:
-            continue
-    if not events:
-        return None
+    # JSONL records end at LF. str.splitlines() also splits on valid JSON
+    # string content, including U+2028 in pasted text and tool output.
+    lines = io.StringIO(text) if isinstance(text, str) else text
+    saw_event = False
 
     steps: list[Step] = []
     by_call: dict[str, Step] = {}
@@ -402,7 +398,14 @@ def stream_json_to_atif(
     if instruction:
         steps.append(Step(step_id=1, source="user", message=instruction))
 
-    for ev in events:
+    for line in lines:
+        if not line.lstrip().startswith("{"):
+            continue
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        saw_event = True
         kind = ev.get("type")
         session_id = ev.get("session_id") or session_id
         if kind == "result":
@@ -458,6 +461,8 @@ def stream_json_to_atif(
                     )
                 )
 
+    if not saw_event:
+        return None
     agent_steps = [s for s in steps if s.source == "agent"]
     if result is not None:
         prompt, cached, completion = _usage(result.get("usage"))

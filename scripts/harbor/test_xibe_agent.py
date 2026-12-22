@@ -203,6 +203,28 @@ async def test_bad_exit_raises(binary: Path) -> None:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_unicode_transcript() -> None:
+    # These are legal inside JSON strings. Only LF separates JSONL records.
+    value = "alpha\u2028beta\u2029gamma\u0085delta"
+    records = [json.loads(line) for line in SAMPLE.split("\n") if line.startswith("{")]
+    first = next(e for e in records if e["type"] == "assistant")
+    first["message"]["content"].append({"type": "text", "text": value})
+    user = next(e for e in records if e["type"] == "user")
+    user["message"]["content"][0]["content"] = value
+    lines = [json.dumps(e, ensure_ascii=False) for e in records]
+    text = "\r\n".join(lines) + '\r\n{"type":'
+    traj = xibe_agent.stream_json_to_atif(text, version="9", model="m1")
+    streamed = xibe_agent.stream_json_to_atif(iter(lines), version="9", model="m1")
+    check(streamed.steps == traj.steps, "converter: file and string input keep the same steps")
+    agent_steps = [s for s in traj.steps if s.source == "agent"]
+    check(value in agent_steps[0].message, "converter: Unicode separators stay inside assistant text")
+    obs = agent_steps[0].observation
+    check(obs and obs.results[0].content == value,
+          "converter: Unicode tool output remains attached across CRLF records")
+    check(traj.final_metrics.total_prompt_tokens == 2020,
+          "converter: truncated last line leaves the preceding totals intact")
+
+
 def test_provider_mapping() -> None:
     def arg(model: str, **kw):
         a = xibe_agent.Xibe(logs_dir=Path(tempfile.mkdtemp()), model_name=model, **kw)
@@ -236,6 +258,7 @@ def main() -> int:
         binary = Path(arg).resolve()
     test_converter()
     test_provider_mapping()
+    test_unicode_transcript()
     if binary.is_file():
         asyncio.run(test_end_to_end(binary))
         asyncio.run(test_bad_exit_raises(binary))
