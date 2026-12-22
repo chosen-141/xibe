@@ -27,6 +27,11 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
   `scripts/harbor/README.md`.
 
 ### Fixed
+- **`xibe run` and `xibe acp` take Anthropic credentials from the env.**
+  With only `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` set (a
+  container, CI), every request failed "not authenticated" even though
+  `xibe status` showed the variable; the provider read the credentials
+  file alone.
 - **Explorer subagents are faster.** With nothing set for them, they
   used to think as hard as the turn that started them, so an Xhigh turn
   fanned out explorers that deliberated over every grep. They now think at
