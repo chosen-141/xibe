@@ -203,6 +203,47 @@ async def test_bad_exit_raises(binary: Path) -> None:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_parallel_release_cache() -> None:
+    import hashlib
+    import io
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from unittest.mock import patch
+
+    data = b"release binary"
+    name = "xibe-linux-x86_64"
+    checksum = f"{hashlib.sha256(data).hexdigest()}  {name}\n".encode()
+
+    def download(url, **kwargs):
+        return io.BytesIO(checksum if url.endswith("SHA256SUMS") else data)
+
+    # Both trials have finished writing when the first one publishes its file.
+    ready = threading.Barrier(2, timeout=10)
+    replace = Path.replace
+
+    def publish(path, target):
+        ready.wait()
+        return replace(path, target)
+
+    with tempfile.TemporaryDirectory() as root, patch.object(xibe_agent, "CACHE", Path(root)):
+        agent = xibe_agent.Xibe(logs_dir=Path(root) / "logs", model_name="anthropic/x", version="1")
+        dest = Path(root) / "v1" / name
+        with patch.object(urllib.request, "urlopen", download):
+            with patch.object(Path, "replace", side_effect=OSError("publish failed")):
+                try:
+                    agent._fetch_release("x86_64")
+                except OSError:
+                    pass
+                check(not list(dest.parent.iterdir()), "release: failed publication leaves no partial")
+            with patch.object(Path, "replace", publish), ThreadPoolExecutor(2) as workers:
+                jobs = [workers.submit(agent._fetch_release, "x86_64") for _ in range(2)]
+                check(all(job.result() == dest for job in jobs), "release: both installers succeed")
+        check(dest.read_bytes() == data and list(dest.parent.iterdir()) == [dest],
+              "release: shared cache contains one complete binary")
+        with patch.object(urllib.request, "urlopen", side_effect=AssertionError("cache miss")):
+            check(agent._fetch_release("x86_64") == dest, "release: next install uses cache")
+
+
 def test_provider_mapping() -> None:
     def arg(model: str, **kw):
         a = xibe_agent.Xibe(logs_dir=Path(tempfile.mkdtemp()), model_name=model, **kw)
@@ -236,6 +277,7 @@ def main() -> int:
         binary = Path(arg).resolve()
     test_converter()
     test_provider_mapping()
+    test_parallel_release_cache()
     if binary.is_file():
         asyncio.run(test_end_to_end(binary))
         asyncio.run(test_bad_exit_raises(binary))

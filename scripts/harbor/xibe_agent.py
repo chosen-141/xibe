@@ -16,9 +16,11 @@ reasoning_effort=high, max_turns=500. See scripts/harbor/README.md.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import shlex
+import tempfile
 import urllib.request
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Any, Literal, override
@@ -200,9 +202,18 @@ class Xibe(BaseInstalledAgent):
         got = hashlib.sha256(data).hexdigest()
         if got != want:
             raise RuntimeError(f"{asset} {tag}: sha256 {got} != {want}")
-        tmp = dest.with_suffix(".part")
-        tmp.write_bytes(data)
-        tmp.replace(dest)
+        # Concurrent Harbor trials can share a cold cache. Publish only
+        # complete files and never rename or unlink another trial's download.
+        out = tempfile.NamedTemporaryFile(
+            dir=dest.parent, prefix=f"{asset}.", suffix=".part", delete=False
+        )
+        tmp = Path(out.name)
+        try:
+            with out:
+                out.write(data)
+            tmp.replace(dest)
+        finally:
+            tmp.unlink(missing_ok=True)
         return dest
 
     @override
@@ -228,7 +239,7 @@ class Xibe(BaseInstalledAgent):
             arch = ARCH.get(machine[0].strip())
             if arch is None:
                 raise RuntimeError(f"no xibe release for architecture {machine[0]!r}")
-            local = self._fetch_release(arch)
+            local = await asyncio.to_thread(self._fetch_release, arch)
         target = (self.install_dir / "xibe").as_posix()
         await environment.upload_file(local, target)
         await self.exec_as_root(

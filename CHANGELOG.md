@@ -27,6 +27,9 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
   `scripts/harbor/README.md`.
 
 ### Fixed
+- **Parallel Harbor trials can install the same xibe release.** Concurrent
+  downloads no longer replace each other's temporary file. Fetching a
+  release also leaves the event loop available to the other trials.
 - **`xibe run` and `xibe acp` take Anthropic credentials from the env.**
   With only `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` set (a
   container, CI), every request failed "not authenticated" even though
