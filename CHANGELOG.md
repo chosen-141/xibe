@@ -27,6 +27,9 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
   `scripts/harbor/README.md`.
 
 ### Fixed
+- **Source installs leave the caller's scratch files alone.** Both build
+  paths now clean up only the installer’s own temporary directory, including
+  when the temporary path contains spaces or an apostrophe.
 - **`xibe run` and `xibe acp` take Anthropic credentials from the env.**
   With only `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` set (a
   container, CI), every request failed "not authenticated" even though

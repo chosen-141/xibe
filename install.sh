@@ -63,11 +63,7 @@ build_from_source() {
         _bfs_ref="$_bfs_version"
     fi
 
-    _bfs_src=$(mktemp -d)
-    # Don't clobber a $tmp cleanup the download path may have installed — remove
-    # both on exit.
-    # shellcheck disable=SC2064
-    trap "rm -rf '$_bfs_src' \"\${tmp:-}\"" EXIT
+    _bfs_src="$tmp/source"
 
     info "cloning $REPO ($_bfs_ref) for source build"
     git clone --recursive --depth 1 --branch "$_bfs_ref" \
@@ -198,6 +194,11 @@ link_legacy_name() {
 # --build skips the prebuilt artifact entirely. Also the right recovery when a
 # release binary is broken for your libc (e.g. v0.2.7's musl static binary
 # segfaulting on glibc).
+# Own a single scratch directory for both direct builds and download
+# fallbacks. Expand its name only when the cleanup handler runs.
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
 if [ "$BUILD" -eq 1 ]; then
     build_from_source "$PREFIX" "$VERSION"
     case ":$PATH:" in
@@ -278,9 +279,6 @@ asset=$(basename "$asset_url")
 mkdir -p "$bindir"
 
 # --- download + verify --------------------------------------------------------
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-
 info "downloading $asset"
 download "$asset_url" "$tmp/$asset" || err "download failed: $asset_url"
 [ -s "$tmp/$asset" ] || err "downloaded file is empty: $asset_url"
