@@ -241,10 +241,10 @@ if [ -n "$api_json" ]; then
         | grep -o '"browser_download_url": *"[^"]*"' \
         | sed 's/.*": *"//; s/"$//')
     # "agentty" is what releases before the rename call their assets.
-    for sfx in $suffixes; do
-        asset_url=$(printf '%s\n' "$urls" | grep -E "/(xibe|agentty)(-[0-9][^/]*)?-${sfx}$" | sort -r | head -n1)
-        [ -n "$asset_url" ] && break
-    done
+    # GitHub already lists releases newest first. Match all aliases in
+    # one pass so neither lexical tag order nor an older spelling wins.
+    pattern=$(printf '%s' "$suffixes" | sed 's/[.]/[.]/g; s/ /|/g')
+    asset_url=$(printf '%s\n' "$urls" | grep -E "/(xibe|agentty)(-[0-9][^/]*)?-($pattern)$" | head -n1)
     if [ -n "$asset_url" ]; then
         # SHA256SUMS from the SAME release as the asset -- with several
         # releases in the list, the first SHA256SUMS could be another one's.
