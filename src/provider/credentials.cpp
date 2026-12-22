@@ -20,6 +20,7 @@
 #include "xibe/provider/copilot/copilot_oauth.hpp"
 #include "xibe/provider/kimi/kimi_oauth.hpp"
 #include "xibe/io/persistence.hpp"
+#include "xibe/util/env.hpp"
 
 namespace xibe::provider::credentials {
 
@@ -54,8 +55,16 @@ bool is_local(std::string_view id) {
 } // namespace
 
 auth::AuthHeader resolve(Io io, std::string_view provider_id) {
-    // Anthropic: OAuth or x-api-key from its credential file.
+    // Anthropic: the env first, like auth::resolve (ANTHROPIC_API_KEY, then
+    // CLAUDE_CODE_OAUTH_TOKEN), then OAuth or x-api-key from its credential
+    // file. Without the env arms, `xibe run` in a container with only
+    // CLAUDE_CODE_OAUTH_TOKEN set failed "not authenticated".
     if (is_anthropic(provider_id)) {
+        using namespace xibe::util;
+        if (const char* k = env::get_or_null<env::Var::AnthropicApiKey>())
+            return auth::make_auth_header(auth::Credentials{auth::cred::ApiKey{std::string{k}}});
+        if (const char* t = env::get_or_null<env::Var::ClaudeOAuthToken>())
+            return auth::make_auth_header(auth::Credentials{auth::cred::OAuth{std::string{t}, "", 0}});
         if (auto c = auth::load_credentials(io))
             return auth::make_auth_header(*c);
         return auth::AuthHeader{};   // not signed in

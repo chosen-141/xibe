@@ -186,3 +186,33 @@ TEST_CASE("every declared key prefix resolves to the row that declared it") {
         }
     }
 }
+
+// `xibe run` builds its provider auth through credentials::resolve, which
+// read Anthropic's credential FILE only: in a container with nothing but
+// CLAUDE_CODE_OAUTH_TOKEN (or ANTHROPIC_API_KEY) exported, every request
+// failed "not authenticated" while `xibe status` said the token was set.
+TEST_CASE("credentials::resolve(anthropic) honours the env, like auth::resolve") {
+    TmpHome home;   // no credentials.json
+    struct Env {
+        const char* name; std::string old; bool had;
+        explicit Env(const char* n) : name(n), had(::getenv(n) != nullptr) {
+            if (had) old = ::getenv(n);
+            ::unsetenv(n);
+        }
+        ~Env() { if (had) ::setenv(name, old.c_str(), 1); else ::unsetenv(name); }
+    } key{"ANTHROPIC_API_KEY"}, tok{"CLAUDE_CODE_OAUTH_TOKEN"};
+    const auto io = ::xibe::IoAccess::grant();
+
+    CHECK(auth::is_empty(cred::resolve(io, "anthropic")));
+
+    ::setenv("CLAUDE_CODE_OAUTH_TOKEN", "oauth-from-env", 1);
+    const auto o = cred::resolve(io, "anthropic");
+    CHECK(std::holds_alternative<auth::BearerHeader>(o));
+    CHECK(auth::bearer_token(o) == "oauth-from-env");
+
+    // An API key wins over the OAuth token, as in auth::resolve.
+    ::setenv("ANTHROPIC_API_KEY", "sk-ant-from-env", 1);
+    const auto k = cred::resolve(io, "anthropic");
+    REQUIRE(std::holds_alternative<auth::ApiKeyHeader>(k));
+    CHECK(std::get<auth::ApiKeyHeader>(k).value == "sk-ant-from-env");
+}
