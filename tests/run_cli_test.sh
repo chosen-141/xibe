@@ -82,6 +82,14 @@ out=$(XIBE_HOME="$SMALL" "$A" run "CTXONCE go" 2>"$S/err"); rc=$?
 check "context summary: exit 0" "$rc" 0
 check "context summary: answered after it" "$out" "resumed after summary"
 
+# one turn of [read a, edit a, read a, read b]: the reads run in parallel
+# only between calls that write, so the second read sees the edit
+printf 'OLD\n' > wave.txt; printf 'second\n' > wave2.txt
+out=$("$A" run "WAVE go" 2>"$S/err"); rc=$?
+check "waves: exit 0" "$rc" 0
+check "waves: a read after an edit sees it" "$out" "wave ok"
+rm -f wave.txt wave2.txt
+
 # --max-turns stops a run that never finishes: exit 1, status turn_limit
 out=$("$A" run --json --max-turns 3 "LOOP forever" 2>/dev/null); rc=$?
 check "max-turns: exit 1" "$rc" 1

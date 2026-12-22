@@ -57,6 +57,20 @@ smart::RoleConfig pinned_impl(const std::string& model) {
 
 } // namespace
 
+TEST_CASE("an explorer inherits at most Low effort; other roles the parent's") {
+    using tools::subagent::inherited_effort;
+    static_assert(inherited_effort(Effort::Xhigh, true) == Effort::Low);
+    static_assert(inherited_effort(Effort::Max, true) == Effort::Low);
+    static_assert(inherited_effort(Effort::Auto, true) == Effort::Low);
+    static_assert(inherited_effort(Effort::Low, true) == Effort::Low);
+    static_assert(inherited_effort(Effort::Minimal, true) == Effort::Minimal);
+    static_assert(inherited_effort(Effort::None, true) == Effort::None);
+    static_assert(inherited_effort(Effort::Xhigh, false) == Effort::Xhigh);
+    static_assert(inherited_effort(Effort::None, false) == Effort::None);
+    CHECK(inherited_effort(Effort::High, true) == Effort::Low,
+          "an explorer under a High parent thinks at Low");
+}
+
 TEST_CASE("subagent honours a pinned Smart Mode slot from the first turn") {
     const std::vector<ModelInfo> candidates = {
         mi("gpt-5.3-codex"), mi("luna-2"), mi("gpt-4o-mini"),

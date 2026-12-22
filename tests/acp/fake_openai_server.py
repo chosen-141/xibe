@@ -101,6 +101,28 @@ class H(BaseHTTPRequestHandler):
                       chunk({"tool_calls": [{"index": 0, "id": f"call_loop{n}", "type": "function",
                                              "function": {"name": "shell", "arguments": args}}]}),
                       chunk({}, "tool_calls")]
+        elif "WAVE" in first_user:
+            # One turn of [read a, edit a, read a, read b]: the read after
+            # the edit must see it (reads run in parallel only between
+            # calls that write or run something).
+            done = {m.get("tool_call_id"): m.get("content") for m in msgs if m.get("role") == "tool"}
+            if not done:
+                calls = [("read", {"path": "wave.txt"}),
+                         ("edit", {"path": "wave.txt", "old_text": "OLD", "new_text": "NEW"}),
+                         ("read", {"path": "wave.txt"}),
+                         ("read", {"path": "wave2.txt"})]
+                events = [chunk({"role": "assistant", "content": ""}),
+                          chunk({"tool_calls": [{"index": i, "id": f"call_w{i}", "type": "function",
+                                                 "function": {"name": n, "arguments": json.dumps(a)}}
+                                                for i, (n, a) in enumerate(calls)]}),
+                          chunk({}, "tool_calls")]
+            else:
+                def has(i, s):
+                    c = done.get(f"call_w{i}")
+                    return s in (c if isinstance(c, str) else json.dumps(c))
+                ok = has(0, "OLD") and has(2, "NEW") and has(3, "second")
+                events = [chunk({"role": "assistant", "content": "wave ok" if ok else "wave bad"}),
+                          chunk({}, "stop")]
         elif last.get("role") == "tool":
             events = [chunk({"role": "assistant", "content": "done"}), chunk({}, "stop")]
         elif (text or "").startswith("CALL "):

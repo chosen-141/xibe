@@ -51,7 +51,7 @@ issue with the file and line and a safer rewrite.
 | `tools` | space-separated allowlist — the agent may use only these tools (omit for all) |
 | `read-only` | `true` blocks every write/exec/net tool, exactly like `explorer`/`reviewer` |
 | `model` | the model this agent runs on (an exact id from your provider), or `inherit` for your current model. Same key as Claude Code's agent files |
-| `effort` | `off`, `low`, `medium`, `high`, `xhigh` or `max`; omitted means as hard as your turn |
+| `effort` | `off`, `low`, `medium`, `high`, `xhigh` or `max`; omitted means as hard as your turn (at most `low` for a read-only agent on the explorer role) |
 | *(body)* | the role prompt the subagent runs under |
 
 The file name (without `.md`) is the type name you pass as `agent_type`. Search roots, project first: `.xibe/agents`, `.agents/agents`, `.claude/agents`, then the same three under your home directory. **Built-ins always win** — a `general.md` can't silently replace the built-in `general`. Files are picked up live (no restart); up to 32 custom agents, 32 KiB each.
@@ -80,7 +80,7 @@ A project agent's `model` and `effort` apply only once you have approved that fi
 - **Reports start with the outcome.** Every report opens with `outcome: complete` or `outcome: partial (turn limit | time limit | …)`, a `session_id`, and the model it ran on.
 - **Resumable.** Passing that `session_id` back to `task` continues the same subagent with everything it already read and did, so a partial run is finished with a short "what remains" message instead of starting over. Sessions last for the xibe process; a follow-up keeps the model the session started with.
 - **Bounded, per role.** A turn budget sized to the work: **64 turns** for read-only roles (explorer, reviewer), **80** for write roles (coder, tester, general), and 30 minutes of wall-clock time. These are ceilings, not quotas — an agent that finishes in five turns costs five. Tool results are kept at the same size the main conversation gets; cost is held down by the prompt cache, not by hiding output from the agent.
-- **Thinks like your turn.** A subagent without a configured effort reasons as hard as the turn that started it.
+- **Thinks like your turn.** A subagent without a configured effort reasons as hard as the turn that started it. Explorers (and your own read-only agents) stop at `low`: they search and read, and deep thinking on every step mostly makes a fan-out slow. Set `effort` to change it.
 - **Prompt-cached.** The heavy shared prefix (system prompt + tool schemas + accumulated results) is cached across the subagent's turns, so a long investigation doesn't re-pay for its prefix every turn.
 - **Gated twice.** A role only sees the tools it's allowed, and a call to any other tool is refused when it arrives, so a read-only role can't write even if the model names a tool it wasn't offered.
 - **Same prompt rules as the main turn.** On a model you run yourself (a local or LAN server), a subagent gets the short local-model prompt the main turn uses, with its "do the work with tools, don't refuse a big task" rules. See [Providers › The prompt local models get](/docs/providers#the-prompt-local-models-get).

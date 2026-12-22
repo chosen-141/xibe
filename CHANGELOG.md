@@ -20,6 +20,24 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
   prompt doesn't change at midnight).
 
 ### Fixed
+- **Explorer subagents are faster.** With nothing set for them, they
+  used to think as hard as the turn that started them, so an Xhigh turn
+  fanned out explorers that deliberated over every grep. They now think at
+  Low at most. Reviewers and writing agents still take the parent's effort,
+  and an `effort:` in an agent file or Settings → Subagents still wins.
+- **A subagent's or `xibe run`'s read after an edit in the same turn sees
+  the edit.** Every read in a turn used to run up front, in parallel,
+  before any edit or command in it, so `[edit a, read a]` read the old
+  file. Calls now run in parallel in stretches between the calls that write
+  or run something, in order. `web_fetch` and `web_search` join those
+  stretches too (they used to run one at a time), and `process_*` calls
+  keep their order.
+- **A `task` call waiting on its subagent no longer copies the run's whole
+  state on every streamed token** of every running subagent, only when its
+  own run changed.
+- **A subagent turn with many tool calls no longer re-scans the whole
+  thread for each call.** Only the `skill` tool needs that scan, as in the
+  main loop.
 - **A subagent or `xibe run` whose window fills up summarises itself and
   carries on.** When clearing old tool outputs no longer frees enough room,
   the run writes a continuation summary (as `/compact` does) and goes on from

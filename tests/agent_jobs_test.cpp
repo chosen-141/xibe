@@ -203,6 +203,20 @@ int main() {
         check(aj::revision(cap) > rev, "A: a feed update bumps the revision");
         check(aj::wait_past(cap, rev, 1ms) > rev, "A: wait_past sees it");
 
+        // What a waiting task call polls on every wake: a copy only when the
+        // entry itself moved, so other runs' tokens cost it nothing.
+        auto m0 = aj::find_if_moved(cap, "sa-b", static_cast<std::uint64_t>(-1));
+        check(!m0.gone && m0.info && m0.info->feed.find("turn 1/80") != std::string::npos,
+              "A: the first look copies the entry");
+        const auto seen = m0.info ? m0.info->rev : 0;
+        auto m1 = aj::find_if_moved(cap, "sa-b", seen);
+        check(!m1.gone && !m1.info, "A: an unchanged entry isn't copied");
+        aj::set_feed(cap, "sa-b", "\xe2\x97\x86 coder \xc2\xb7 turn 2/80", {});
+        auto m2 = aj::find_if_moved(cap, "sa-b", seen);
+        check(m2.info && m2.info->feed.find("turn 2/80") != std::string::npos,
+              "A: a changed one is");
+        check(aj::find_if_moved(cap, "sa-nope", 0).gone, "A: an unknown id is gone");
+
         // What the agent view polls: a copy only when something it shows moved.
         aj::set_transcript(cap, "sa-b", {});
         auto t0 = aj::transcript_since(cap, "sa-b", static_cast<std::uint64_t>(-2), true);

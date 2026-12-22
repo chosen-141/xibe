@@ -198,6 +198,18 @@ static_assert(kMaxTurnsWrite    <= kMaxTurns);
 using RunClock    = std::chrono::steady_clock;
 using RunDeadline = std::optional<RunClock::time_point>;
 
+// The effort a run thinks at when nothing chose one for it (no `effort:` in
+// its agent file, nothing in Settings → Subagents): the parent turn's. An
+// explorer is capped at Low. It greps and reads, and per-step deep thinking
+// there mostly makes a fan-out slow (Claude Code's Explore runs on a small
+// model with no thinking at all). A reviewer is read-only too, but judging
+// code is the hard part of its job, so it keeps the parent's effort.
+[[nodiscard]] constexpr Effort inherited_effort(Effort parent, bool explorer) noexcept {
+    if (!explorer) return parent;
+    if (parent == Effort::Auto || parent > Effort::Low) return Effort::Low;
+    return parent;
+}
+
 
 // ── Running-run registry, for a bounded shutdown ──────────────────────
 //

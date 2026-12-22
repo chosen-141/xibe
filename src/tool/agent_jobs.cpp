@@ -350,6 +350,15 @@ std::optional<Info> find(const maya::unlocked& cap, const std::string& id) {
     }, id);
 }
 
+Moved find_if_moved(const maya::unlocked& cap, const std::string& id, std::uint64_t rev) {
+    return reg().read(cap, [](const Registry& r, std::string id, std::uint64_t rev) -> Moved {
+        auto it = r.by_id.find(id);
+        if (it == r.by_id.end()) return Moved{.gone = true, .info = std::nullopt};
+        if (it->second.info.rev == rev) return Moved{};
+        return Moved{.gone = false, .info = it->second.info};
+    }, id, rev);
+}
+
 std::size_t running_in_background(const maya::unlocked& cap) {
     return reg().read(cap, [](const Registry& r) {
         std::size_t n = 0;

@@ -1407,12 +1407,16 @@ ModelChoice choose_model(const subagent::Config& cfg, const AgentType& type,
         c.source   = typed ? "Settings → Subagents" : "Settings → Subagents (all)";
     }
 
-    // Effort, most specific first. Auto = the parent turn's.
+    // Effort, most specific first. Auto = the parent turn's (an explorer's
+    // capped at Low, see subagent::inherited_effort).
     if (!type.effort.empty())
         c.effort = effort_from_wire(type.effort);
     else if (set && set->model == c.model && set->effort != Effort::Auto)
         c.effort = set->effort;
-    if (!c.effort || *c.effort == Effort::Auto) c.effort = cfg.parent_effort;
+    if (!c.effort || *c.effort == Effort::Auto)
+        c.effort = subagent::inherited_effort(
+            cfg.parent_effort,
+            type.read_only && type.model_role == smart::ModelRole::Utility);
     return c;
 }
 
@@ -2723,17 +2727,21 @@ public:
     static std::string relay(const CallContext& ctx, const std::string& id, bool& is_error) {
         using namespace std::chrono_literals;
         const auto& cap = ctx.capability();
-        std::uint64_t seen = 0, grev = 0;
+        std::uint64_t seen = static_cast<std::uint64_t>(-1), grev = 0;
         std::string last_feed;
         std::size_t last_kids = 0;
         std::optional<std::chrono::steady_clock::time_point> stop_asked;
+        // The registry's revision moves on every streamed token of every
+        // run; the entry is copied only when it changed.
+        std::optional<agent_jobs::Info> info;
         for (;;) {
-            const auto info = agent_jobs::find(cap, id);
-            if (!info) {
+            auto moved = agent_jobs::find_if_moved(cap, id, seen);
+            if (moved.gone || (!moved.info && !info)) {
                 is_error = true;
                 return "task: the subagent run was lost";
             }
-            if (info->rev != seen) {
+            if (moved.info) {
+                info = std::move(moved.info);
                 seen = info->rev;
                 // Only what moved: a transcript or model bump alone leaves
                 // the card as it is.
@@ -3587,37 +3595,59 @@ public:
 
             Message& asst = thread.messages.back();
             bool ran_a_tool = false;
-            // PARALLEL READS. A model that batches independent reads into
+            // PARALLEL CALLS. A model that batches independent calls into
             // one turn (the prompt asks it to) used to have them run one
-            // after another. Read-only tools (no WriteFs/Exec/Net, the same
-            // rule the main loop's scheduler uses) are side-effect free, so
-            // they run side by side here, up front; the serial loop below
-            // then takes each precomputed result exactly where it would have
-            // called execute(), so every bit of its bookkeeping (feed lines,
-            // hooks, result caps, loop breakers) is unchanged. Skipped when
-            // PreToolUse hooks are configured: a hook may rewrite or deny a
-            // call, and must see it before it runs.
+            // after another. Calls that neither write nor run anything (no
+            // WriteFs/Exec: reads, searches, web_fetch, web_search; the rule
+            // the main loop's scheduler uses) run side by side; the serial
+            // loop below takes each precomputed result exactly where it would
+            // have called execute(), so every bit of its bookkeeping (feed
+            // lines, hooks, result caps, loop breakers) is unchanged.
+            //
+            // In waves, in call order: a wave is the stretch of such calls up
+            // to the next one that writes or runs something, started when the
+            // serial loop reaches it. So [edit a, read a] reads a after the
+            // edit (one up-front pass used to read it before), and [read,
+            // read, shell, read, read] runs as two pairs. process_* calls
+            // keep their order (a poll needs its start to have run). Skipped
+            // when PreToolUse hooks are configured: a hook may rewrite or
+            // deny a call, and must see it before it runs.
             std::vector<std::optional<ExecResult>> prefetched(asst.tool_calls.size());
             std::vector<long long> prefetched_ms(asst.tool_calls.size(), 0);
-            {
+            std::vector<char> in_wave(asst.tool_calls.size(), 0);
+            const bool may_prefetch = asst.tool_calls.size() >= 2
+                && tools::hooks::pre_tool_matchers(IoAccess::grant()).empty();
+            enum class Wave : std::uint8_t { Join, Pass, Stop };
+            const auto wave_role = [&](const ToolUse& tc) {
+                // Calls that won't execute (settled, bad args, not offered)
+                // are passed over; the serial loop fails them as before.
+                if (tc.is_terminal() || tc.args.is_null()) return Wave::Pass;
+                const auto def = tools::find(tc.name.value);
+                if (!def) return Wave::Stop;   // unknown effects: assume the worst
+                if (!subagent_tool_allowed(*def, type, stats)) return Wave::Pass;
+                if (tc.name.value.starts_with("process_")) return Wave::Stop;
+                tools::EffectSet eff = def->effects;
+                if (const auto* sp = tools::spec::lookup(tc.name.value)) eff = sp->effects;
+                using tools::Effect;
+                return eff.has(Effect::WriteFs) || eff.has(Effect::Exec) ? Wave::Stop
+                                                                         : Wave::Join;
+            };
+            const auto run_wave = [&](std::size_t from) {
                 std::vector<std::size_t> idx;
-                static const auto no_pre_hooks = [] {
-                    return tools::hooks::pre_tool_matchers(IoAccess::grant()).empty();
-                };
-                for (std::size_t k = 0; k < asst.tool_calls.size(); ++k) {
-                    const auto& tc = asst.tool_calls[k];
-                    if (tc.is_terminal() || tc.args.is_null()) continue;
-                    const auto def = tools::find(tc.name.value);
-                    if (!def || !subagent_tool_allowed(*def, type, stats)) continue;
-                    tools::EffectSet eff = def->effects;
-                    if (const auto* sp = tools::spec::lookup(tc.name.value)) eff = sp->effects;
-                    using tools::Effect;
-                    if (eff.has(Effect::WriteFs) || eff.has(Effect::Exec) || eff.has(Effect::Net))
-                        continue;
-                    idx.push_back(k);
+                for (std::size_t k = from; k < asst.tool_calls.size(); ++k) {
+                    const auto role = wave_role(asst.tool_calls[k]);
+                    if (role == Wave::Stop) break;
+                    in_wave[k] = 1;
+                    if (role == Wave::Join) idx.push_back(k);
                 }
-                if (idx.size() >= 2 && !child.cancelled() && no_pre_hooks()) {
-                    const auto skills_now = skills::active_in(::xibe::visible_text(thread));
+                if (idx.size() >= 2 && !child.cancelled()) {
+                    // Only the `skill` tool reads the active set.
+                    std::vector<std::string> skills_now;
+                    for (auto k : idx)
+                        if (asst.tool_calls[k].name.value == "skill") {
+                            skills_now = skills::active_in(::xibe::visible_text(thread));
+                            break;
+                        }
                     constexpr std::size_t kMaxParallel = 8;
                     const auto owner = std::this_thread::get_id();
                     const maya::unlocked& owner_cap = child.capability();
@@ -3654,7 +3684,7 @@ public:
                         return 0;
                     });
                 }
-            }
+            };
             if (!asst.tool_calls.empty()) {
                 const auto now = std::chrono::steady_clock::now();
                 for (auto& tc : asst.tool_calls) {
@@ -3665,6 +3695,9 @@ public:
                         doomed = true;
                         break;
                     }
+                    if (const auto k = static_cast<std::size_t>(&tc - asst.tool_calls.data());
+                        may_prefetch && !in_wave[k])
+                        run_wave(k);
                     // Already settled by an external agent (StreamObservedToolResult).
                     if (tc.is_terminal()) continue;
                     if (tc.args.is_null()) {
@@ -3733,7 +3766,11 @@ public:
                     // The subagent's own context: deeper, its own reader and
                     // deadline, the parent's card for live output (as before).
                     CallContext tool_ctx = child;
-                    tool_ctx.active_skills = skills::active_in(::xibe::visible_text(thread));
+                    // Only the `skill` tool reads it, so only it pays for the
+                    // scan of the whole thread (once per call was quadratic).
+                    tool_ctx.active_skills.clear();
+                    if (tc.name.value == "skill")
+                        tool_ctx.active_skills = skills::active_in(::xibe::visible_text(thread));
                     if (tools::plan::reads_scope(tc.name.value))
                         tool_ctx.search_scope = round_scope;
                     // Attribution names the model that wrote this turn.

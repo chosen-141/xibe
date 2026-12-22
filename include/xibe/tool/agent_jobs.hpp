@@ -179,6 +179,16 @@ bool move_to_background(const maya::unlocked& cap, const std::string& id);
 
 [[nodiscard]] std::vector<Info> list(const maya::unlocked& cap);
 [[nodiscard]] std::optional<Info> find(const maya::unlocked& cap, const std::string& id);
+// find(), but the entry is copied only when its rev differs from `rev`: a
+// caller that waits on revision() wakes for every streamed token of every
+// run, and copying the whole Info (feed, notes, children) each time is what
+// it used to pay. `gone` when the registry no longer has it.
+struct Moved {
+    bool                gone = false;
+    std::optional<Info> info;   // set only when it changed
+};
+[[nodiscard]] Moved find_if_moved(const maya::unlocked& cap, const std::string& id,
+                                  std::uint64_t rev);
 [[nodiscard]] std::optional<Transcript> transcript(const maya::unlocked& cap, const std::string& id);
 // The transcript only when it differs from what the caller has: `rev` and
 // `live` as last sent. nullopt when unchanged; `gone` set when the entry
