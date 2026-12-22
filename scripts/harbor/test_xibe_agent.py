@@ -203,6 +203,37 @@ async def test_bad_exit_raises(binary: Path) -> None:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+async def test_log_failures() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        logs = root / "agent logs"
+        agent = xibe_agent.Xibe(logs_dir=root, model_name="openai/fake-small",
+                                environment_logs_dir=PurePosixPath(str(logs)))
+        agent.install_dir = PurePosixPath(tmp)
+        binary = root / "xibe"
+        binary.write_text('#!/bin/sh\ncat >/dev/null\nexit "$TEST_EXIT"\n')
+        binary.chmod(0o755)
+        env = LocalEnv(root, root)
+        command = agent.build_command("openai", "fake-small")
+
+        async def run(code):
+            return await env.exec(command, env={"TEST_EXIT": str(code), "XIBE_HARBOR_TASK": "hi"})
+
+        for code in (*xibe_agent.SCORABLE_EXITS, 2, 3):
+            result = await run(code)
+            check(result.return_code == (0 if code in xibe_agent.SCORABLE_EXITS else code)
+                  and (logs / agent.EXIT).read_text().strip() == str(code),
+                  f"run: preserves agent exit {code} with a spaced log path")
+        for filename in (agent.OUTPUT, agent.EVENTS, agent.EXIT):
+            path = logs / filename
+            path.unlink()
+            path.mkdir()
+            result = await run(0)
+            check(result.return_code != 0, f"run: cannot record {filename} is a harness failure")
+            path.rmdir()
+            path.touch()
+
+
 def test_provider_mapping() -> None:
     def arg(model: str, **kw):
         a = xibe_agent.Xibe(logs_dir=Path(tempfile.mkdtemp()), model_name=model, **kw)
@@ -236,6 +267,7 @@ def main() -> int:
         binary = Path(arg).resolve()
     test_converter()
     test_provider_mapping()
+    asyncio.run(test_log_failures())
     if binary.is_file():
         asyncio.run(test_end_to_end(binary))
         asyncio.run(test_bad_exit_raises(binary))

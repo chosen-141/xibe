@@ -27,6 +27,9 @@ All notable changes to xibe (called agentty up to 0.9.77). Versions follow [SemV
   `scripts/harbor/README.md`.
 
 ### Fixed
+- **Harbor reports a failed log write as a harness error.** A missing
+  transcript, event stream or exit status caused by a failed redirection
+  can no longer pass as a completed trial.
 - **`xibe run` and `xibe acp` take Anthropic credentials from the env.**
   With only `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` set (a
   container, CI), every request failed "not authenticated" even though

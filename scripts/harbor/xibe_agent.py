@@ -296,13 +296,16 @@ class Xibe(BaseInstalledAgent):
         # The instruction goes in on stdin from an env var, so it is in no
         # process's argv: a task's `pkill -f <word>` can't hit the agent.
         return (
-            f"mkdir -p {shlex.quote(logs.as_posix())}; "
+            f"mkdir -p {shlex.quote(logs.as_posix())} || exit 2; "
             # The installed copy first; with skip_install, whatever the image has.
             f"X={shlex.quote((self.install_dir / 'xibe').as_posix())}; "
             '[ -x "$X" ] || X=$(command -v xibe) || { echo "xibe: not installed" >&2; exit 127; }; '
-            'printf "%s" "$XIBE_HARBOR_TASK" | '
-            f"\"$X\" run - {' '.join(flags)} {extra} >{out} 2>{err}; "
-            f"rc=$?; echo $rc >{rc_file}; "
+            # Only the agent's own status can be scorable. A shell redirect
+            # failure may itself return 1, which would otherwise count as a trial.
+            '{ printf "%s" "$XIBE_HARBOR_TASK" | '
+            f"\"$X\" run - {' '.join(flags)} {extra}; "
+            f"rc=$?; }} >{out} 2>{err} || exit 2; "
+            f'echo "$rc" >{rc_file} || exit 2; '
             f"case $rc in {ok}) exit 0;; *) tail -n 20 {err} >&2; exit $rc;; esac"
         )
 
